@@ -1,0 +1,395 @@
+// The host is the single writer for a personal workspace. Only it ever sees paths.
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+type Project struct {
+	ID    string `json:"id"`
+	Group string `json:"group"`
+	Name  string `json:"name"`
+	Path  string `json:"path,omitempty"`
+	Mode  string `json:"mode"`
+}
+type Chat struct {
+	ID          string `json:"id"`
+	Project     string `json:"project"`
+	Title       string `json:"title"`
+	Mode        string `json:"mode"`
+	Thread      string `json:"thread,omitempty"`
+	Compactions int    `json:"compactions"`
+	Used        int64  `json:"used"`
+	Window      int64  `json:"window"`
+}
+type Item struct {
+	ID     string `json:"id"`
+	Kind   string `json:"kind"`
+	Text   string `json:"text"`
+	Detail string `json:"detail,omitempty"`
+}
+type Job struct {
+	ID      string `json:"id"`
+	Chat    string `json:"chat"`
+	Prompt  string `json:"prompt"`
+	Status  string `json:"status"`
+	Compact bool   `json:"compact"`
+	Created int64  `json:"created"`
+	Turn    string `json:"turn,omitempty"`
+	Summary string `json:"summary,omitempty"`
+	Error   string `json:"error,omitempty"`
+	Items   []Item `json:"items,omitempty"`
+}
+type State struct {
+	Projects []*Project `json:"projects"`
+	Chats    []*Chat    `json:"chats"`
+	Jobs     []*Job     `json:"jobs"`
+}
+type Action struct {
+	Op      string `json:"op"`
+	Project string `json:"project"`
+	Chat    string `json:"chat"`
+	Job     string `json:"job"`
+	Text    string `json:"text"`
+	ID      string `json:"id"` // client-generated enqueue idempotency key
+}
+type control struct {
+	op, text string
+	reply    chan error
+}
+type run struct {
+	job          *Job
+	path, thread string
+	commands     chan control
+	done         chan struct{}
+}
+type engine func(context.Context, *Store, *run) error
+type Store struct {
+	sync.Mutex
+	State
+	file    string
+	active  map[string]*run
+	changed chan struct{}
+	dirty   bool
+	ctx     context.Context
+	execute engine
+	workers sync.WaitGroup
+}
+
+func uid() string { var b [16]byte; rand.Read(b[:]); return hex.EncodeToString(b[:]) }
+func atomicWrite(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".saving-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err = f.Write(data); err == nil {
+		err = f.Sync()
+	}
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	return err
+}
+func load(ctx context.Context, path string, exec engine) (*Store, error) {
+	s := &Store{ctx: ctx, file: path, execute: exec, active: map[string]*run{}, changed: make(chan struct{})}
+	b, e := os.ReadFile(path)
+	if e == nil {
+		if e = json.Unmarshal(b, &s.State); e != nil {
+			return nil, e
+		}
+	} else if !os.IsNotExist(e) {
+		return nil, e
+	}
+	for _, j := range s.Jobs {
+		if j.Status == "running" {
+			j.Status = "interrupted"
+			j.Error = "主机重启，未重放任务。请核对改动后再继续。"
+		}
+	}
+	return s, nil
+}
+func (s *Store) signal() {
+	close(s.changed)
+	s.changed = make(chan struct{})
+	s.dirty = true
+}
+func (s *Store) save() error {
+	b, e := json.Marshal(s.State)
+	if e == nil {
+		e = atomicWrite(s.file, b)
+	}
+	if e == nil {
+		s.dirty = false
+	}
+	return e
+}
+
+// Never acknowledge new work if durable storage is unavailable.
+func (s *Store) commit() {
+	s.signal()
+	if e := s.save(); e != nil {
+		log.Fatal("保存状态失败，停止接收任务: ", e)
+	}
+}
+func (s *Store) project(id string) *Project {
+	for _, p := range s.Projects {
+		if p.ID == id {
+			return p
+		}
+	}
+	return nil
+}
+func (s *Store) chat(id string) *Chat {
+	for _, c := range s.Chats {
+		if c.ID == id {
+			return c
+		}
+	}
+	return nil
+}
+func (s *Store) add(group, name, path string) error {
+	path, e := filepath.Abs(path)
+	if e != nil {
+		return e
+	}
+	path, e = filepath.EvalSymlinks(path)
+	if e != nil {
+		return e
+	}
+	info, e := os.Stat(path)
+	if e != nil || !info.IsDir() || path == "/" || name == "" || group == "" {
+		return errors.New("项目名称、分组或路径无效")
+	}
+	for _, p := range s.Projects {
+		if p.Path == path {
+			p.Group = group
+			p.Name = name
+			return s.save()
+		}
+	}
+	s.Projects = append(s.Projects, &Project{ID: uid(), Name: name, Group: group, Path: path, Mode: "serial"})
+	return s.save()
+}
+func conflict(p *Project, a, b *Chat) bool {
+	if a.ID == b.ID {
+		return true
+	}
+	if a.Project != b.Project {
+		return false
+	}
+	if a.Mode == "serial" || b.Mode == "serial" {
+		return true
+	}
+	return p.Mode == "serial" && a.Mode != "parallel" && b.Mode != "parallel"
+}
+
+// A blocked exclusive task is a barrier for later conflicting tasks.
+func (s *Store) schedule() {
+	if s.ctx.Err() != nil {
+		return
+	}
+	blocked := []*Chat{}
+	for _, j := range s.Jobs {
+		if j.Status != "queued" {
+			continue
+		}
+		c := s.chat(j.Chat)
+		p := s.project(c.Project)
+		busy := slices.ContainsFunc(blocked, func(b *Chat) bool { return conflict(p, c, b) })
+		for id := range s.active {
+			if conflict(p, c, s.chat(id)) {
+				busy = true
+				break
+			}
+		}
+		if busy {
+			blocked = append(blocked, c)
+			continue
+		}
+		j.Status = "running"
+		r := &run{job: j, path: p.Path, thread: c.Thread, commands: make(chan control), done: make(chan struct{})}
+		s.active[c.ID] = r
+		s.commit()
+		s.workers.Add(1)
+		go s.work(r)
+	}
+}
+func (s *Store) work(r *run) {
+	defer s.workers.Done()
+	ctx, cancel := context.WithTimeout(s.ctx, 2*time.Hour)
+	defer cancel()
+	e := s.execute(ctx, s, r)
+	s.Lock()
+	defer s.Unlock()
+	j := r.job
+	if e != nil {
+		j.Status = "failed"
+		j.Error = e.Error()
+		if errors.Is(e, errStopped) || ctx.Err() != nil {
+			j.Status = "interrupted"
+		}
+	} else {
+		j.Status = "completed"
+		if j.Summary == "" {
+			for _, it := range j.Items {
+				if it.Kind == "message" {
+					j.Summary = it.Text
+				}
+			}
+		}
+		if j.Compact && j.Summary == "" {
+			j.Summary = "上下文已压缩"
+		}
+	}
+	close(r.done)
+	delete(s.active, j.Chat)
+	s.commit()
+	s.schedule()
+}
+
+var errStopped = errors.New("已停止")
+var invalid = errors.New("操作无效或任务状态已变化")
+
+func (s *Store) act(ctx context.Context, a Action) (string, error) {
+	s.Lock()
+	defer s.Unlock()
+	a.Text = strings.TrimSpace(a.Text)
+	c := s.chat(a.Chat)
+	p := s.project(a.Project)
+	i := slices.IndexFunc(s.Jobs, func(j *Job) bool { return j.ID == a.Job && j.Chat == a.Chat })
+	var id string
+	switch a.Op {
+	case "new":
+		if p == nil || a.Text == "" || len(a.Text) > 256 {
+			return "", invalid
+		}
+		id = uid()
+		s.Chats = append(s.Chats, &Chat{ID: id, Title: a.Text, Project: p.ID, Mode: "inherit"})
+	case "projectMode":
+		if p == nil || (a.Text != "parallel" && a.Text != "serial") {
+			return "", invalid
+		}
+		p.Mode = a.Text
+	default:
+		if c == nil {
+			return "", invalid
+		}
+		switch a.Op {
+		case "mode":
+			if !slices.Contains([]string{"parallel", "serial", "inherit"}, a.Text) {
+				return "", invalid
+			}
+			c.Mode = a.Text
+		case "enqueue", "compact":
+			if a.Op == "compact" {
+				if c.Thread == "" {
+					return "", errors.New("请先完成一轮对话")
+				}
+				a.Text = "压缩上下文"
+			}
+			if a.Text == "" || len(a.ID) > 128 {
+				return "", invalid
+			}
+			id = a.ID
+			if id == "" {
+				id = uid()
+			}
+			for _, j := range s.Jobs {
+				if j.ID == id {
+					if j.Chat == a.Chat && j.Prompt == a.Text && j.Compact == (a.Op == "compact") {
+						return id, nil
+					}
+					return "", invalid
+				}
+			}
+			s.Jobs = append(s.Jobs, &Job{ID: id, Chat: c.ID, Prompt: a.Text, Created: time.Now().Unix(), Status: "queued", Compact: a.Op == "compact"})
+		case "cancel", "up":
+			if i < 0 || s.Jobs[i].Status != "queued" {
+				return "", invalid
+			}
+			if a.Op == "cancel" {
+				s.Jobs[i].Status = "canceled"
+			} else {
+				for k := i - 1; k >= 0; k-- {
+					if s.Jobs[k].Chat == a.Chat && s.Jobs[k].Status == "queued" {
+						s.Jobs[k], s.Jobs[i] = s.Jobs[i], s.Jobs[k]
+						break
+					}
+				}
+			}
+		case "steer", "stop":
+			r := s.active[a.Chat]
+			if r == nil || r.job.ID != a.Job || r.job.Turn == "" || (a.Op == "steer" && (a.Text == "" || r.job.Compact)) {
+				return "", invalid
+			}
+			cmd := control{op: a.Op, text: a.Text, reply: make(chan error, 1)}
+			s.Unlock()
+			defer s.Lock()
+			select {
+			case r.commands <- cmd:
+			case <-r.done:
+				return "", invalid
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+			select {
+			case e := <-cmd.reply:
+				return "", e
+			case <-r.done:
+				select {
+				case e := <-cmd.reply:
+					return "", e
+				default:
+					return "", invalid
+				}
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		default:
+			return "", invalid
+		}
+	}
+	s.commit()
+	s.schedule()
+	return id, nil
+}
+func (s *Store) start() {
+	s.Lock()
+	defer s.Unlock()
+	s.commit()
+	s.schedule()
+	go func() {
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-s.ctx.Done():
+				return
+			case <-t.C:
+				s.Lock()
+				if s.dirty {
+					if e := s.save(); e != nil {
+						log.Print(fmt.Errorf("checkpoint: %w", e))
+					}
+				}
+				s.Unlock()
+			}
+		}
+	}()
+}

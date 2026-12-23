@@ -1,0 +1,89 @@
+# 运行与发布
+
+## 开发机
+
+在 Apple Silicon Mac 上使用 Go 1.24.4、Xcode 27.1、Python 3.9+、OpenSSL、Node 和已登录的 Codex CLI。用 `codex login status` 确认。脚本均以自身路径为根目录，环境变量通过 export 或命令前缀传入，见 .env.example。不会隐式加载环境文件。
+
+- `./dev.sh check` 检查格式、脚本语法、go vet、竞态、单元测试、TLS 中继、真实 Codex 程序对本地 Responses 测试接口的恢复、引导和压缩，最后编译模拟器应用。不使用线上模型。
+- `./dev.sh` 启动签名开发主机和 iOS 模拟器。回环端口 DEV_PORT 默认 18764，状态在 .local/dev。发送任务会调用真实模型并有权修改本项目。Ctrl+C 停止主机。
+- `SIMULATOR_ID=<模拟器UDID> ./dev.sh ui` 在隔离目录和 18763 端口上使用 Python 测试替身跑 XCUITest。用 `xcrun simctl list devices available` 查找 UDID。开发和测试会更换所选模拟器的配对，重新运行部署可切回正式主机。
+- 直接开发 Swift 可打开 ios/CodexMobile.xcodeproj。修改工程定义后在 ios 下运行 `xcodegen generate`。脚本的模拟器目标为 arm64。
+
+## 构建与身份
+
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.0、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+Apple Development 团队 4KWT6HL672，叶证书 SHA-1 为 F819C0842C0FAC385565783C2CE60FB902D8F241。主机标识 cc.raoqu.codex-mobile.host，iOS 标识 cc.raoqu.codex-mobile。主机和模拟器包通过 scripts/sign.sh 使用钥匙串固定签名，真机包由 Xcode 开发签名后校验同一证书。预期要求在 scripts/host.req 与 scripts/sign.sh。证书更换需要同步更新、重新验证固定安装位置和权限。未验证所有系统权限在升级后的延续性。
+
+发布清单使用仓库外的 P-256 私钥 SIGNING_KEY_FILE，默认 ~/.config/codex-mobile/release.key。固定公钥文件 scripts/release.pub 的 SHA-256 为 2f88ec81588050dc85c4527cce3d0e6f376b1f8a5aefa0ebae2c1167b45e8c98。私钥首次独立配置，目录 0700，文件 0600，由维护者备份。构建不会补建私钥。更换身份前单独审核公钥和已知指纹。
+
+```bash
+codesign --verify --strict -R scripts/host.req dist/macos-arm64/host
+codesign -d -r- dist/macos-arm64/host
+scripts/sign.sh device dist/iphoneos/CodexMobile.app
+openssl dgst -sha256 -verify scripts/release.pub -signature dist/SHA256SUMS.sig dist/SHA256SUMS
+(cd dist && shasum -a 256 -c SHA256SUMS)
+```
+
+## Mac 与手机直连
+
+在已登录图形桌面的当前用户下运行 `./deploy.sh`。默认安装 Mac 用户登录服务和 iPhone 模拟器版。设置 IOS_DEVICE_ID 后还会通过 devicectl 安装真机开发版。获取设备 ID 用 `xcrun devicectl list devices`。真机需已配对、开启开发者模式、允许开发签名，安装期间可能需要解锁。若真机安装失败，已验证的主机和模拟器仍可用。
+
+```bash
+./dev.sh check
+./build.sh
+IOS_DEVICE_ID=<已配对的设备ID> ./deploy.sh
+open "$HOME/Library/Application Support/codex-mobile/pair.png"
+```
+
+Mac 安装根目录为 ~/Library/Application Support/codex-mobile，版本目录 releases/提交-时间戳，固定入口 current/host。以当前用户通过 ~/Library/LaunchAgents/cc.raoqu.codex-mobile.host.plist 启动。部署会记录 codex 与 node 的实际位置，升级 Node 后可重新部署。主机默认监听 0.0.0.0:8765，仅接受私网及回环。MOBILE_LISTEN 可指定固定 IPv4 地址和端口。首次只注册 codex-mobile。首次访问受 macOS 保护的项目目录时系统可能询问权限。日志为 host.log，数据为 state.json，认证为 identity.json。MOBILE_INBOX 默认未开启。
+
+手机打开 Codex Mobile，允许局域网和相机，扫描 Mac 上的 pair.png。也可将同目录的 pair.json 仅通过可信通道粘贴进手机。模拟器自动使用回环地址。手机默认使用部署时 en0 的地址，本次网络为 https://192.168.9.101:8765。地址变动或改用 VPN 时用以下命令重新生成配对码。不会更换原有身份。
+
+```bash
+D="$HOME/Library/Application Support/codex-mobile"
+umask 077
+"$D/current/host" pair https://10.6.0.14:8765
+xcrun swift "$D/current/qr.swift" "$D/pair.json"
+open "$D/pair.png"
+```
+
+二维码等同于提交任务的授权，勿公开分享。解除配对仅删除本机钥匙串条目。泄露或证书到期时停止服务，将 identity.json、pair.json、pair.png 移出并妥善保管或销毁，重新部署并为所有客户端重新配对。保留 state.json 和原有 Codex 数据。
+
+## 注册项目、检查与回滚
+
+确认无运行中或排队中的任务后再更换版本、停止服务或注册项目。项目路径只接受 Mac 上已有的可信目录。用同一路径重新 add 可以更改名称或分组。
+
+```bash
+D="$HOME/Library/Application Support/codex-mobile"
+L=cc.raoqu.codex-mobile.host
+launchctl bootout "gui/$(id -u)/$L"
+"$D/current/host" add 工作 订单系统 "$HOME/Projects/orders"
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/$L.plist"
+launchctl print "gui/$(id -u)/$L"
+python3 scripts/health.py "$D" 127.0.0.1 8765 "$("$D/current/host" version)"
+ls "$D/releases"
+./deploy.sh rollback <旧的版本目录名>
+```
+
+常规升级重复验证、提交、构建和部署。主机健康检查会核实配对指纹、提交、认证与 SSE。切换或探测失败时恢复上一个版本及服务定义。首次安装失败时没有旧版。回滚不重写任务数据。手机回滚需要将之前留存的已签名 .app 通过 `xcrun devicectl device install app --device <ID> <旧版.app>` 安装。分发后也可独立运行 host，先执行 `host add 分组 名称 /绝对项目目录`，然后用 `MOBILE_LISTEN=0.0.0.0:8765 host` 启动，使用分发包里的 qr.swift 生成二维码。
+
+## 可选中继
+
+本次采用直连。只有手机可访问中继、且中继能连接 Mac 时，以下流程才有必要。SSH 目标默认 root@10.6.0.1，可通过 DEPLOY_HOST、DEPLOY_ROOT、RELAY_IP、DEPLOY_PORT 和 RELAY_TARGET 覆盖。需要预先验证 SSH 主机密钥及批处理登录，Linux x86_64 或 aarch64、systemd、OpenSSL、ss 和 coreutils。保持端口位于可信私网。中继不存储密钥、不终止 TLS。
+
+```bash
+RELAY_TARGET=10.6.0.14:8765 ./deploy.sh relay
+```
+
+默认在 /opt/codex-mobile/releases 下发布签名二进制，切换 current/relay，systemd 单元 codex-mobile-relay，监听 10.6.0.1:8766。脚本检查独占目录、架构和端口，远端验签，切换后验证进程、证书和 /health，再从 Mac 验证认证流。成功后将手机配对地址改成 https://10.6.0.1:8766。远端进程或 TLS 健康失败会切回旧版，首次失败移除新建服务。手工回滚时在中继上执行以下命令。
+
+```bash
+cd /opt/codex-mobile
+ls releases
+ln -sfn releases/<旧的版本目录名> current
+cp current/relay.service /etc/systemd/system/codex-mobile-relay.service
+systemctl daemon-reload
+systemctl restart codex-mobile-relay
+systemctl is-active codex-mobile-relay
+```

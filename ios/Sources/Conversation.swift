@@ -1,0 +1,302 @@
+import SwiftUI
+
+struct Conversation: View {
+  let chat: Chat
+  @EnvironmentObject var client: Client
+  @State private var draft = ""
+  @State private var requestID = UUID().uuidString
+  @State private var sending = false
+  @State private var history = false
+  @State private var queue = false
+  @State private var confirm = false
+  @State private var following = true
+  @FocusState private var focused: Bool
+  var jobs: [Job] { client.data.jobs.filter { $0.chat == chat.id } }
+  var running: Job? { jobs.first { $0.status == "running" } }
+  var waiting: [Job] { jobs.filter { $0.status == "queued" } }
+  var project: Project? { client.data.projects.first { $0.id == chat.project } }
+  var canSend: Bool {
+    !sending && client.online && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+  var body: some View {
+    VStack(spacing: 0) {
+      if !client.online {
+        Label("主机连接中，恢复后同步进度", systemImage: "wifi.exclamationmark").font(.footnote).foregroundStyle(
+          .orange
+        ).padding(.vertical, 6)
+      }
+      transcript
+      composer
+    }
+    .background(Color.canvas).navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      ToolbarItem(placement: .principal) {
+        VStack(spacing: 1) {
+          Text(chat.title).font(.headline).lineLimit(1)
+          Text((project?.name ?? "") + " · " + modeName(chat.mode)).font(.caption2).foregroundStyle(
+            .secondary)
+        }
+      }
+      ToolbarItem(placement: .topBarTrailing) {
+        Menu {
+          Section("同项目调度") {
+            ForEach(["inherit", "serial", "parallel"], id: \.self) { mode in
+              Button {
+                client.act("mode", chat: chat.id, text: mode)
+              } label: {
+                Label(modeName(mode), systemImage: mode == chat.mode ? "checkmark" : "")
+              }
+            }
+            Text("独占会话等待其他任务结束。并行时请避免修改同一文件。")
+          }
+          Section("上下文 · 已压缩 \(chat.compactions) 次") {
+            if chat.window > 0 { Text("最近一轮约 \(chat.used) / \(chat.window) tokens") }
+            Button {
+              confirm = true
+            } label: {
+              Label("压缩上下文", systemImage: "arrow.down.right.and.arrow.up.left")
+            }.disabled(chat.thread == nil)
+          }
+          Section("已完成的任务") {
+            Toggle("显示完整过程", isOn: $history)
+          }
+        } label: {
+          Image(systemName: "ellipsis.circle")
+        }
+      }
+    }
+    .confirmationDialog(
+      "压缩将概括较早的上下文，可能消耗 Token。历史输出仍可查看。", isPresented: $confirm, titleVisibility: .visible
+    ) {
+      Button("加入压缩任务") { client.act("compact", chat: chat.id) }
+    }
+    .sheet(isPresented: $queue) {
+      NavigationStack {
+        List {
+          if waiting.isEmpty { ContentUnavailableView("队列已清空", systemImage: "checkmark.circle") }
+          ForEach(Array(waiting.enumerated()), id: \.element.id) { n, j in
+            HStack {
+              Text("\(n+1)").monospacedDigit().foregroundStyle(.secondary)
+              Text(j.prompt).lineLimit(4)
+              Spacer()
+              Button {
+                client.act("up", chat: chat.id, job: j.id)
+              } label: {
+                Image(systemName: "arrow.up")
+              }.disabled(n == 0).accessibilityLabel("上移")
+              Button(role: .destructive) {
+                client.act("cancel", chat: chat.id, job: j.id)
+              } label: {
+                Image(systemName: "trash")
+              }.accessibilityLabel("取消排队")
+            }.buttonStyle(.borderless)
+          }
+        }.navigationTitle("任务队列").navigationBarTitleDisplayMode(.inline).toolbar {
+          Button("完成") { queue = false }
+        }
+      }.presentationDetents([.medium, .large])
+    }
+  }
+  func modeName(_ mode: String) -> String {
+    switch mode {
+    case "parallel": return "允许并行"
+    case "serial": return "独占执行"
+    default: return project?.mode == "parallel" ? "跟随项目（并行）" : "跟随项目（串行）"
+    }
+  }
+  var transcript: some View {
+    ScrollViewReader { proxy in
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 21) {
+          if client.data.older {
+            Button("载入更早的任务") {
+              following = false
+              client.more()
+            }.frame(maxWidth: .infinity)
+          }
+          if jobs.isEmpty && client.data.selected == chat.id {
+            ContentUnavailableView(
+              "新会话", systemImage: "text.bubble", description: Text("发送第一个任务，后续消息会沿用本次会话的上下文。")
+            ).padding(.top, 68)
+          }
+          ForEach(jobs.filter { $0.status != "queued" }) { j in
+            TurnView(job: j, all: history)
+          }
+          Color.clear.frame(height: 1).id("bottom")
+        }.padding(.horizontal, 16).padding(.top, 18).frame(maxWidth: 760)
+      }.scrollDismissesKeyboard(.interactively)
+        .simultaneousGesture(DragGesture(minimumDistance: 14).onChanged { _ in following = false })
+        .onChange(of: client.data.jobs, initial: true) { _, _ in
+          if following { proxy.scrollTo("bottom", anchor: .bottom) }
+        }
+        .onChange(of: focused) { _, active in
+          if active && following { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
+        }
+        .overlay(alignment: .bottomTrailing) {
+          if !following {
+            Button {
+              following = true
+              withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+            } label: {
+              Image(systemName: "arrow.down").padding(12).background(.regularMaterial, in: .circle)
+            }.padding(12).accessibilityLabel("回到最新")
+          }
+        }
+    }
+  }
+  var composer: some View {
+    VStack(spacing: 8) {
+      if let r = running {
+        HStack(spacing: 8) {
+          ProgressView().controlSize(.small)
+          Text(r.compact ? "压缩中" : (r.turn == nil ? "恢复会话中" : "执行中")).font(.caption.weight(.medium))
+          Spacer()
+          Button {
+            client.act("stop", chat: chat.id, job: r.id)
+          } label: {
+            Label("停止", systemImage: "stop.fill").font(.caption.bold())
+          }.disabled(r.turn == nil).tint(.red)
+        }.padding(.horizontal, 6)
+      }
+      if !waiting.isEmpty {
+        Button {
+          queue = true
+        } label: {
+          HStack {
+            Image(systemName: "text.line.first.and.arrowtriangle.forward")
+            Text("队列 · \(waiting.count)").bold()
+            Text(waiting.first?.prompt ?? "").foregroundStyle(.secondary).lineLimit(1)
+            Spacer()
+            Image(systemName: "chevron.up")
+          }.font(.footnote).padding(.vertical, 6)
+        }.accessibilityIdentifier("waiting")
+      }
+      HStack(alignment: .bottom, spacing: 8) {
+        TextField(running == nil ? "发送任务…" : "排队或引导当前任务…", text: $draft, axis: .vertical).lineLimit(
+          1...6
+        ).accessibilityIdentifier("composer").focused($focused).padding(.vertical, 9)
+          .onChange(of: draft) { _, _ in requestID = UUID().uuidString }
+        if let r = running, !r.compact {
+          Button("引导") { send(steer: r.id) }.font(.subheadline.bold()).frame(minHeight: 38)
+            .disabled(!canSend || r.turn == nil)
+        }
+        Button {
+          send(steer: nil)
+        } label: {
+          Group {
+            if running == nil && waiting.isEmpty {
+              Image(systemName: "arrow.up").font(.headline)
+            } else {
+              Text("排队").font(.subheadline.bold())
+            }
+          }.foregroundStyle(.white).frame(minWidth: 38, minHeight: 38).padding(
+            .horizontal, running == nil && waiting.isEmpty ? 0 : 8
+          )
+          .background(canSend ? Color.iris : Color.secondary.opacity(0.45), in: Capsule())
+        }.disabled(!canSend).accessibilityLabel("发送到任务队列")
+      }.padding(.leading, 15).padding(.trailing, 7).padding(.vertical, 7).background(
+        Color.paper, in: .rect(cornerRadius: 23)
+      )
+      .overlay { RoundedRectangle(cornerRadius: 23).stroke(Color.secondary.opacity(0.16)) }
+    }.padding(.horizontal, 14).padding(.vertical, 8).background(.bar)
+  }
+  func send(steer: String?) {
+    guard canSend else { return }
+    let text = draft
+    let key = requestID
+    sending = true
+    following = true
+    Task {
+      defer { sending = false }
+      do {
+        try await client.perform(
+          steer == nil ? "enqueue" : "steer", chat: chat.id, job: steer ?? "", text: text, id: key)
+        if draft == text { draft = "" }
+      } catch { client.alert = error.localizedDescription }
+    }
+  }
+}
+
+struct TurnView: View {
+  let job: Job
+  let all: Bool
+  @State private var detail: Bool?
+  var expanded: Bool { detail ?? all }
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      HStack {
+        Spacer(minLength: 30)
+        Text(job.prompt).textSelection(.enabled).padding(.horizontal, 15).padding(.vertical, 11)
+          .background(Color.iris.opacity(0.11), in: .rect(cornerRadius: 18))
+      }
+      HStack(spacing: 8) {
+        Mark(size: 24)
+        Text("Codex").font(.subheadline.bold())
+        Text(Date(timeIntervalSince1970: job.created), style: .time).font(.caption).foregroundStyle(
+          .secondary)
+        Spacer()
+        if job.status == "completed" && !(job.items ?? []).isEmpty {
+          Button {
+            detail = !expanded
+          } label: {
+            Label(
+              expanded ? "仅总结" : "全过程", systemImage: expanded ? "text.alignleft" : "list.bullet"
+            ).font(.caption.weight(.medium))
+          }
+        }
+        if job.status == "canceled" { Text("已取消").font(.caption).foregroundStyle(.secondary) }
+      }
+      if job.status == "completed" && !expanded, let summary = job.summary, !summary.isEmpty {
+        Prose(text: summary)
+      } else {
+        ForEach(job.items ?? []) { item in
+          Output(item: item)
+        }
+        if (job.items ?? []).isEmpty, let summary = job.summary { Prose(text: summary) }
+      }
+      if let error = job.error {
+        Label(error, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.red)
+          .textSelection(.enabled)
+      }
+    }.onChange(of: all) { _, _ in detail = nil }
+  }
+}
+struct Prose: View {
+  let text: String
+  var body: some View {
+    Text(
+      (try? AttributedString(
+        markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+        ?? AttributedString(text)
+    ).lineSpacing(5).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+struct Output: View {
+  let item: Item
+  @State private var open = false
+  var body: some View {
+    switch item.kind {
+    case "message": Prose(text: item.text)
+    case "steer":
+      Label("引导 · " + item.text, systemImage: "arrow.turn.down.right").font(.callout)
+        .foregroundStyle(Color.iris)
+    case "compact":
+      Label(item.text, systemImage: "arrow.down.right.and.arrow.up.left").font(.caption)
+        .foregroundStyle(.secondary)
+    default:
+      DisclosureGroup(isExpanded: $open) {
+        Text([item.text, item.detail].compactMap { $0 }.joined(separator: "\n")).font(
+          .system(.caption, design: .monospaced)
+        ).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+      } label: {
+        Label(
+          item.text.isEmpty ? "执行详情" : item.text,
+          systemImage: item.kind == "files"
+            ? "doc.text" : item.kind == "plan" ? "checklist" : "terminal"
+        )
+        .font(.footnote).lineLimit(1).foregroundStyle(
+          item.kind == "failed" ? Color.red : Color.secondary)
+      }.padding(12).background(Color.paper, in: .rect(cornerRadius: 12))
+    }
+  }
+}

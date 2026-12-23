@@ -1,0 +1,325 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+)
+
+type object = map[string]any
+type message struct {
+	ID     json.RawMessage
+	Method string
+	Params json.RawMessage
+	Result struct {
+		Thread struct{ ID string }
+		Turn   turn
+		TurnID string
+	}
+	Error *struct{ Message string }
+}
+type turn struct {
+	ID, Status string
+	Error      *struct{ Message string }
+}
+type event struct {
+	ThreadID, TurnID, ItemID, Delta string
+	Turn                            turn
+	Item                            struct {
+		ID, Type, Text, Command, AggregatedOutput, Status, Phase, Tool, Server, Query string
+		Changes                                                                       []struct{ Path string }
+	}
+	TokenUsage struct {
+		Last               struct{ TotalTokens int64 }
+		ModelContextWindow int64
+	}
+}
+
+func input(text string) []object { return []object{{"type": "text", "text": text}} }
+func readRPC(ctx context.Context, in io.Reader, out chan<- message) {
+	defer close(out)
+	dec := json.NewDecoder(in)
+	for {
+		var m message
+		if dec.Decode(&m) != nil {
+			return
+		}
+		select {
+		case out <- m:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// Each job owns its transport. Durable context lives in Codex's thread store.
+func codex(ctx context.Context, s *Store, r *run) error {
+	bin := os.Getenv("CODEX_BIN")
+	if bin == "" {
+		bin = "codex"
+	}
+	return session(ctx, s, r, exec.CommandContext(ctx, bin, "app-server", "--listen", "stdio://"))
+}
+func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	cmd.Dir = r.path
+	in, e := cmd.StdinPipe()
+	if e != nil {
+		return e
+	}
+	out, e := cmd.StdoutPipe()
+	if e != nil {
+		return e
+	}
+	if e = cmd.Start(); e != nil {
+		return e
+	}
+	// Let the server flush persistent thread history before killing a wedged process.
+	defer func() {
+		cancel()
+		in.Close()
+		timer := time.AfterFunc(3*time.Second, func() { cmd.Process.Kill() })
+		cmd.Wait()
+		timer.Stop()
+	}()
+	enc := json.NewEncoder(in)
+	send := func(id int, method string, p object) error {
+		v := object{"method": method, "params": p}
+		if id != 0 {
+			v["id"] = id
+		}
+		return enc.Encode(v)
+	}
+	messages := make(chan message, 64)
+	go readRPC(ctx, out, messages)
+	if e = send(1, "initialize", object{"clientInfo": object{"name": "codex_mobile", "title": "Codex Mobile", "version": "1.0.0"}}); e != nil {
+		return e
+	}
+	j := r.job
+	thread := r.thread
+	timer := time.NewTimer(90 * time.Second)
+	defer timer.Stop()
+	pending := map[string]control{}
+	seq := 3
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+			return errors.New("Codex 未在 90 秒内开始任务，请检查主机登录和配置")
+		case c := <-r.commands:
+			seq++
+			pending[fmt.Sprint(seq)] = c
+			if c.op == "stop" {
+				e = send(seq, "turn/interrupt", object{"threadId": thread, "turnId": j.Turn})
+			} else {
+				e = send(seq, "turn/steer", object{"threadId": thread, "expectedTurnId": j.Turn, "input": input(c.text)})
+			}
+			if e != nil {
+				return e
+			}
+		case m, ok := <-messages:
+			if !ok {
+				return errors.New("Codex 连接已断开，请检查主机上的 codex app-server 和登录状态")
+			}
+			if m.Method != "" {
+				if len(m.ID) > 0 {
+					// Do not grant remote escalation, tool approvals or interactive auth.
+					if e = enc.Encode(object{"id": m.ID, "error": object{"code": -32601, "message": "unsupported interactive request"}}); e != nil {
+						return e
+					}
+					continue
+				}
+				var v event
+				if json.Unmarshal(m.Params, &v) != nil || v.ThreadID != thread || thread == "" {
+					continue
+				}
+				if v.Turn.ID != "" {
+					v.TurnID = v.Turn.ID
+				}
+				if j.Turn != "" && v.TurnID != "" && j.Turn != v.TurnID {
+					continue
+				}
+				switch m.Method {
+				case "turn/started":
+					timer.Stop()
+					s.Lock()
+					j.Turn = v.Turn.ID
+					s.commit()
+					s.Unlock()
+				case "turn/completed":
+					if v.Turn.Status == "interrupted" {
+						return errStopped
+					}
+					if v.Turn.Error != nil {
+						return errors.New(v.Turn.Error.Message)
+					}
+					if v.Turn.Status != "completed" {
+						return fmt.Errorf("Codex: %s", v.Turn.Status)
+					}
+					return nil
+				default:
+					s.observe(j, m.Method, v)
+				}
+				continue
+			}
+			id := string(m.ID)
+			if c, ok := pending[id]; ok {
+				delete(pending, id)
+				if m.Error != nil {
+					c.reply <- errors.New(m.Error.Message)
+					continue
+				}
+				if c.op == "steer" {
+					s.Lock()
+					j.Items = append(j.Items, Item{ID: uid(), Kind: "steer", Text: c.text})
+					s.commit()
+					s.Unlock()
+				}
+				c.reply <- nil
+				continue
+			}
+			if m.Error != nil {
+				return errors.New(m.Error.Message)
+			}
+			switch id {
+			case "1":
+				if e = send(0, "initialized", object{}); e != nil {
+					return e
+				}
+				p := object{"cwd": r.path, "approvalPolicy": "never", "sandbox": "workspace-write"}
+				if thread == "" {
+					e = send(2, "thread/start", p)
+				} else {
+					p["threadId"] = thread
+					e = send(2, "thread/resume", p)
+				}
+			case "2":
+				if m.Result.Thread.ID == "" || (thread != "" && thread != m.Result.Thread.ID) {
+					return errors.New("Codex 返回的会话 ID 不匹配")
+				}
+				thread = m.Result.Thread.ID
+				s.Lock()
+				s.chat(j.Chat).Thread = thread
+				s.commit()
+				s.Unlock()
+				p := object{"threadId": thread}
+				if j.Compact {
+					e = send(3, "thread/compact/start", p)
+				} else {
+					p["input"] = input(j.Prompt)
+					e = send(3, "turn/start", p)
+				}
+			case "3":
+				if m.Result.Turn.ID != "" {
+					timer.Stop()
+					s.Lock()
+					j.Turn = m.Result.Turn.ID
+					s.commit()
+					s.Unlock()
+				}
+			}
+			if e != nil {
+				return e
+			}
+		}
+	}
+}
+func tail(v string) string {
+	if len(v) > 16384 {
+		return "…" + strings.ToValidUTF8(v[len(v)-16384:], "")
+	}
+	return v
+}
+func (s *Store) observe(j *Job, method string, v event) {
+	s.Lock()
+	defer s.Unlock()
+	chat := s.chat(j.Chat)
+	if method == "thread/tokenUsage/updated" {
+		chat.Used = v.TokenUsage.Last.TotalTokens
+		chat.Window = v.TokenUsage.ModelContextWindow
+		s.signal()
+		return
+	}
+	it := v.Item
+	id := v.ItemID
+	if id == "" {
+		id = it.ID
+	}
+	if id == "" {
+		return
+	}
+	get := func(kind string) *Item {
+		for n := len(j.Items) - 1; n >= 0; n-- {
+			if j.Items[n].ID == id {
+				return &j.Items[n]
+			}
+		}
+		j.Items = append(j.Items, Item{ID: id, Kind: kind})
+		return &j.Items[len(j.Items)-1]
+	}
+	switch method {
+	case "item/agentMessage/delta":
+		get("message").Text += v.Delta
+	case "item/plan/delta":
+		get("plan").Text += v.Delta
+	case "item/commandExecution/outputDelta", "item/fileChange/outputDelta":
+		t := get("tool")
+		t.Detail = tail(t.Detail + v.Delta)
+	case "item/started", "item/completed":
+		switch it.Type {
+		case "agentMessage":
+			t := get("message")
+			if it.Text != "" {
+				t.Text = it.Text
+			}
+			if it.Phase == "final_answer" {
+				j.Summary = t.Text
+			}
+		case "plan":
+			get("plan").Text = it.Text
+		case "commandExecution":
+			t := get("tool")
+			t.Text = it.Command
+			if it.AggregatedOutput != "" {
+				t.Detail = tail(it.AggregatedOutput)
+			}
+			if it.Status == "failed" {
+				t.Kind = "failed"
+			}
+		case "fileChange":
+			t := get("files")
+			t.Text = "文件变更"
+			var paths []string
+			for _, f := range it.Changes {
+				paths = append(paths, f.Path)
+			}
+			if len(paths) > 0 {
+				t.Detail = strings.Join(paths, "\n")
+			}
+		case "contextCompaction":
+			t := get("compact")
+			t.Text = "正在压缩上下文"
+			if method == "item/completed" {
+				chat.Compactions++
+				t.Text = "已压缩上下文"
+			}
+		case "mcpToolCall", "dynamicToolCall":
+			get("tool").Text = strings.TrimSpace(it.Server + " " + it.Tool)
+		case "webSearch":
+			get("tool").Text = "搜索 " + it.Query
+		default:
+			return // reasoning and raw tool arguments are deliberately not forwarded
+		}
+	default:
+		return
+	}
+	s.signal()
+}

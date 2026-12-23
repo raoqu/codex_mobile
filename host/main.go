@@ -1,0 +1,299 @@
+package main
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"log"
+	"math/big"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+var revision = "dev"
+
+type Credentials struct {
+	Cert  []byte `json:"cert"`
+	Key   []byte `json:"key"`
+	Token string `json:"token"`
+}
+type Pair struct {
+	URL   string `json:"url"`
+	Pin   string `json:"pin"`
+	Token string `json:"token"`
+}
+
+func identity(dir string) (Credentials, error) {
+	var c Credentials
+	path := filepath.Join(dir, "identity.json")
+	data, e := os.ReadFile(path)
+	if e == nil {
+		e = json.Unmarshal(data, &c)
+		if len(c.Token) != 64 {
+			return c, errors.New("invalid identity")
+		}
+		return c, e
+	}
+	if !os.IsNotExist(e) {
+		return c, e
+	}
+	key, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if e != nil {
+		return c, e
+	}
+	now := time.Now()
+	t := &x509.Certificate{SerialNumber: big.NewInt(now.UnixNano()), Subject: pkix.Name{CommonName: "codex-mobile.local"}, DNSNames: []string{"codex-mobile.local"}, NotBefore: now.Add(-time.Hour), NotAfter: now.AddDate(2, 0, 0), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	c.Cert, e = x509.CreateCertificate(rand.Reader, t, t, &key.PublicKey, key)
+	if e != nil {
+		return c, e
+	}
+	c.Key, e = x509.MarshalECPrivateKey(key)
+	if e != nil {
+		return c, e
+	}
+	c.Token = uid() + uid()
+	data, e = json.Marshal(c)
+	if e != nil {
+		return c, e
+	}
+	return c, atomicWrite(path, data)
+}
+func (c Credentials) pin() string { h := sha256.Sum256(c.Cert); return hex.EncodeToString(h[:]) }
+func (c Credentials) tls() (*tls.Config, error) {
+	block := func(name string, b []byte) []byte { return pem.EncodeToMemory(&pem.Block{Type: name, Bytes: b}) }
+	pair, e := tls.X509KeyPair(block("CERTIFICATE", c.Cert), block("EC PRIVATE KEY", c.Key))
+	if e != nil {
+		return nil, e
+	}
+	return &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS13}, nil
+}
+
+type ChatView struct {
+	Chat
+	Running bool   `json:"running"`
+	Waiting int    `json:"waiting"`
+	Last    string `json:"last"`
+}
+type Snapshot struct {
+	Projects []Project   `json:"projects"`
+	Chats    []*ChatView `json:"chats"`
+	Selected string      `json:"selected"`
+	Jobs     []*Job      `json:"jobs"`
+	Older    bool        `json:"older"`
+	Order    []string    `json:"order"`
+}
+
+// The stream sends an initial snapshot and then coalesces changes; reconnects
+// always re-establish a consistent view, including queue reordering.
+func (s *Store) view(selected string, limit int, known map[string]string) ([]byte, chan struct{}) {
+	s.Lock()
+	defer s.Unlock()
+	v := Snapshot{Projects: []Project{}, Chats: []*ChatView{}, Jobs: []*Job{}, Selected: selected}
+	for _, p := range s.Projects {
+		x := *p
+		x.Path = ""
+		v.Projects = append(v.Projects, x)
+	}
+	m := map[string]*ChatView{}
+	for _, c := range s.Chats {
+		x := &ChatView{Chat: *c}
+		m[c.ID] = x
+		v.Chats = append(v.Chats, x)
+	}
+	for _, j := range s.Jobs {
+		c := m[j.Chat]
+		c.Last = j.Status
+		if j.Status == "running" {
+			c.Running = true
+		}
+		if j.Status == "queued" {
+			c.Waiting++
+		}
+		if j.Chat == selected {
+			v.Jobs = append(v.Jobs, j)
+		}
+	}
+	if n := len(v.Jobs); n > limit {
+		start := n - limit
+		for i, j := range v.Jobs[:start] {
+			if j.Status == "running" || j.Status == "queued" {
+				start = i
+				break
+			}
+		}
+		v.Older = start > 0
+		v.Jobs = v.Jobs[start:]
+	}
+	// Completed jobs are immutable. Send their payloads once per subscription.
+	v.Order = make([]string, 0, len(v.Jobs))
+	delta := make([]*Job, 0)
+	for _, job := range v.Jobs {
+		v.Order = append(v.Order, job.ID)
+		if job.Status == "running" || known[job.ID] != job.Status {
+			delta = append(delta, job)
+		}
+		known[job.ID] = job.Status
+	}
+	v.Jobs = delta
+	data, _ := json.Marshal(v)
+	return data, s.changed
+}
+func (s *Store) api(token string) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, revision) })
+	mux.HandleFunc("POST /v1/action", func(w http.ResponseWriter, r *http.Request) {
+		var a Action
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(&a) != nil {
+			http.Error(w, "请求格式错误", 400)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		id, e := s.act(ctx, a)
+		if e != nil {
+			http.Error(w, e.Error(), 409)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(object{"id": id})
+	})
+	mux.HandleFunc("GET /v1/stream", func(w http.ResponseWriter, r *http.Request) {
+		f, ok := w.(http.Flusher)
+		if !ok {
+			http.Error(w, "stream unavailable", 500)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-store")
+		id := r.URL.Query().Get("chat")
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		if limit < 20 {
+			limit = 20
+		}
+		keep := time.NewTicker(15 * time.Second)
+		defer keep.Stop()
+		rc := http.NewResponseController(w)
+		known := map[string]string{}
+		for {
+			data, news := s.view(id, limit, known)
+			rc.SetWriteDeadline(time.Now().Add(20 * time.Second))
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
+				return
+			}
+			f.Flush()
+			select {
+			case <-s.ctx.Done():
+				return
+			case <-r.Context().Done():
+				return
+			case <-news:
+				time.Sleep(140 * time.Millisecond)
+			case <-keep.C:
+			}
+		}
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host, _, _ := net.SplitHostPort(r.RemoteAddr)
+		ip := net.ParseIP(host)
+		if !ip.IsPrivate() && !ip.IsLoopback() {
+			http.Error(w, "private network only", 403)
+			return
+		}
+		if r.URL.Path != "/health" && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
+			http.Error(w, "请重新配对主机", 401)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+func must(e error) {
+	if e != nil {
+		log.Fatal(e)
+	}
+}
+func main() {
+	log.SetFlags(0)
+	if len(os.Args) == 2 && os.Args[1] == "version" {
+		fmt.Println(revision)
+		return
+	}
+	dir := os.Getenv("MOBILE_HOME")
+	if dir == "" {
+		home, e := os.UserHomeDir()
+		must(e)
+		dir = filepath.Join(home, "Library", "Application Support", "codex-mobile")
+	}
+	must(os.MkdirAll(dir, 0700))
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	if len(os.Args) == 3 && os.Args[1] == "pair" {
+		if !strings.HasPrefix(os.Args[2], "https://") {
+			log.Fatal("需要 https://主机:端口")
+		}
+		c, e := identity(dir)
+		must(e)
+		b, e := json.Marshal(Pair{os.Args[2], c.pin(), c.Token})
+		must(e)
+		must(atomicWrite(filepath.Join(dir, "pair.json"), b))
+		fmt.Println(filepath.Join(dir, "pair.json"))
+		return
+	}
+	lock, e := os.OpenFile(filepath.Join(dir, "lock"), os.O_CREATE|os.O_RDWR, 0600)
+	must(e)
+	defer lock.Close()
+	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		log.Fatal("主机已在运行，修改项目列表前请先停止服务")
+	}
+	s, e := load(ctx, filepath.Join(dir, "state.json"), codex)
+	must(e)
+	if len(os.Args) == 5 && os.Args[1] == "add" {
+		must(s.add(os.Args[2], os.Args[3], os.Args[4]))
+		return
+	}
+	if len(os.Args) != 1 {
+		log.Fatal("usage: host [version | pair https://address:port | add GROUP NAME DIRECTORY]")
+	}
+	if len(s.Projects) == 0 {
+		log.Fatal("先运行 host add GROUP NAME DIRECTORY 注册项目")
+	}
+	c, e := identity(dir)
+	must(e)
+	address := os.Getenv("MOBILE_LISTEN")
+	if address == "" {
+		address = "127.0.0.1:8765"
+	}
+	cfg, e := c.tls()
+	must(e)
+	srv := http.Server{Addr: address, Handler: s.api(c.Token), TLSConfig: cfg, ReadHeaderTimeout: 8 * time.Second, ReadTimeout: 25 * time.Second, IdleTimeout: 60 * time.Second}
+	ln, e := net.Listen("tcp", address)
+	must(e)
+	s.start()
+	if dir := os.Getenv("MOBILE_INBOX"); dir != "" {
+		must(os.MkdirAll(dir, 0700))
+		go s.watchInbox(dir)
+	}
+	go func() { <-ctx.Done(); srv.Close() }()
+	log.Println("Codex Mobile", revision, "https://"+address)
+	if e = srv.ServeTLS(ln, "", ""); !errors.Is(e, http.ErrServerClosed) {
+		must(e)
+	}
+	s.workers.Wait()
+}

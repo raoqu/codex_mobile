@@ -1,0 +1,132 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// Run the installed Codex binary against a local deterministic Responses fixture.
+// No account, external model, existing project or user session is used.
+func TestInstalledProtocol(t *testing.T) {
+	bin, err := exec.LookPath("codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	project := filepath.Join(home, "repo")
+	if err = os.Mkdir(project, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int64
+	var remembered, guided atomic.Bool
+	arrived := make(chan struct{})
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/responses") {
+			http.NotFound(w, r)
+			return
+		}
+		var body struct{ Input json.RawMessage }
+		json.NewDecoder(r.Body).Decode(&body)
+		if strings.Contains(string(body.Input), "first-pine") && strings.Contains(string(body.Input), "second-sky") {
+			remembered.Store(true)
+		}
+		if strings.Contains(string(body.Input), "follow-the-river") {
+			guided.Store(true)
+		}
+		n := calls.Add(1)
+		if n == 1 {
+			close(arrived)
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			case <-time.After(8 * time.Second):
+				return
+			}
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		write := func(kind string, data object) {
+			data["type"] = kind
+			b, _ := json.Marshal(data)
+			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", kind, b)
+			w.(http.Flusher).Flush()
+		}
+		item := object{"id": fmt.Sprint("msg_", n), "type": "message", "role": "assistant", "phase": "final_answer", "content": []object{}}
+		write("response.created", object{"response": object{"id": "resp_1", "status": "in_progress"}})
+		write("response.output_item.added", object{"output_index": 0, "item": item})
+		write("response.output_text.delta", object{"item_id": item["id"], "output_index": 0, "content_index": 0, "delta": "fixture"})
+		item["content"] = []object{{"type": "output_text", "text": "fixture answer"}}
+		write("response.output_item.done", object{"output_index": 0, "item": item})
+		write("response.completed", object{"response": object{"id": "resp_1", "status": "completed", "output": []object{item}, "usage": object{"input_tokens": 50, "output_tokens": 2, "total_tokens": 52}}})
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+	defer cancel()
+	s, _ := load(ctx, filepath.Join(home, "state"), nil)
+	c := &Chat{ID: "chat"}
+	s.Chats = []*Chat{c}
+	for _, text := range []string{"first-pine", "second-sky", "compact"} {
+		j := &Job{Chat: c.ID, Prompt: text, Compact: text == "compact"}
+		r := &run{path: project, thread: c.Thread, job: j, commands: make(chan control)}
+		cmd := exec.CommandContext(ctx, bin, "-c", `model="gpt-5.4"`, "-c", `model_provider="fixture"`, "-c", `model_providers.fixture.name="Fixture"`, "-c", `model_providers.fixture.base_url="`+srv.URL+`/v1"`, "-c", `model_providers.fixture.wire_api="responses"`, "app-server", "--listen", "stdio://")
+		cmd.Env = []string{"CODEX_HOME=" + home, "HOME=" + home, "PATH=" + os.Getenv("PATH"), "RUST_LOG=error", "NO_PROXY=127.0.0.1,localhost", "HTTP_PROXY=http://127.0.0.1:1", "HTTPS_PROXY=http://127.0.0.1:1"}
+		cmd.Stderr = os.Stderr
+		if text == "first-pine" {
+			result := make(chan error, 1)
+			go func() { result <- session(ctx, s, r, cmd) }()
+			select {
+			case <-arrived:
+			case err := <-result:
+				t.Fatal(err)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			controlCmd := control{op: "steer", text: "follow-the-river", reply: make(chan error, 1)}
+			select {
+			case r.commands <- controlCmd:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			select {
+			case err = <-controlCmd.reply:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			close(release)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = <-result; err != nil {
+				t.Fatal(err)
+			}
+			if len(j.Items) < 2 || j.Items[0].Kind != "steer" {
+				t.Fatalf("steering missing: %+v", j.Items)
+			}
+		} else if err = session(ctx, s, r, cmd); err != nil {
+			t.Fatal(text, err)
+		}
+		if c.Thread == "" || j.Turn == "" {
+			t.Fatal("missing persisted ids")
+		}
+		if !j.Compact && j.Summary != "fixture answer" {
+			t.Fatalf("reply %+v", j)
+		}
+	}
+	if !guided.Load() {
+		t.Fatal("steering not delivered")
+	}
+	if calls.Load() < 3 || !remembered.Load() || c.Compactions != 1 {
+		t.Fatalf("calls=%v context=%v compactions=%d", calls.Load(), remembered.Load(), c.Compactions)
+	}
+}

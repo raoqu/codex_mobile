@@ -1,0 +1,181 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestConflict(t *testing.T) {
+	for _, v := range []struct {
+		mode, a, b string
+		conflict   bool
+	}{
+		{"serial", "inherit", "inherit", true}, {"serial", "parallel", "inherit", false},
+		{"parallel", "inherit", "inherit", false}, {"parallel", "serial", "parallel", true},
+		{"serial", "serial", "parallel", true}, {"parallel", "parallel", "parallel", false},
+	} {
+		a, b := &Chat{ID: "A", Mode: v.a}, &Chat{ID: "B", Mode: v.b}
+		p := &Project{Mode: v.mode}
+		if conflict(p, a, b) != v.conflict || conflict(p, b, a) != v.conflict || !conflict(p, a, a) {
+			t.Fatalf("bad conflict: %+v", v)
+		}
+		b.Project = "other"
+		if conflict(p, a, b) {
+			t.Fatal("cross-project block")
+		}
+	}
+}
+
+func TestQueue(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	starts := make(chan string, 8)
+	gates := map[string]chan struct{}{}
+	for _, k := range []string{"a", "b", "c", "d", "e"} {
+		gates[k] = make(chan struct{})
+	}
+	engine := func(ctx context.Context, s *Store, r *run) error {
+		s.Lock()
+		r.job.Turn = "round-" + r.job.ID
+		s.Unlock()
+		starts <- r.job.ID
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-gates[r.job.ID]:
+			return nil
+		}
+	}
+	path := filepath.Join(t.TempDir(), "state")
+	s, _ := load(ctx, path, engine)
+	defer func() { cancel(); s.workers.Wait() }()
+	s.Projects = []*Project{{ID: "P", Mode: "serial"}}
+	s.Chats = []*Chat{{ID: "A", Project: "P", Mode: "inherit"}, {ID: "B", Project: "P", Mode: "inherit"}, {ID: "C", Project: "P", Mode: "parallel"}}
+	act := func(a Action) {
+		t.Helper()
+		if _, e := s.act(ctx, a); e != nil {
+			t.Fatal(e)
+		}
+	}
+	enqueue := func(c, id string) { act(Action{Op: "enqueue", Chat: c, ID: id, Text: "go"}) }
+	next := func(id string) {
+		t.Helper()
+		select {
+		case x := <-starts:
+			if x != id {
+				t.Fatalf("want %s got %s", id, x)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("missing", id)
+		}
+	}
+	enqueue("A", "a")
+	next("a")
+	enqueue("A", "a")
+	enqueue("B", "b")
+	enqueue("C", "c")
+	next("c")
+	enqueue("B", "d")
+	enqueue("B", "e")
+	act(Action{Op: "up", Chat: "B", Job: "d"})
+	act(Action{Op: "cancel", Chat: "B", Job: "e"})
+	if _, e := s.act(ctx, Action{Op: "steer", Chat: "A", Job: "b", Text: "wrong turn"}); e == nil {
+		t.Fatal("stale steer allowed")
+	}
+	restored, e := load(ctx, path, engine)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(restored.Jobs) != 5 || restored.Jobs[0].Status != "interrupted" || restored.Jobs[1].ID != "d" || restored.Jobs[4].Status != "canceled" {
+		t.Fatal("recovery")
+	}
+	s.Lock()
+	if len(s.active) != 2 {
+		s.Unlock()
+		t.Fatal("project default violated")
+	}
+	s.Unlock()
+	act(Action{Op: "projectMode", Project: "P", Text: "parallel"})
+	next("d")
+	close(gates["d"])
+	next("b")
+	close(gates["a"])
+	close(gates["b"])
+	close(gates["c"])
+	s.workers.Wait()
+}
+func TestHTTP(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s, _ := load(ctx, filepath.Join(t.TempDir(), "db"), nil)
+	s.Projects = []*Project{{ID: "p", Path: "/private/secret", Name: "app"}}
+	srv := httptest.NewTLSServer(s.api("token"))
+	defer srv.Close()
+	client := srv.Client()
+	client.Timeout = 3 * time.Second
+	res, e := client.Get(srv.URL + "/v1/stream")
+	if e != nil || res.StatusCode != 401 {
+		t.Fatal("missing auth")
+	}
+	res.Body.Close()
+	req, _ := http.NewRequest("GET", srv.URL+"/v1/stream", nil)
+	req.Header.Set("Authorization", "Bearer token")
+	res, e = client.Do(req)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer res.Body.Close()
+	reader := bufio.NewReader(res.Body)
+	receive := func() Snapshot {
+		t.Helper()
+		line, e := reader.ReadString('\n')
+		if e != nil || strings.Contains(line, "/private/secret") {
+			t.Fatal("sse", e)
+		}
+		reader.ReadString('\n')
+		var v Snapshot
+		if json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &v) != nil {
+			t.Fatal("invalid json")
+		}
+		return v
+	}
+	if len(receive().Projects) != 1 {
+		t.Fatal("initial state")
+	}
+	req, _ = http.NewRequest("POST", srv.URL+"/v1/action", strings.NewReader(`{"op":"new","project":"p","text":"用户模块"}`))
+	req.Header.Set("Authorization", "Bearer token")
+	posted, e := client.Do(req)
+	if e != nil {
+		t.Fatal(e)
+	}
+	posted.Body.Close()
+	if len(receive().Chats) != 1 {
+		t.Fatal("missing live update")
+	}
+}
+
+func TestInbox(t *testing.T) {
+	dir := t.TempDir()
+	s, _ := load(context.Background(), filepath.Join(t.TempDir(), "state"), nil)
+	s.Projects = []*Project{{ID: "p", Mode: "serial"}}
+	s.Chats = []*Chat{{ID: "A", Project: "p"}}
+	s.active["A"] = &run{}
+	for i := 0; i < 2; i++ {
+		if err := os.WriteFile(filepath.Join(dir, "task.json"), []byte(`{"op":"stop","id":"external-4","chat":"A","text":"hello"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.collect(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(s.Jobs) != 1 || s.Jobs[0].Status != "queued" {
+		t.Fatal("failed idempotent import")
+	}
+}

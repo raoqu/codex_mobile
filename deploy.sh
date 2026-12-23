@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+umask 077
+root="$HOME/Library/Application Support/codex-mobile"
+label=cc.raoqu.codex-mobile.host
+domain="gui/$(id -u)"
+plist="$HOME/Library/LaunchAgents/$label.plist"
+mode="${1:-local}"
+if [[ "$mode" = rollback ]]; then
+  old="${2:?请指定 release ID}"
+  [[ "$old" =~ ^[a-f0-9]{40}-[0-9]+$ && -f "$root/releases/$old/host" ]] || exit 2
+  codesign --verify --strict -R scripts/host.req "$root/releases/$old/host"
+  launchctl bootout "$domain/$label" 2>/dev/null || true
+  ln -sfn "releases/$old" "$root/current"
+  cp "$root/current/service.plist" "$plist"
+  launchctl bootstrap "$domain" "$plist"
+  address=$(plutil -extract EnvironmentVariables.MOBILE_LISTEN raw -o - "$plist")
+  bind="${address%:*}"
+  if [[ "$bind" = 0.0.0.0 ]]; then bind=127.0.0.1; fi
+  python3 scripts/health.py "$root" "$bind" "${address##*:}" "${old%-*}"
+  exit
+fi
+commit=$(git rev-parse HEAD)
+if [[ -n "$(git status --porcelain)" || ! -f dist/COMMIT || "$(cat dist/COMMIT)" != "$commit" ]]; then
+  echo "请用干净工作区对当前提交运行 ./build.sh" >&2;exit 1
+fi
+openssl dgst -sha256 -verify scripts/release.pub -signature dist/SHA256SUMS.sig dist/SHA256SUMS
+(cd dist && shasum -a 256 -c SHA256SUMS >/dev/null)
+if [[ "$mode" = relay ]]; then exec scripts/relay.sh; fi
+[[ "$mode" = local ]] || exit 2
+codesign --verify --strict -R scripts/host.req dist/macos-arm64/host
+scripts/sign.sh device dist/iphoneos/CodexMobile.app
+scripts/sign.sh device dist/iphonesimulator/CodexMobile.app
+[[ "$(dist/macos-arm64/host version)" = "$commit" ]] || exit 1
+if [[ ! -e "$root/.owner" ]]; then
+  if [[ -e "$root" || -e "$plist" ]] || launchctl print "$domain/$label" >/dev/null 2>&1; then echo "安装目录或服务名已被占用";exit 1; fi
+  mkdir -p "$root";echo "$label" >"$root/.owner"
+fi
+[[ "$(cat "$root/.owner")" = "$label" && ! -L "$root" ]] || exit 1
+if [[ -f "$plist" && "$(plutil -extract Label raw -o - "$plist")" != "$label" ]];then exit 1;fi
+export MOBILE_LISTEN="${MOBILE_LISTEN:-0.0.0.0:8765}"
+port="${MOBILE_LISTEN##*:}"
+bind="${MOBILE_LISTEN%:*}"
+if [[ "$bind" = 0.0.0.0 ]];then bind=127.0.0.1;fi
+pairAddress="${PAIR_ADDRESS:-$(ipconfig getifaddr en0 || echo "$bind")}"
+if [[ "$MOBILE_LISTEN" != 0.0.0.0:* ]];then pairAddress="$bind";fi
+if ! launchctl print "$domain/$label" >/dev/null 2>&1 && lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null; then echo "端口 $port 已占用"; exit 1; fi
+export HOST_CODEX="$(realpath "$(command -v codex)")"
+export HOST_NODE="$(dirname "$(realpath "$(command -v node)")")"
+releaseID="$commit-$(date +%s)"
+release="$root/releases/$releaseID"
+mkdir -p "$release" "$HOME/Library/LaunchAgents"
+install -m 755 dist/macos-arm64/host "$release/host"
+cp dist/{COMMIT,RELEASE,qr.swift} "$release/"
+codesign --verify --strict -R scripts/host.req "$release/host"
+python3 - "$root" "$label" "$release/service.plist" <<'PY'
+import os,plistlib,sys
+root,label,dest=sys.argv[1:]
+env={"PATH":os.environ['HOST_NODE']+":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+     "CODEX_BIN":os.environ['HOST_CODEX'],"MOBILE_HOME":root,"MOBILE_LISTEN":os.environ['MOBILE_LISTEN']}
+if os.getenv("MOBILE_INBOX"):env["MOBILE_INBOX"]=os.environ["MOBILE_INBOX"]
+with open(dest,'wb') as f:plistlib.dump(dict(Label=label,ProgramArguments=[root+"/current/host"],RunAtLoad=True,KeepAlive=True,EnvironmentVariables=env,StandardErrorPath=root+"/host.log",ThrottleInterval=10),f)
+PY
+plutil -lint "$release/service.plist"
+export MOBILE_HOME="$root"
+previous=$(readlink "$root/current" || true)
+if [[ -f "$root/state.json" ]];then
+  python3 - "$root/state.json" <<'PY'
+import json,sys
+if any(j['status'] in ('running','queued') for j in json.load(open(sys.argv[1])).get('jobs') or []):raise SystemExit('主机仍有任务，请等待队列结束后再升级')
+PY
+else
+  "$release/host" add 移动应用 codex-mobile "$PWD"
+fi
+"$release/host" pair "https://$pairAddress:$port"
+xcrun swift dist/qr.swift "$root/pair.json"
+restore(){
+  trap - ERR
+  launchctl bootout "$domain/$label" 2>/dev/null || true
+  if [[ -n "$previous" ]];then
+    ln -sfn "$previous" "$root/current"
+    cp "$root/current/service.plist" "$plist"
+    launchctl bootstrap "$domain" "$plist"
+    echo "已切回 $previous，请复核旧版健康状态" >&2
+  else
+    rm -f "$plist" "$root/current"
+    echo "首次发布失败，无旧版可恢复" >&2
+  fi
+  exit 1
+}
+trap restore ERR
+launchctl bootout "$domain/$label" 2>/dev/null || true
+ln -sfn "releases/$releaseID" "$root/current"
+cp "$release/service.plist" "$plist"
+launchctl bootstrap "$domain" "$plist"
+python3 scripts/health.py "$root" "$bind" "$port" "$commit"
+launchctl print "$domain/$label" | grep 'state = running'
+trap - ERR
+echo "主机 $releaseID 已启动。私密配对码 $root/pair.png"
+# Simulator needs a separate endpoint so the phone can keep using the LAN QR.
+mkdir -p .local/sim
+cp "$root/pair.json" .local/sim/pair.json
+python3 - "$bind" "$port" <<'PY'
+import json,sys,pathlib
+p=pathlib.Path('.local/sim/pair.json')
+pair=json.loads(p.read_text());pair['url']='https://'+sys.argv[1]+':'+sys.argv[2]
+p.write_text(json.dumps(pair))
+PY
+scripts/sim.sh dist/iphonesimulator/CodexMobile.app .local/sim/pair.json
+rm -f .local/sim/pair.json
+if [[ -n "${IOS_DEVICE_ID:-}" ]]; then
+  xcrun devicectl device install app --timeout 60 --device "$IOS_DEVICE_ID" dist/iphoneos/CodexMobile.app
+  xcrun devicectl device info apps --timeout 20 --device "$IOS_DEVICE_ID" --filter "bundleIdentifier == 'cc.raoqu.codex-mobile'" | grep 'cc.raoqu.codex-mobile'
+fi
