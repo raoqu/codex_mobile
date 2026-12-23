@@ -7,14 +7,34 @@ label=cc.raoqu.codex-mobile.host
 domain="gui/$(id -u)"
 plist="$HOME/Library/LaunchAgents/$label.plist"
 mode="${1:-local}"
+# bootout can return while launchd is still tearing down the old service.
+stop_agent(){
+  if ! launchctl print "$domain/$label" >/dev/null 2>&1; then return 0; fi
+  launchctl bootout "$domain/$label" || return 1
+  for _ in {1..40};do
+    sleep 0.25
+    if ! launchctl print "$domain/$label" >/dev/null 2>&1; then return 0; fi
+  done
+  echo "旧服务尚未退出" >&2
+  return 1
+}
+start_agent(){
+  local result
+  for _ in {1..6};do
+    if result=$(launchctl bootstrap "$domain" "$plist" 2>&1); then return 0; fi
+    sleep 0.5
+  done
+  echo "$result" >&2
+  return 1
+}
 if [[ "$mode" = rollback ]]; then
   old="${2:?请指定 release ID}"
   [[ "$old" =~ ^[a-f0-9]{40}-[0-9]+$ && -f "$root/releases/$old/host" ]] || exit 2
   codesign --verify --strict -R scripts/host.req "$root/releases/$old/host"
-  launchctl bootout "$domain/$label" 2>/dev/null || true
+  stop_agent
   ln -sfn "releases/$old" "$root/current"
   cp "$root/current/service.plist" "$plist"
-  launchctl bootstrap "$domain" "$plist"
+  start_agent
   address=$(plutil -extract EnvironmentVariables.MOBILE_LISTEN raw -o - "$plist")
   bind="${address%:*}"
   if [[ "$bind" = 0.0.0.0 ]]; then bind=127.0.0.1; fi
@@ -77,12 +97,12 @@ fi
 xcrun swift dist/qr.swift "$root/pair.json"
 restore(){
   trap - ERR
-  launchctl bootout "$domain/$label" 2>/dev/null || true
+  stop_agent
   if [[ -n "$previous" ]];then
     ln -sfn "$previous" "$root/current"
     cp "$root/current/service.plist" "$plist"
-    launchctl bootstrap "$domain" "$plist"
-    echo "已切回 $previous，请复核旧版健康状态" >&2
+    start_agent
+    echo "已切回 ${previous}，请复核旧版健康状态" >&2
   else
     rm -f "$plist" "$root/current"
     echo "首次发布失败，无旧版可恢复" >&2
@@ -90,10 +110,10 @@ restore(){
   exit 1
 }
 trap restore ERR
-launchctl bootout "$domain/$label" 2>/dev/null || true
+stop_agent
 ln -sfn "releases/$releaseID" "$root/current"
 cp "$release/service.plist" "$plist"
-launchctl bootstrap "$domain" "$plist"
+start_agent
 "$root/current/host" probe "$bind:$port" "$commit"
 launchctl print "$domain/$label" | grep 'state = running'
 trap - ERR
