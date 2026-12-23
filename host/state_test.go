@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -177,5 +178,31 @@ func TestInbox(t *testing.T) {
 	}
 	if len(s.Jobs) != 1 || s.Jobs[0].Status != "queued" {
 		t.Fatal("failed idempotent import")
+	}
+}
+
+func TestTLSProbe(t *testing.T) {
+	dir := t.TempDir()
+	c, e := identity(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	cfg, e := c.tls()
+	if e != nil {
+		t.Fatal(e)
+	}
+	ln, e := net.Listen("tcp", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	s, _ := load(context.Background(), filepath.Join(dir, "state"), nil)
+	srv := http.Server{Handler: s.api(c.Token), TLSConfig: cfg}
+	go srv.ServeTLS(ln, "", "")
+	defer srv.Close()
+	if e = probe(dir, ln.Addr().String(), revision); e != nil {
+		t.Fatal(e)
+	}
+	if e = probe(dir, ln.Addr().String(), "wrong"); e == nil {
+		t.Fatal("accepted wrong revision")
 	}
 }

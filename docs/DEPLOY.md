@@ -61,7 +61,7 @@ launchctl bootout "gui/$(id -u)/$L"
 "$D/current/host" add 工作 订单系统 "$HOME/Projects/orders"
 launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/$L.plist"
 launchctl print "gui/$(id -u)/$L"
-python3 scripts/health.py "$D" 127.0.0.1 8765 "$("$D/current/host" version)"
+"$D/current/host" probe 127.0.0.1:8765 "$("$D/current/host" version)"
 ls "$D/releases"
 ./deploy.sh rollback <旧的版本目录名>
 ```

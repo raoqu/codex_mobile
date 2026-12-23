@@ -18,7 +18,7 @@ if [[ "$mode" = rollback ]]; then
   address=$(plutil -extract EnvironmentVariables.MOBILE_LISTEN raw -o - "$plist")
   bind="${address%:*}"
   if [[ "$bind" = 0.0.0.0 ]]; then bind=127.0.0.1; fi
-  python3 scripts/health.py "$root" "$bind" "${address##*:}" "${old%-*}"
+  MOBILE_HOME="$root" dist/macos-arm64/host probe "$bind:${address##*:}" "${old%-*}"
   exit
 fi
 commit=$(git rev-parse HEAD)
@@ -94,7 +94,7 @@ launchctl bootout "$domain/$label" 2>/dev/null || true
 ln -sfn "releases/$releaseID" "$root/current"
 cp "$release/service.plist" "$plist"
 launchctl bootstrap "$domain" "$plist"
-python3 scripts/health.py "$root" "$bind" "$port" "$commit"
+"$root/current/host" probe "$bind:$port" "$commit"
 launchctl print "$domain/$label" | grep 'state = running'
 trap - ERR
 echo "主机 $releaseID 已启动。私密配对码 $root/pair.png"

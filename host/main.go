@@ -242,6 +242,10 @@ func main() {
 		dir = filepath.Join(home, "Library", "Application Support", "codex-mobile")
 	}
 	must(os.MkdirAll(dir, 0700))
+	if len(os.Args) == 4 && os.Args[1] == "probe" {
+		must(probe(dir, os.Args[2], os.Args[3]))
+		return
+	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if len(os.Args) == 3 && os.Args[1] == "pair" {
@@ -269,7 +273,7 @@ func main() {
 		return
 	}
 	if len(os.Args) != 1 {
-		log.Fatal("usage: host [version | pair https://address:port | add GROUP NAME DIRECTORY]")
+		log.Fatal("usage: host [version | probe ADDRESS:PORT COMMIT | pair https://address:port | add GROUP NAME DIRECTORY]")
 	}
 	if len(s.Projects) == 0 {
 		log.Fatal("先运行 host add GROUP NAME DIRECTORY 注册项目")

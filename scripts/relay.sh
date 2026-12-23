@@ -91,4 +91,4 @@ version=$(printf 'GET /health HTTP/1.0\r\nHost: codex-mobile.local\r\n\r\n' | ti
 test "$version" = "${2%-*}"
 ./relay -version
 REMOTE
-python3 scripts/health.py "$HOME/Library/Application Support/codex-mobile" "$listen" "$port" "${id%-*}"
+dist/macos-arm64/host probe "$listen:$port" "${id%-*}"
