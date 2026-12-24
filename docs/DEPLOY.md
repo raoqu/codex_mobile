@@ -4,16 +4,16 @@
 
 在 Apple Silicon Mac 上使用 Go 1.24.4、Xcode 27.1、Python 3.9+、OpenSSL、Node 和已登录的 Codex CLI。用 `codex login status` 确认。脚本均以自身路径为根目录，环境变量通过 export 或命令前缀传入，见 .env.example。不会隐式加载环境文件。
 
-- `./dev.sh check` 检查格式、脚本语法、go vet、竞态、单元测试、TLS 中继、真实 Codex 程序对本地 Responses 测试接口的恢复、引导和压缩，最后编译模拟器应用。安装桌面版时，TestMobileDesktopRoundTrip 在隔离的 CODEX_HOME 下用第二个 App Server 进程验证项目列表、标题、跨端续写、重启、归档和恢复。不使用线上模型。
+- `./dev.sh check` 检查格式、脚本语法、go vet、竞态、单元测试、TLS 中继、真实 Codex 程序对本地 Responses 测试接口的恢复、引导和压缩，最后编译模拟器应用。安装桌面版时，TestMobileDesktopRoundTrip 在隔离的 CODEX_HOME 下经 HTTP 创建会话，验证重复提交、首轮 SSE 增量、临时命名请求和标题回写，再用独立的桌面 App Server 进程验证项目列表、标题、跨端续写、重启、归档和恢复。不使用线上模型。
 - `./dev.sh` 启动签名开发主机和 iOS 模拟器。回环端口 DEV_PORT 默认 18764，状态在 .local/dev。发送任务会调用真实模型并有权修改本项目。Ctrl+C 停止主机。
 - `SIMULATOR_ID=<模拟器UDID> ./dev.sh ui` 在隔离目录和回环端口 18763、18762 上使用 Python 测试替身跑 XCUITest。外观测试会切换深浅色并重启应用，截图存入测试报告，结束时恢复为跟随系统。用 `xcrun simctl list devices available` 查找 UDID。开发和测试会更换所选模拟器的配对，重新运行部署可切回正式主机。
 - 直接开发 Swift 可打开 ios/CodexMobile.xcodeproj。修改工程定义后在 ios 下运行 `xcodegen generate`。脚本的模拟器目标为 arm64。仓库根目录运行 `xcrun swift scripts/icon.swift` 可重新生成桌面图标和应用内标记。
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.9、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.10、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
 
-1.9 的项目组筛选和折叠搜索由 iOS 客户端处理，可沿用 1.8 的 Go 主机和现有中继。
+1.10 的空白会话入口、首条消息与会话一起保存、桌面短标题和项目移除同步需升级 Go 主机及 iOS，沿用已有配对和中继。新版手机连接旧主机时仍可在首次发送时分两次创建和入队，标题使用首条消息。旧手机连接新主机仍只创建标题草稿。
 
 Apple Development 团队 4KWT6HL672，叶证书 SHA-1 为 F819C0842C0FAC385565783C2CE60FB902D8F241。主机标识 cc.raoqu.codex-mobile.host，iOS 标识 cc.raoqu.codex-mobile。主机和模拟器包通过 scripts/sign.sh 使用钥匙串固定签名，真机包由 Xcode 开发签名后校验同一证书。预期要求在 scripts/host.req 与 scripts/sign.sh。证书更换需要同步更新、重新验证固定安装位置和权限。未验证所有系统权限在升级后的延续性。
 
@@ -38,7 +38,7 @@ IOS_DEVICE_ID=<已配对的设备ID> ./deploy.sh
 open "$HOME/Library/Application Support/codex-mobile/pair.png"
 ```
 
-Mac 安装根目录为 ~/Library/Application Support/codex-mobile，版本目录 releases/提交-时间戳，固定入口 current/host。以当前用户通过 ~/Library/LaunchAgents/cc.raoqu.codex-mobile.host.plist 启动。部署会记录 codex 与 node 的实际位置，升级 Node 后可重新部署。主机默认监听 0.0.0.0:8765，仅接受私网及回环。MOBILE_LISTEN 可指定固定 IPv4 地址和端口。开启桌面同步时直接展示桌面项目。旧版部署自动注册的「移动应用 / codex-mobile」仅在匹配原安装目录、没有会话且未自定义分组时隐藏，保留原记录。首次以 MOBILE_DESKTOP=0 独立运行时仍注册当前工程。首次访问受 macOS 保护的项目目录时系统可能询问权限。日志为 host.log，数据为 state.json，认证为 identity.json。MOBILE_INBOX 默认未开启。
+Mac 安装根目录为 ~/Library/Application Support/codex-mobile，版本目录 releases/提交-时间戳，固定入口 current/host。以当前用户通过 ~/Library/LaunchAgents/cc.raoqu.codex-mobile.host.plist 启动。部署会记录 codex 与 node 的实际位置，升级 Node 后可重新部署。主机默认监听 0.0.0.0:8765，仅接受私网及回环。MOBILE_LISTEN 可指定固定 IPv4 地址和端口。开启桌面同步时直接展示桌面项目。旧版部署自动注册的「移动应用 / codex-mobile」在匹配原安装目录、没有会话且未自定义分组时隐藏，保留原记录。工作区搬迁后，已隐藏的空记录保持隐藏。首次以 MOBILE_DESKTOP=0 独立运行时仍注册当前工程。首次访问受 macOS 保护的项目目录时系统可能询问权限。日志为 host.log，数据为 state.json，认证为 identity.json。MOBILE_INBOX 默认未开启。
 
 手机打开 Codex Mobile，允许局域网和相机，扫描 Mac 上的 pair.png。也可将同目录的 pair.json 仅通过可信通道粘贴进手机。模拟器自动使用回环地址。配对地址优先使用 PAIR_ADDRESS，默认取 IPv4 默认路由的网卡地址，再回退到 en0。MOBILE_HOST_NAME 默认取 LocalHostName。地址变动或改用 VPN 时用以下命令重新生成配对码。不会更换原有身份。
 
@@ -82,7 +82,7 @@ ssh -o BatchMode=yes -o StrictHostKeyChecking=yes ultra 'cat "$HOME/Library/Appl
 
 ## 桌面同步与缓存管理
 
-部署时默认 MOBILE_DESKTOP=1，读取当前用户 CODEX_HOME，默认 ~/.codex。主机使用桌面内置程序 /Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex 来续接桌面会话。安装位置不同时，可设置 MOBILE_DESKTOP_BIN 后重新部署。未找到正确的桌面程序时历史仍可查看。手机在已关联的项目中新建会话后，首次执行才写入桌面线程。切换设备前等当前一轮结束。手机每约 4 秒刷新桌面索引，也能下拉刷新。若桌面列表没有即时变化，可重新打开项目。开发环境默认关闭同步，按需运行 `MOBILE_DESKTOP=1 ./dev.sh`。UI 测试始终使用合成数据库。
+部署时默认 MOBILE_DESKTOP=1，读取当前用户 CODEX_HOME，默认 ~/.codex。主机使用桌面内置程序 /Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex 来续接桌面会话。安装位置不同时，可设置 MOBILE_DESKTOP_BIN 后重新部署。未找到正确的桌面程序时历史仍可查看。点「+」进入空白会话后，直接返回不会保存。首次发送并开始执行时才写入桌面线程。桌面项目会在首轮额外发起一次临时的短标题生成请求，可能产生用量。生成前或失败时显示首条消息。切换设备前等当前一轮结束。主机每约 2 秒同步桌面索引。下拉刷新或重新连接项目列表时会先读取索引。桌面移除项目后，手机草稿随项目隐藏，独立手动注册的目录保留。若桌面列表没有即时变化，可重新打开项目。开发环境默认关闭同步，按需运行 `MOBILE_DESKTOP=1 ./dev.sh`。UI 测试始终使用隔离项目目录和合成数据库。
 
 1.8 的队列引导和默认并行需要更新每台 Go 主机及 iOS。无需改动中继。升级会保留原有身份和配对。旧版项目的调度默认值会一次性迁移为并行，单会话覆盖保留。若项目需要串行，在「⋮」中选择「切换为串行」。查看手机时可下拉刷新，若报告索引不可用，检查 host.log、CODEX_HOME 位置、当前用户对三个 SQLite 文件及 WAL 的读取权限。无需将数据库复制到手机。桌面历史可能包含敏感信息，配对仅限自己的设备。需要关闭桌面同步时使用 `MOBILE_DESKTOP=0 ./deploy.sh`。要清除磁盘历史缓存，可在停止服务后移走安装目录中的 desktop-pages 子目录。切勿删除桌面 SQLite、配对身份或移动任务状态文件。
 

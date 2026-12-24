@@ -39,12 +39,21 @@ struct SerialIndicator: View {
   }
 }
 
+enum Destination: Hashable {
+  case draft(String)
+  case chat(String)
+
+  var selected: String {
+    if case .chat(let id) = self { return id }
+    return ""
+  }
+}
+
 struct Workspace: View {
   @EnvironmentObject var client: Client
-  @State private var path = [String]()
+  @State private var path = [Destination]()
   @State private var tab = 0
   @State private var settings = false
-  @State private var creating: Project?
   @State private var grouping: Project?
   @State private var collapsed = Set<String>()
   @State private var showAll = Set<String>()
@@ -80,30 +89,31 @@ struct Workspace: View {
       .onChange(of: groups) { _, names in
         if let selectedGroup, !names.contains(selectedGroup) { self.selectedGroup = nil }
       }
-      .navigationDestination(for: String.self) { id in
-        if let c = client.data.chats.first(where: { $0.id == id }) {
-          Conversation(initialChat: c).id(id)
-        } else if client.data.selected == id && !client.loadingHistory {
-          ContentUnavailableView(
-            "会话已移出列表", systemImage: "archivebox", description: Text("会话可能已在桌面端归档。"))
-        } else {
-          ProgressView("正在载入会话")
+      .navigationDestination(for: Destination.self) { destination in
+        switch destination {
+        case .draft(let project):
+          if client.data.projects.contains(where: { $0.id == project }) {
+            Conversation(initialChat: .draft(project)) { id in
+              guard path.last == destination else { return }
+              collapsed.remove(project)
+              path = [.chat(id)]
+            }
+          } else {
+            ContentUnavailableView("项目已移出列表", systemImage: "folder")
+          }
+        case .chat(let id):
+          if let c = client.data.chats.first(where: { $0.id == id }) {
+            Conversation(initialChat: c).id(id)
+          } else if client.data.selected == id && !client.loadingHistory {
+            ContentUnavailableView(
+              "会话已移出列表", systemImage: "archivebox", description: Text("会话可能已在桌面端归档。"))
+          } else {
+            ProgressView("正在载入会话")
+          }
         }
       }
-      .onChange(of: path) { _, ids in client.select(ids.last ?? "") }
+      .onChange(of: path) { _, ids in client.select(ids.last?.selected ?? "") }
       .sheet(isPresented: $settings) { Pairing() }
-      .alert(
-        "新建会话",
-        isPresented: Binding(get: { creating != nil }, set: { if !$0 { creating = nil } }),
-        presenting: creating
-      ) { p in
-        TextField("会话标题", text: $title)
-        Button("创建") { create(p, title) }.disabled(
-          title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        Button("取消", role: .cancel) {}
-      } message: { p in
-        Text(p.name)
-      }
       .alert(
         "新建项目分组",
         isPresented: Binding(get: { grouping != nil }, set: { if !$0 { grouping = nil } }),
@@ -295,17 +305,7 @@ struct Workspace: View {
           ContentUnavailableView("该项目组暂无项目", systemImage: "folder")
         }
       }.padding(.horizontal, 16).padding(.bottom, 16).frame(maxWidth: 720)
-    }.scrollDismissesKeyboard(.interactively).refreshable { client.watch() }
-  }
-
-  func create(_ p: Project, _ name: String) {
-    Task {
-      do {
-        let id = try await client.perform("new", project: p.id, text: name)
-        collapsed.remove(p.id)
-        path = [id]
-      } catch { client.alert = error.localizedDescription }
-    }
+    }.scrollDismissesKeyboard(.interactively).refreshable { await client.refresh() }
   }
 
   func projectMenu(_ p: Project) -> some View {
@@ -376,8 +376,7 @@ struct Workspace: View {
           Image(systemName: "eye").foregroundStyle(.secondary).accessibilityLabel("仅查看")
         } else {
           Button {
-            title = ""
-            creating = p
+            path = [.draft(p.id)]
           } label: {
             Image(systemName: "plus").font(.headline).frame(width: 44, height: 46).contentShape(
               Rectangle())
@@ -410,7 +409,7 @@ struct Workspace: View {
 struct ChatRow: View {
   let chat: Chat
   var body: some View {
-    NavigationLink(value: chat.id) {
+    NavigationLink(value: Destination.chat(chat.id)) {
       HStack(spacing: 9) {
         Image(
           systemName: chat.active
@@ -488,7 +487,7 @@ struct Statistics: View {
           }
         }.padding(18).background(Color.paper, in: .rect(cornerRadius: 17))
       }.padding(16).frame(maxWidth: 720)
-    }.refreshable { client.watch() }
+    }.refreshable { await client.refresh() }
   }
 }
 

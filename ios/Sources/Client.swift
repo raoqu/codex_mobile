@@ -14,6 +14,14 @@ struct Chat: Codable, Identifiable, Equatable {
   var active: Bool { running || busy == true }
   let running: Bool
   let waiting, compactions, used, window: Int
+
+  // View-only placeholder. No identifier, subscription or persistent draft.
+  static func draft(_ project: String) -> Chat {
+    Chat(
+      id: "", project: project, title: "新会话", mode: "inherit", last: "",
+      thread: nil, desktop: nil, readOnly: nil, busy: nil, pinned: nil,
+      running: false, waiting: 0, compactions: 0, used: 0, window: 0)
+  }
 }
 struct Item: Codable, Identifiable, Equatable {
   let id, kind, text: String
@@ -381,12 +389,22 @@ final class Client: ObservableObject {
     guard let (_, response) = try? await session.data(for: request) else { return false }
     return (response as? HTTPURLResponse)?.statusCode == 200
   }
-  func watch() {
+  func refresh() async {
+    await withCheckedContinuation { done in
+      watch { done.resume() }
+    }
+  }
+  func watch(onRefresh: (() -> Void)? = nil) {
     stream?.cancel()
-    guard let session, foreground else { return }
+    guard let session, foreground else {
+      onRefresh?()
+      return
+    }
     let key = selected
     let path = "/v1/stream?chat=\(key)&limit=\(limit)&delta=1"
     stream = Task {
+      var finish = onRefresh
+      defer { finish?() }
       var next = online ? endpoint : nil
       var triedAlternate = false
       while !Task.isCancelled, let pair, session === self.session {
@@ -435,6 +453,8 @@ final class Client: ObservableObject {
               issue = nil
             }
             if data != snapshot { data = snapshot }
+            finish?()
+            finish = nil
           }
           throw Failure("主机断开，正在重连")
         } catch {
@@ -453,6 +473,8 @@ final class Client: ObservableObject {
           next = nil
           triedAlternate = false
           issue = pair.relay == nil ? error.localizedDescription : "直连和中继均不可用，请检查网络或主机状态"
+          finish?()
+          finish = nil
           try? await Task.sleep(for: .seconds(3))
         }
       }
@@ -463,6 +485,26 @@ final class Client: ObservableObject {
     _ op: String, project: String = "", chat: String = "", job: String = "", text: String = "",
     id: String = "", queued: String = ""
   ) async throws -> String {
+    let reply = try await post([
+      "op": op, "project": project, "chat": chat, "job": job, "text": text,
+      "id": id.isEmpty ? UUID().uuidString : id, "queued": queued,
+    ])
+    return reply["id"] ?? ""
+  }
+  func create(project: String, prompt: String, id: String) async throws
+    -> (chat: String, queued: Bool)
+  {
+    // Older hosts require a title and ignore prompt. Keep it within 256 bytes.
+    let line = prompt.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    let title = String(line.unicodeScalars.prefix(60))
+    let reply = try await post([
+      "op": "new", "project": project, "text": title, "prompt": prompt, "id": id,
+    ])
+    guard let chat = reply["id"], !chat.isEmpty else { throw Failure("未收到会话编号") }
+    if let job = reply["job"], job != id { throw Failure("主机返回的任务编号不匹配") }
+    return (chat, reply["job"] != nil)
+  }
+  private func post(_ fields: [String: String]) async throws -> [String: String] {
     // Never retry a POST on a second path. The first may already have arrived.
     guard online, let endpoint, let pair, let session,
       let address = endpoint.hasPrefix("wss://") ? tunnel?.local : endpoint,
@@ -474,16 +516,13 @@ final class Client: ObservableObject {
     r.httpMethod = "POST"
     r.setValue("application/json", forHTTPHeaderField: "Content-Type")
     r.setValue("Bearer " + pair.token, forHTTPHeaderField: "Authorization")
-    r.httpBody = try JSONEncoder().encode([
-      "op": op, "project": project, "chat": chat, "job": job, "text": text,
-      "id": id.isEmpty ? UUID().uuidString : id, "queued": queued,
-    ])
+    r.httpBody = try JSONEncoder().encode(fields)
     let (bytes, resp) = try await session.data(for: r)
     guard session === self.session else { throw CancellationError() }
     guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
       throw Failure(String(decoding: bytes, as: UTF8.self))
     }
-    return try JSONDecoder().decode([String: String].self, from: bytes)["id"] ?? ""
+    return try JSONDecoder().decode([String: String].self, from: bytes)
   }
   func act(
     _ op: String, project: String = "", chat: String = "", job: String = "", text: String = ""

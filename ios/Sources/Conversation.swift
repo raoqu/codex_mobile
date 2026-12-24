@@ -2,11 +2,14 @@ import SwiftUI
 
 struct Conversation: View {
   let initialChat: Chat
+  var didCreate: ((String) -> Void)? = nil
+  var isDraft: Bool { initialChat.id.isEmpty }
   var chat: Chat { client.data.chats.first { $0.id == initialChat.id } ?? initialChat }
   @EnvironmentObject var client: Client
   @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
   @State private var draft = ""
   @State private var requestID = UUID().uuidString
+  @State private var legacyDraft: String?
   @State private var sending = false
   @State private var history = false
   @State private var queue = false
@@ -20,6 +23,7 @@ struct Conversation: View {
   var waiting: [Job] { jobs.filter(\.waiting) }
   var project: Project? { client.data.projects.first { $0.id == chat.project } }
   var emptyDescription: String {
+    if isDraft { return "发送第一条消息后才会保存会话。" }
     if chat.desktop == true { return "主机会自动同步桌面端的新消息。" }
     if project?.desktop == true { return "发送首条消息后，会话将同步到 Mac 上的 Codex App。" }
     return "发送第一个任务，后续消息会沿用本次会话的上下文。"
@@ -67,49 +71,53 @@ struct Conversation: View {
           }.font(.caption2).foregroundStyle(.secondary)
         }
       }
-      ToolbarItem(placement: .topBarTrailing) {
-        Menu {
-          if chat.desktop == true {
-            Label("已关联 Codex 桌面会话", systemImage: "desktopcomputer")
-          } else if project?.desktop == true {
-            Label(
-              chat.thread == nil ? "待首次发送" : "正在同步到桌面", systemImage: "arrow.triangle.2.circlepath")
-          }
-          Section("同项目调度") {
-            ForEach(["inherit", "serial", "parallel"], id: \.self) { mode in
-              Button {
-                client.act("mode", chat: chat.id, text: mode)
-              } label: {
-                Label(modeName(mode), systemImage: mode == chat.mode ? "checkmark" : "")
-              }
-            }
-            Text("同一会话内始终逐条执行。并行会话请避免修改同一文件。")
-          }
-          Section("上下文 · 已压缩 \(chat.compactions) 次") {
-            if chat.window > 0 { Text("最近一轮约 \(chat.used) / \(chat.window) tokens") }
-            Button {
-              confirm = true
-            } label: {
-              Label("压缩上下文", systemImage: "arrow.down.right.and.arrow.up.left")
-            }.disabled(chat.thread == nil || unavailable || onDesktop)
-          }
-          Section("已完成的任务") {
-            Toggle("显示完整过程", isOn: $history)
-          }
+      if !isDraft {
+        ToolbarItem(placement: .topBarTrailing) {
           Menu {
-            Picker("外观", selection: $appearance) {
-              ForEach(Appearance.allCases, id: \.self) { option in
-                Label(option.title, systemImage: option.symbol).tag(option)
+            if chat.desktop == true {
+              Label("已关联 Codex 桌面会话", systemImage: "desktopcomputer")
+            } else if project?.desktop == true {
+              Label(
+                chat.thread == nil ? "待首次发送" : "正在同步到桌面", systemImage: "arrow.triangle.2.circlepath"
+              )
+            }
+            Section("同项目调度") {
+              ForEach(["inherit", "serial", "parallel"], id: \.self) { mode in
+                Button {
+                  client.act("mode", chat: chat.id, text: mode)
+                } label: {
+                  Label(modeName(mode), systemImage: mode == chat.mode ? "checkmark" : "")
+                }
               }
-            }.pickerStyle(.inline)
+              Text("同一会话内始终逐条执行。并行会话请避免修改同一文件。")
+            }
+            Section("上下文 · 已压缩 \(chat.compactions) 次") {
+              if chat.window > 0 { Text("最近一轮约 \(chat.used) / \(chat.window) tokens") }
+              Button {
+                confirm = true
+              } label: {
+                Label("压缩上下文", systemImage: "arrow.down.right.and.arrow.up.left")
+              }.disabled(chat.thread == nil || unavailable || onDesktop)
+            }
+            Section("已完成的任务") {
+              Toggle("显示完整过程", isOn: $history)
+            }
+            Menu {
+              Picker("外观", selection: $appearance) {
+                ForEach(Appearance.allCases, id: \.self) { option in
+                  Label(option.title, systemImage: option.symbol).tag(option)
+                }
+              }.pickerStyle(.inline)
+            } label: {
+              Label("外观", systemImage: appearance.symbol)
+            }
           } label: {
-            Label("外观", systemImage: appearance.symbol)
-          }
-        } label: {
-          Image(systemName: "ellipsis.circle")
-        }.accessibilityLabel("会话菜单")
+            Image(systemName: "ellipsis.circle")
+          }.accessibilityLabel("会话菜单")
+        }
       }
     }
+    .onAppear { if isDraft { focused = true } }
     .confirmationDialog(
       "压缩将概括较早的上下文，可能消耗 Token。历史输出仍可查看。", isPresented: $confirm, titleVisibility: .visible
     ) {
@@ -195,19 +203,35 @@ struct Conversation: View {
     ScrollViewReader { proxy in
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 21) {
-          if client.loadingHistory {
+          if !isDraft && client.loadingHistory {
             ProgressView("正在加载历史").font(.caption).frame(maxWidth: .infinity)
-          } else if client.data.older {
+          } else if !isDraft && client.data.older {
             Button("载入更早的任务") {
               following = false
               client.more()
             }.frame(maxWidth: .infinity)
           }
-          if jobs.isEmpty && client.data.selected == chat.id && !client.loadingHistory {
-            ContentUnavailableView(
-              chat.desktop == true ? "暂无可见历史" : "新会话", systemImage: "text.bubble",
-              description: Text(emptyDescription)
-            ).padding(.top, 68)
+          if isDraft || (jobs.isEmpty && client.data.selected == chat.id && !client.loadingHistory)
+          {
+            ContentUnavailableView {
+              Label(
+                isDraft ? "新会话" : (chat.desktop == true ? "暂无可见历史" : "未发送的草稿"),
+                systemImage: "text.bubble")
+            } description: {
+              Text(emptyDescription)
+            } actions: {
+              if !isDraft && chat.desktop != true && chat.thread == nil && draft.isEmpty
+                && !unavailable
+              {
+                Button("将标题填入输入框") {
+                  draft = chat.title
+                  focused = true
+                }
+              }
+            }.padding(.top, 68)
+          } else if !jobs.isEmpty && jobs.allSatisfy(\.waiting) {
+            Label("首条消息已排队，等待执行", systemImage: "clock")
+              .font(.callout).foregroundStyle(.secondary)
           }
           ForEach(jobs.filter { !$0.waiting }) { j in
             TurnView(job: j, all: history)
@@ -264,7 +288,8 @@ struct Conversation: View {
       HStack(alignment: .bottom, spacing: 8) {
         TextField(running == nil ? "发送任务…" : "排队或引导当前任务…", text: $draft, axis: .vertical).lineLimit(
           1...6
-        ).accessibilityIdentifier("composer").focused($focused).padding(.vertical, 9)
+        ).accessibilityIdentifier("composer").focused($focused).disabled(isDraft && sending)
+          .padding(.vertical, 9)
           .onChange(of: draft) { _, _ in requestID = UUID().uuidString }
         if let r = running, !r.compact {
           Button("引导") { send(steer: r.id) }.font(.subheadline.bold()).frame(minHeight: 38)
@@ -274,7 +299,9 @@ struct Conversation: View {
           send(steer: nil)
         } label: {
           Group {
-            if running == nil && waiting.isEmpty {
+            if isDraft && sending {
+              ProgressView().tint(Color.onIris)
+            } else if running == nil && waiting.isEmpty {
               Image(systemName: "arrow.up").font(.headline)
             } else {
               Text("排队").font(.subheadline.bold())
@@ -301,6 +328,21 @@ struct Conversation: View {
     Task {
       defer { sending = false }
       do {
+        if isDraft {
+          if legacyDraft == nil {
+            let result = try await client.create(project: chat.project, prompt: text, id: key)
+            if result.queued {
+              didCreate?(result.chat)
+              return
+            }
+            legacyDraft = result.chat
+          }
+          if let legacyDraft {
+            try await client.perform("enqueue", chat: legacyDraft, text: text, id: key)
+            didCreate?(legacyDraft)
+          }
+          return
+        }
         try await client.perform(
           steer == nil ? "enqueue" : "steer", chat: chat.id, job: steer ?? "", text: text, id: key)
         if draft == text { draft = "" }

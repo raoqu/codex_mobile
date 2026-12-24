@@ -167,6 +167,10 @@ func testProtocol(t *testing.T, path string, native bool) {
 }
 
 func fixtureAnswer(w http.ResponseWriter, n int64) {
+	fixtureStream(w, n, "fixture answer", nil)
+}
+
+func fixtureStream(w http.ResponseWriter, n int64, answer string, afterDelta func()) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	write := func(kind string, data object) {
 		data["type"] = kind
@@ -177,8 +181,12 @@ func fixtureAnswer(w http.ResponseWriter, n int64) {
 	item := object{"id": fmt.Sprint("msg_", n), "type": "message", "role": "assistant", "phase": "final_answer", "content": []object{}}
 	write("response.created", object{"response": object{"id": "resp_1", "status": "in_progress"}})
 	write("response.output_item.added", object{"output_index": 0, "item": item})
-	write("response.output_text.delta", object{"item_id": item["id"], "output_index": 0, "content_index": 0, "delta": "fixture"})
-	item["content"] = []object{{"type": "output_text", "text": "fixture answer"}}
+	delta, _, _ := strings.Cut(answer, " ")
+	write("response.output_text.delta", object{"item_id": item["id"], "output_index": 0, "content_index": 0, "delta": delta})
+	if afterDelta != nil {
+		afterDelta()
+	}
+	item["content"] = []object{{"type": "output_text", "text": answer}}
 	write("response.output_item.done", object{"output_index": 0, "item": item})
 	write("response.completed", object{"response": object{"id": "resp_1", "status": "completed", "output": []object{item}, "usage": object{"input_tokens": 50, "output_tokens": 2, "total_tokens": 52}}})
 }

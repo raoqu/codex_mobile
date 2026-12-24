@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"io"
@@ -13,6 +14,17 @@ import (
 	"testing"
 	"time"
 )
+
+func TestParseTitle(t *testing.T) {
+	if got := parseTitle(`{"title":" 修复会话同步 "}`); got != "修复会话同步" {
+		t.Fatal("valid short title lost", got)
+	}
+	for _, raw := range []string{"no json", `{}`, `{"title":" "}`, `{"title":"a\nb"}`, `{"title":"` + strings.Repeat("长", 65) + `"}`} {
+		if got := parseTitle(raw); got != "" {
+			t.Fatalf("invalid title replaced the first message: %q", got)
+		}
+	}
+}
 
 // Talk to a second, independent desktop App Server in a disposable CODEX_HOME.
 // Its first turn must see the mobile prompt, and vice versa after a restart.
@@ -30,18 +42,38 @@ func TestMobileDesktopRoundTrip(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 	defer cancel()
-	var calls atomic.Int64
+	var calls, titles atomic.Int64
+	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/responses") {
 			http.NotFound(w, r)
 			return
 		}
 		b, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(b), "拟一个简短") {
+			if !strings.Contains(string(b), "first-on-phone") || strings.Contains(string(b), "legacy fallback") {
+				t.Error("title should use only the first prompt")
+			}
+			titles.Add(1)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return
+			}
+			fixtureStream(w, 99, `{"title":"Phone title"}`, nil)
+			return
+		}
 		n := calls.Add(1)
 		if !strings.Contains(string(b), "first-on-phone") || n >= 2 && !strings.Contains(string(b), "second-on-desktop") {
 			t.Error("thread lost its prior context")
 		}
-		fixtureAnswer(w, n)
+		fixtureStream(w, n, "fixture answer", func() {
+			select {
+			case <-release:
+			case <-ctx.Done():
+			case <-r.Context().Done():
+			}
+		})
 	}))
 	defer srv.Close()
 	// Use native project and thread methods without reading a real sidebar.
@@ -131,20 +163,84 @@ func TestMobileDesktopRoundTrip(t *testing.T) {
 		return s
 	}
 	s := boot()
-	id, err := s.act(ctx, Action{Op: "new", Project: "mac-" + pid, Text: "Phone title"})
-	if err != nil {
-		t.Fatal(err)
+	defer func() { cancel(); s.workers.Wait() }()
+	phone := httptest.NewServer(s.api("test"))
+	defer phone.Close()
+	request := func(method, path, body string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, method, phone.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer test")
+		res, err := phone.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.StatusCode != http.StatusOK {
+			res.Body.Close()
+			t.Fatal(res.Status)
+		}
+		return res
 	}
-	if calls.Load() != 0 || s.chat(id).Thread != "" {
-		t.Fatal("starting a draft ran a model")
+	body := `{"op":"new","project":"mac-` + pid + `","id":"first","text":"legacy fallback","prompt":"first-on-phone"}`
+	create := func() string {
+		t.Helper()
+		res := request("POST", "/v1/action", body)
+		defer res.Body.Close()
+		var reply struct{ ID, Job string }
+		if err := json.NewDecoder(res.Body).Decode(&reply); err != nil || reply.ID == "" || reply.Job != "first" {
+			t.Fatal("missing create and send receipt", err)
+		}
+		return reply.ID
+	}
+	id := create()
+	if create() != id {
+		t.Fatal("duplicate create")
 	}
 	if _, err = s.act(ctx, Action{Op: "mode", Chat: id, Text: "parallel"}); err != nil {
 		t.Fatal(err)
 	}
-	send := func(prompt string) {
-		if _, err := s.act(ctx, Action{Op: "enqueue", Chat: id, Text: prompt}); err != nil {
-			t.Fatal(err)
+	// Keep the model fixture blocked until the phone receives a partial reply.
+	res := request("GET", "/v1/stream?delta=1&chat="+id, "")
+	defer res.Body.Close()
+	scanner := bufio.NewScanner(res.Body)
+	streamed := false
+	for scanner.Scan() {
+		line, ok := strings.CutPrefix(scanner.Text(), "data: ")
+		if !ok {
+			continue
 		}
+		var v Snapshot
+		if err := json.Unmarshal([]byte(line), &v); err != nil || len(v.Order) != 1 || v.Order[0] != "first" {
+			t.Fatalf("bad first snapshot: %s", line)
+		}
+		for _, j := range v.Jobs {
+			if j.Status != "running" || j.Chat != id || j.Prompt != "first-on-phone" {
+				t.Fatalf("unexpected first turn: %+v", j)
+			}
+			for _, it := range j.Items {
+				if it.Kind == "message" && it.Text == "fixture" {
+					streamed = true
+				}
+			}
+		}
+		if streamed {
+			break
+		}
+	}
+	res.Body.Close()
+	if !streamed {
+		t.Fatal("no first-turn delta", scanner.Err())
+	}
+	s.Lock()
+	fallback := s.chat(id).Title
+	s.Unlock()
+	if fallback != "first-on-phone" {
+		t.Fatalf("missing preview: %s", fallback)
+	}
+	close(release)
+	finish := func() {
 		s.workers.Wait()
 		j := s.Jobs[len(s.Jobs)-1]
 		if j.Status != "completed" {
@@ -152,10 +248,10 @@ func TestMobileDesktopRoundTrip(t *testing.T) {
 		}
 		s.refreshDesktop()
 	}
-	send("first-on-phone")
+	finish()
 	c := s.chat(id)
 	if len(s.Chats) != 1 || c == nil || !c.Desktop || c.ReadOnly || c.Title != "Phone title" || c.Mode != "parallel" {
-		t.Fatalf("not promoted: %+v", c)
+		t.Fatalf("not promoted: %+v title requests: %d", c, titles.Load())
 	}
 	tid := c.Thread
 	desktopClient(func(call func(string, object) object) {
@@ -184,7 +280,10 @@ func TestMobileDesktopRoundTrip(t *testing.T) {
 		}
 	}
 	verify("first-on-phone", "second-on-desktop")
-	send("third-on-phone")
+	if _, err := s.act(ctx, Action{Op: "enqueue", Chat: id, Text: "third-on-phone"}); err != nil {
+		t.Fatal(err)
+	}
+	finish()
 	verify("first-on-phone", "second-on-desktop", "third-on-phone")
 	desktopClient(func(call func(string, object) object) {
 		rows := call("thread/list", object{"projectId": pid})["data"].([]any)
@@ -203,7 +302,7 @@ func TestMobileDesktopRoundTrip(t *testing.T) {
 		t.Fatalf("lost restored mobile thread: %+v", c)
 	}
 	verify("first-on-phone", "second-on-desktop", "third-on-phone")
-	if calls.Load() != 3 || s.chat(id).Thread != tid {
+	if calls.Load() != 3 || titles.Load() != 1 || s.chat(id).Thread != tid {
 		t.Fatal("extra call or duplicate thread")
 	}
 }

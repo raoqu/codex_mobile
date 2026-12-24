@@ -112,6 +112,49 @@ func TestQueue(t *testing.T) {
 	close(gates["c"])
 	s.workers.Wait()
 }
+
+func TestCreateAndSend(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state")
+	s, _ := load(ctx, path, nil)
+	s.Projects = []*Project{{ID: "p", Mode: "serial"}, {ID: "q", Mode: "serial"}}
+	s.Chats = []*Chat{{ID: "busy", Project: "p", Busy: true}}
+	text := "first\nmessage"
+	start := Action{Op: "new", Project: "p", ID: "first-job", Text: "title", Prompt: &text}
+	empty := " "
+	for _, invalid := range []Action{
+		{Op: "new", Project: "p", ID: "id", Text: "title", Prompt: &empty},
+		{Op: "new", Project: "p", Text: "title", Prompt: &text},
+		{Op: "new", Project: "p", ID: "desktop-id", Text: "title", Prompt: &text},
+	} {
+		if _, err := s.act(ctx, invalid); err == nil || len(s.Chats) != 1 || len(s.Jobs) != 0 {
+			t.Fatal("invalid submission left a chat or job")
+		}
+	}
+	id, err := s.act(ctx, start)
+	if err != nil || id == "" {
+		t.Fatal(err)
+	}
+	s, err = load(ctx, path, nil)
+	if err != nil || len(s.Jobs) != 1 || s.Jobs[0].Chat != id || s.Jobs[0].Prompt != text ||
+		s.Jobs[0].Status != "queued" || s.chat(id).Title != "first message" {
+		t.Fatal("chat and queued first turn not saved together")
+	}
+	s.chat(id).Title = "renamed"
+	if again, err := s.act(ctx, start); err != nil || again != id || len(s.Chats) != 2 || len(s.Jobs) != 1 {
+		t.Fatal("retry duplicated chat or job")
+	}
+	wrong := start
+	wrong.Project = "q"
+	if _, err := s.act(ctx, wrong); err == nil {
+		t.Fatal("accepted create id from another project")
+	}
+	text = "different"
+	if _, err := s.act(ctx, start); err == nil || len(s.Chats) != 2 || len(s.Jobs) != 1 {
+		t.Fatal("accepted create id with a different message")
+	}
+}
+
 func TestHTTP(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

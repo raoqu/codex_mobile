@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -128,6 +131,48 @@ func TestDesktopSync(t *testing.T) {
 	if len(page.Chats) != 1 || len(page.Order) > 0 {
 		t.Fatal("archive still visible")
 	}
+	// Simulate a sidebar deletion while the native project, pin, ID mapping
+	// and an unsent mobile draft all still exist.
+	draft, err := s.act(ctx, Action{Op: "new", Project: "mac-p", Text: "draft"})
+	if err != nil || len(s.Jobs) != 1 || s.chat(draft).Thread != "" {
+		t.Fatal("legacy draft should not start work", err)
+	}
+	sqlExec(t, settings, "INSERT INTO settings VALUES('global','local-projects','{}')")
+	srv := httptest.NewServer(s.api("test"))
+	defer srv.Close()
+	req, _ := http.NewRequest("GET", srv.URL+"/v1/stream?delta=1", nil)
+	req.Header.Set("Authorization", "Bearer test")
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(res.Body).ReadString('\n')
+	res.Body.Close()
+	var first Snapshot
+	if err != nil || json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &first) != nil ||
+		first.SyncIssue != "" || len(first.Projects) != 1 || first.Projects[0].ID != looseProject || len(first.Chats) != 1 {
+		t.Fatalf("reconnect sent stale sidebar: %s", line)
+	}
+	if !s.project("mac-p").Hidden || !s.chat(draft).Hidden || !s.chat("mac-a").Hidden {
+		t.Fatal("draft or archived thread brought a removed project back")
+	}
+	if _, err = s.act(ctx, Action{Op: "enqueue", Chat: draft, Text: "x"}); err == nil {
+		t.Fatal("removed project accepted work")
+	}
+	page = fetch("", 20, client)
+	if page.Reuse || len(page.Projects) != 1 {
+		t.Fatal("existing subscriber did not get removal")
+	}
+	sqlExec(t, settings, `UPDATE settings SET value='{"old":{}}' WHERE key='local-projects'`)
+	s.refreshDesktop()
+	if s.chat(draft).Hidden || s.project("mac-p").ReadOnly || s.project("mac-p").Hidden {
+		t.Fatal("restoring the sidebar mapping lost the draft")
+	}
+	sqlExec(t, meta, "DELETE FROM projects")
+	s.refreshDesktop()
+	if !s.project("mac-p").Hidden || !s.chat(draft).Hidden {
+		t.Fatal("stale sidebar mapping resurrected a deleted project")
+	}
 }
 
 func TestBootstrapAndDesktopProject(t *testing.T) {
@@ -168,6 +213,8 @@ func TestBootstrapAndDesktopProject(t *testing.T) {
 				t.Fatal("wrong legacy visibility")
 			}
 			if hide {
+				s.desktop.bootstrapRoot = t.TempDir()
+				s.merge(index)
 				b, _ := s.view(ctx, "", 20, &streamState{known: map[string]string{}})
 				var v Snapshot
 				if err := json.Unmarshal(b, &v); err != nil || len(v.Projects) != 1 || v.Projects[0].ID != "mac-p" || len(v.Groups) != 1 || v.Groups[0] != "Codex 项目" {

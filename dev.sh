@@ -31,7 +31,12 @@ mkdir -p "$MOBILE_HOME"
 go build -o .local/codex-mobile-host ./host
 scripts/sign.sh host .local/codex-mobile-host
 if [[ ! -e "$MOBILE_HOME/state.json" ]]; then
-  .local/codex-mobile-host add "$group" codex-mobile "$PWD"
+  project="$PWD"
+  if [[ "${1:-}" = ui ]]; then
+    project="$MOBILE_HOME/project"
+    mkdir -p "$project"
+  fi
+  .local/codex-mobile-host add "$group" codex-mobile "$project"
 fi
 .local/codex-mobile-host pair "https://$MOBILE_LISTEN"
 scripts/ios.sh Debug

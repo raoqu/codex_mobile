@@ -2,6 +2,21 @@ import XCTest
 
 final class Flow: XCTestCase {
   @MainActor
+  private func sendFirstMessage(_ app: XCUIApplication, _ prompt: String) {
+    let input = app.descendants(matching: .any)["composer"].firstMatch
+    XCTAssertTrue(input.waitForExistence(timeout: 6))
+    XCTAssertFalse(app.alerts.firstMatch.exists)
+    let send = app.buttons["发送到任务队列"]
+    XCTAssertFalse(send.isEnabled)
+    input.tap()
+    input.typeText(prompt)
+    send.tap()
+    XCTAssertTrue(app.staticTexts[prompt].firstMatch.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["Streaming"].waitForExistence(timeout: 8))
+    XCTAssertFalse(app.staticTexts["未发送的草稿"].exists)
+  }
+
+  @MainActor
   private func capture(_ name: String) {
     let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     shot.name = name
@@ -166,10 +181,7 @@ final class Flow: XCTestCase {
     XCTAssertEqual(settings.value as? String, "Notebook 中继已连接")
     // Exercise a write through the same authenticated fallback as the stream.
     app.buttons["新建会话"].firstMatch.tap()
-    let dialog = app.alerts.firstMatch
-    dialog.textFields.firstMatch.tap()
-    dialog.textFields.firstMatch.typeText("Relay draft")
-    dialog.buttons["创建"].tap()
+    sendFirstMessage(app, "Relay task")
     XCTAssertTrue(
       app.descendants(matching: .any)["composer"].firstMatch.waitForExistence(timeout: 8))
     app.terminate()
@@ -177,7 +189,7 @@ final class Flow: XCTestCase {
     XCTAssertTrue(second.waitForExistence(timeout: 8))
     XCTAssertEqual(settings.value as? String, "Notebook 中继已连接")
     XCTAssertTrue(
-      app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Relay draft")).firstMatch
+      app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Relay task")).firstMatch
         .waitForExistence(timeout: 5))
     settings.tap()
     app.buttons["连接 Studio"].tap()
@@ -193,19 +205,34 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
-  func testMobileDesktopDraft() throws {
+  func testMobileDesktopFirstMessage() throws {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launch()
     XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
     app.buttons["new-chat-mac-p"].tap()
-    let alert = app.alerts.firstMatch
-    alert.textFields.firstMatch.tap()
-    alert.textFields.firstMatch.typeText("Phone draft")
-    alert.buttons["创建"].tap()
-    XCTAssertTrue(app.staticTexts["发送首条消息后，会话将同步到 Mac 上的 Codex App。"].waitForExistence(timeout: 8))
-    app.buttons["会话菜单"].tap()
-    XCTAssertTrue(app.descendants(matching: .any)["待首次发送"].firstMatch.waitForExistence(timeout: 5))
+    let input = app.descendants(matching: .any)["composer"].firstMatch
+    XCTAssertTrue(input.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["会话菜单"].exists)
+    XCTAssertFalse(app.alerts.firstMatch.exists)
+    input.tap()
+    input.typeText("Unsent")
+    capture("empty-conversation")
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(app.buttons["new-chat-mac-p"].waitForExistence(timeout: 6))
+    app.buttons["统计"].tap()
+    let count = app.descendants(matching: .any)["overview-会话"].firstMatch
+    XCTAssertTrue(count.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertEqual(count.value as? String, "1")
+    app.buttons["项目"].tap()
+    XCTAssertTrue(app.buttons["new-chat-mac-p"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+    app.buttons["new-chat-mac-p"].tap()
+    sendFirstMessage(app, "Phone task")
+    XCTAssertTrue(app.navigationBars.staticTexts["Phone task"].exists)
+    capture("first-message-stream")
+    XCTAssertTrue(app.staticTexts["Fixture complete"].waitForExistence(timeout: 12))
+    XCTAssertTrue(app.navigationBars.staticTexts["Phone title"].waitForExistence(timeout: 8))
+    XCTAssertEqual(app.staticTexts.matching(identifier: "Phone task").count, 1)
   }
 
   @MainActor
@@ -219,15 +246,9 @@ final class Flow: XCTestCase {
       return
     }
     app.buttons["新建会话"].firstMatch.tap()
-    let alert = app.alerts.firstMatch
-    alert.textFields.firstMatch.tap()
-    alert.textFields.firstMatch.typeText("UI test")
-    alert.buttons["创建"].tap()
+    sendFirstMessage(app, "Hello")
     let input = app.descendants(matching: .any)["composer"].firstMatch
     XCTAssertTrue(input.waitForExistence(timeout: 8))
-    input.tap()
-    input.typeText("Hello")
-    app.buttons["发送到任务队列"].tap()
     XCTAssertTrue(app.buttons["引导"].waitForExistence(timeout: 8))
     input.tap()
     input.typeText("Focus")

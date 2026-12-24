@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -29,6 +30,8 @@ type desktop struct {
 	bootstrapRoot           string
 	cache                   *pageCache
 	refresh                 chan struct{}
+	refreshMu               sync.Mutex
+	lastRefresh             time.Time
 }
 
 func readDB(dir, name string) (*sql.DB, error) {
@@ -69,13 +72,14 @@ func (d *desktop) close() {
 
 type sidebar struct {
 	ids           map[string]map[string]string
+	local         map[string]json.RawMessage
 	assigned      map[string]struct{ ProjectID, ProjectKind string }
 	pinned, loose []string
 }
 
 func (d *desktop) sidebar(ctx context.Context) (sidebar, error) {
 	var v sidebar
-	rows, e := d.settings.QueryContext(ctx, `SELECT key,value FROM settings WHERE scope='global' AND key IN ('app-server-project-id-by-legacy-project-id-by-host','thread-project-assignments','pinned-project-ids','projectless-thread-ids')`)
+	rows, e := d.settings.QueryContext(ctx, `SELECT key,value FROM settings WHERE scope='global' AND key IN ('app-server-project-id-by-legacy-project-id-by-host','local-projects','thread-project-assignments','pinned-project-ids','projectless-thread-ids')`)
 	if e != nil {
 		return v, e
 	}
@@ -90,6 +94,8 @@ func (d *desktop) sidebar(ctx context.Context) (sidebar, error) {
 		switch k {
 		case "app-server-project-id-by-legacy-project-id-by-host":
 			dst = &v.ids
+		case "local-projects":
+			dst = &v.local
 		case "thread-project-assignments":
 			dst = &v.assigned
 		case "pinned-project-ids":
@@ -137,6 +143,12 @@ func (d *desktop) catalog(ctx context.Context) (catalog, error) {
 		}
 		return id
 	}
+	// The native database and migration map can outlive a sidebar removal.
+	// An explicit empty sidebar is different from an installation without it.
+	listed := map[string]bool{}
+	for id := range sidebar.local {
+		listed[translate(id)] = true
+	}
 	pins := map[string]int{}
 	for i, id := range sidebar.pinned {
 		pins[translate(id)] = i + 1
@@ -153,6 +165,9 @@ func (d *desktop) catalog(ctx context.Context) (catalog, error) {
 		var id, name, path string
 		if err = rows.Scan(&id, &name, &path); err != nil {
 			return index, err
+		}
+		if sidebar.local != nil && !listed[id] {
+			continue
 		}
 		path = filepath.Clean(path)
 		if byID[id] == nil {
@@ -232,11 +247,10 @@ func (d *desktop) catalog(ctx context.Context) (catalog, error) {
 			c.Title = "未命名会话"
 		}
 		p := byID[pid]
-		if p == nil && !slices.Contains(sidebar.loose, c.Thread) {
+		if pid == "" && !slices.Contains(sidebar.loose, c.Thread) {
 			if a, ok := sidebar.assigned[c.Thread]; ok && a.ProjectKind == "local" {
 				p = byID[translate(a.ProjectID)]
-			}
-			if p == nil {
+			} else {
 				p = byRoot[filepath.Clean(cwd)]
 			}
 		}
@@ -270,8 +284,8 @@ func (s *Store) merge(index catalog) {
 			// A hidden legacy installation record must not shadow a real project.
 			local := *p
 			local.nativeID = ""
-			local.Hidden = s.desktop != nil && s.desktop.bootstrapRoot != "" &&
-				p.Path == s.desktop.bootstrapRoot && p.Group == "移动应用" && p.Name == "codex-mobile" &&
+			local.Hidden = s.desktop != nil && (p.Hidden || p.Path == s.desktop.bootstrapRoot) &&
+				p.Group == "移动应用" && p.Name == "codex-mobile" &&
 				s.GroupChoices[p.ID] == "" && !slices.ContainsFunc(s.Chats, func(c *Chat) bool { return c.Project == p.ID })
 			projects = append(projects, &local)
 			if !local.Hidden {
@@ -309,7 +323,13 @@ func (s *Store) merge(index catalog) {
 			previous[c.Thread] = c
 		}
 		if !c.Desktop && (c.Thread == "" || !present[c.Thread]) {
-			chats = append(chats, c)
+			// A draft or a not-yet-indexed first turn must not resurrect a
+			// removed desktop project. Restore it only for the same project ID.
+			copy := *c
+			if p := s.project(c.Project); p != nil && p.Desktop {
+				copy.Hidden = !seen[c.Project]
+			}
+			chats = append(chats, &copy)
 		}
 	}
 	for _, c := range index.chats {
@@ -336,7 +356,7 @@ func (s *Store) merge(index catalog) {
 		if p.Desktop && !seen[p.ID] && slices.ContainsFunc(chats, func(c *Chat) bool { return c.Project == p.ID }) {
 			copy := *p
 			copy.ReadOnly = true
-			copy.Hidden = !slices.ContainsFunc(chats, func(c *Chat) bool { return c.Project == p.ID && !c.Hidden })
+			copy.Hidden = true
 			projects = append(projects, &copy)
 		}
 	}
@@ -354,6 +374,15 @@ func (s *Store) merge(index catalog) {
 
 func (s *Store) refreshDesktop() {
 	d := s.desktop
+	// List subscriptions and the watcher may race. Never merge an older
+	// catalog after a newer one, and share a scan started after our request.
+	requested := time.Now()
+	d.refreshMu.Lock()
+	defer d.refreshMu.Unlock()
+	if d.lastRefresh.After(requested) {
+		return
+	}
+	d.lastRefresh = time.Now()
 	ctx, cancel := context.WithTimeout(s.ctx, 6*time.Second)
 	defer cancel()
 	index, err := d.catalog(ctx)
@@ -391,7 +420,7 @@ func (s *Store) watchDesktop() {
 		_, _ = s.desktop.page(ctx, c, 0)
 		cancel()
 	}
-	ticker := time.NewTicker(4 * time.Second)
+	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	defer s.desktop.close()
 	for {

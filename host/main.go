@@ -317,7 +317,11 @@ func (s *Store) api(token string) http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(object{"id": id})
+		result := object{"id": id}
+		if a.Op == "new" && a.Prompt != nil {
+			result["job"] = a.ID
+		}
+		json.NewEncoder(w).Encode(result)
 	})
 	mux.HandleFunc("GET /v1/stream", func(w http.ResponseWriter, r *http.Request) {
 		f, ok := w.(http.Flusher)
@@ -338,7 +342,11 @@ func (s *Store) api(token string) http.Handler {
 		rc := http.NewResponseController(w)
 		client := &streamState{known: map[string]string{}, delta: r.URL.Query().Get("delta") == "1"}
 		limit = min(limit, 500)
-		if s.desktop != nil {
+		if s.desktop != nil && id == "" {
+			// A pull-to-refresh or list reconnect should start with a fresh
+			// sidebar. Live conversations must not wait for the catalog scan.
+			s.refreshDesktop()
+		} else if s.desktop != nil {
 			select {
 			case s.desktop.refresh <- struct{}{}:
 			default:

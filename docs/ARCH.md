@@ -23,14 +23,18 @@ Codex 在任务执行期间按原生策略自动压缩。用户也可将 thread/
 
 ## 手机与桌面双向同步
 
-在原生桌面项目中，手机新建的空会话先保存为主机草稿，第一项任务执行时才调用桌面内置 App Server。thread/start 使用真实 projectId、项目目录、threadSource=user 和 historyMode=paginated，创建持久线程。通过 thread/name/set 写入手机标题，收到确认后保存线程 ID 并调用 turn/start。标题不会单独送给模型。只有首轮设置标题，之后桌面改名会同步回来。手动注册且未匹配桌面项目的独立目录仍用原有 CLI 流程。
+点「+」时只打开本地空白页，输入内容存在该页内存中，返回时丢弃。此时手机不发送创建请求，主机没有新增会话、任务或统计记录。首次发送时，主机在同一次落盘中保存会话与首条任务，随后按原有策略调度。手机收到会话 ID 后订阅该会话，显示排队、流式输出或失败信息。旧版只有标题的草稿保留，用户可手动把标题填入输入框，不自动执行。
+
+在原生桌面项目中，第一项任务执行时调用桌面内置 App Server。thread/start 使用真实 projectId、项目目录、threadSource=user 和 historyMode=paginated，创建持久线程。保存线程 ID 后直接调用 turn/start。标题先采用首条消息，合并空白后按列表上限截取 110 个字符。旧版手动命名的草稿保留原来的 thread/name/set 流程。手动注册且未匹配桌面项目的独立目录仍用原有 CLI 流程，保留首条消息作为标题。
+
+已关联的桌面项目首次启动手机新会话的任务时，主机另启一个桌面 App Server 进程，用 ephemeral、isolatedDynamicTools、只读沙箱和空环境生成短标题。该请求使用同一 Codex 配置和首条消息的前 4096 个字符，单独计入模型用量，不阻塞正文和队列。通过 outputSchema 请求结构化标题，30 秒超时，不重试。仅对仍未命名且未归档的原线程调用 thread/name/set，随后刷新索引。标题失败、超时或格式异常时继续使用首条消息，桌面改名随索引同步。命名请求不进入用户历史。
 
 主机识别未归档且没有父线程的桌面用户会话和 codex_mobile 发起的原生用户线程。首轮进入历史库后按原生线程 ID 关联，沿用手机会话 ID、队列、调度和上下文统计。手机与桌面共用原生历史，手机任务的实时内容按 turn ID 放回原生历史对应位置，避免同一轮重复及同秒乱序。桌面归档后手机隐藏对应记录，有移动任务的记录保留供恢复，取消归档后沿用原 ID。历史缓存版本包含手机会话 ID。手机关联状态以本机索引为准，桌面侧栏的具体刷新时间由 Codex App 决定。
 
 
-部署后的 Go 主机默认每 4 秒读取一次本机 Codex Desktop 的 SQLite 索引，手机连接、下拉刷新和任务结束也触发刷新。整个同步过程不发起模型请求。读取使用 mode=ro、query_only、短事务和忙等待超时，可见 WAL 内已提交的记录。同步程序不改桌面数据库，不访问认证文件。此适配器面向本机的数据库结构，桌面版本升级后若字段变化，保留原目录、提示用户并重试。当前按单人 Mac 用户目录管理，所有已配对设备具有相同的桌面历史访问权限。
+部署后的 Go 主机默认每 2 秒读取一次本机 Codex Desktop 的 SQLite 索引。项目列表连接和下拉刷新先完成一次索引读取，再返回首个快照。手机在收到快照或连接失败后结束下拉刷新。进入会话和任务结束时异步触发刷新，避免阻塞输出。读取与合并按顺序执行，防止旧结果覆盖新目录。整个同步过程不发起模型请求。读取使用 mode=ro、query_only、短事务和忙等待超时，可见 WAL 内已提交的记录。同步程序不改桌面数据库，不访问认证文件。此适配器面向本机的数据库结构，桌面版本升级后若字段变化，保留原目录、提示用户并重试。当前按单人 Mac 用户目录管理，所有已配对设备具有相同的桌面历史访问权限。
 
-- desktop.go 从 state_5.sqlite 的 projects、project_roots 和 threads 读取名称、目录、顺序和未归档的桌面用户会话。用 .codex-global-state.sqlite 的 settings 还原项目 ID 映射、置顶顺序、会话分配和未归组标记。保留移动端自建项目和调度设置。匹配已有目录时复用原项目，匹配原线程时去重。归档或删除会话后移出手机列表，有本机任务的记录留在主机供审计。
+- desktop.go 从 state_5.sqlite 的 projects、project_roots 和 threads 读取名称、目录、顺序和未归档的桌面用户会话。用 .codex-global-state.sqlite 的 settings 还原项目 ID 映射、置顶顺序、会话分配和未归组标记。有 local-projects 时，仅展示清单内能映射到本机原生项目的条目，空清单表示已移除所有桌面项目。无该字段时直接使用原生项目表。已移除的项目即使有手机草稿也隐藏，保留草稿供原项目 ID 恢复。失效的明确归属不会按同一路径改挂到其他项目。保留移动端自建项目和调度设置。匹配已有目录时复用原项目，匹配原线程时去重。归档或删除会话后移出手机列表，有本机任务的记录留在主机供审计。
 - 使用 thread_history_1.sqlite 的 thread_history_projection_state 和最新轮次状态判定更新。history.go 按 thread_turns 的顺序读取 thread_items，每页 20 轮，默认预热最近 4 个已结束会话的首页。只展示用户文字、助手可见消息、计划和简化的活动标记，图片显示占位，跳过系统信息、推理、原始工具输出和命令参数。单条用户文字最多 32,000 字符，助手消息最多 64,000 字符。桌面端仍保留原文。
 - 索引缓存在主机 state.json。最近访问的页面放入内存 LRU，按序列化数据计量，最多 16 MiB 或 64 页。已结束会话单页不超过 4 MiB 时原子写入 desktop-pages 目录，权限 0600。启动和写入时清理超过 7 天或超出 96 MiB 的旧页。版本不匹配时重建。历史页与队列独立，按原始 turn ID 消除同一移动任务的两份记录。
 - groups.go 将移动端分组名称列表 customGroups 和项目 ID 对应的分组选择 groupChoices 保存在主机 state.json 中。移动端每个项目只归属一个分组，同一主机上的设备共享设置，原始分组随来源更新。SSE 快照的 groups 包含可选分组，包括已经建好但暂时为空的分组。项目的 group 为当前展示值，覆盖时 sourceGroup 为来源值。分组、项目、会话一起参与增量索引比较。
@@ -67,7 +71,7 @@ Caddy 在 443 端口处理公网 TLS，仅将专用站点的 /v1/tunnel 送到�
 
 - GET /health 返回构建提交。
 - GET /v1/stream?chat=会话ID&limit=20 返回 SSE。首次含项目、会话和选中会话最近一页任务，后续传送顺序和有变化的任务，约 140 ms 合并一次。新客户端加 delta=1，若目录未变化，reuseIndex 为 true，沿用同一连接已收到的索引。历史窗口上限 500 轮。空闲 15 秒保活。断线重订阅时重建快照，iOS 在后台暂停订阅，Mac 上的任务继续运行。
-- POST /v1/action 接收 JSON。操作 op 可为 new、createGroup、assignGroup、projectMode、mode、enqueue、up、cancel、steer、steerQueued、stop、compact。project / chat / job 为各实体 ID，text 是标题、分组名、模式或输入。createGroup 会新建分组并加入指定项目，分组名去除首尾空白后需为 1 至 32 个字符，不含控制字符，不能与已有名称重名。assignGroup 按名称选择已有分组，空字符串恢复来源分组。enqueue 和 compact 的 id 为客户端生成的幂等键。最多 128 KiB。不提供任意路径注册和远程 shell 接口。
+- POST /v1/action 接收 JSON。操作 op 可为 new、createGroup、assignGroup、projectMode、mode、enqueue、up、cancel、steer、steerQueued、stop、compact。project / chat / job 为各实体 ID，text 是标题、分组名、模式或输入。createGroup 会新建分组并加入指定项目，分组名去除首尾空白后需为 1 至 32 个字符，不含控制字符，不能与已有名称重名。assignGroup 按名称选择已有分组，空字符串恢复来源分组。new 附带 prompt 时必须提供非空首条消息和客户端生成的幂等键 id，主机直接从消息提取初始标题。响应的 id 为会话 ID，job 为首条任务 ID。同一项目重试相同消息和幂等键可取回同一会话。省略 prompt 时按旧版将 text 保存为标题草稿。为兼容旧主机，iOS 首次发送时也在 text 提供缩短的首条消息。旧主机只返回会话 ID 时，iOS 用该 ID 和原幂等键另发一次 enqueue。enqueue 和 compact 的 id 为客户端生成的幂等键。最多 128 KiB。不提供任意路径注册和远程 shell 接口。
 
 ## 外部数据源
 

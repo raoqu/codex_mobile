@@ -42,6 +42,15 @@ type event struct {
 }
 
 func input(text string) []object { return []object{{"type": "text", "text": text}} }
+
+func initializeParams(experimental bool) object {
+	params := object{"clientInfo": object{"name": "codex_mobile", "title": "Codex Mobile", "version": "1.10.0"}}
+	if experimental {
+		params["capabilities"] = object{"experimentalApi": true}
+	}
+	return params
+}
+
 func readRPC(ctx context.Context, in io.Reader, out chan<- message) {
 	defer close(out)
 	dec := json.NewDecoder(in)
@@ -113,11 +122,7 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 	}
 	messages := make(chan message, 64)
 	go readRPC(ctx, out, messages)
-	initParams := object{"clientInfo": object{"name": "codex_mobile", "title": "Codex Mobile", "version": "1.8.0"}}
-	if r.projectID != "" {
-		initParams["capabilities"] = object{"experimentalApi": true}
-	}
-	if e = send(1, "initialize", initParams); e != nil {
+	if e = send(1, "initialize", initializeParams(r.projectID != "")); e != nil {
 		return e
 	}
 	j := r.job
@@ -260,9 +265,8 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 					return errors.New("Codex 项目归属已变化，请刷新后再发送")
 				}
 				thread = native.ID
-				if r.thread == "" && r.projectID != "" {
-					// The name RPC must succeed before the first user turn. Never
-					// submit the phone title as a prompt or create a placeholder turn.
+				if r.thread == "" && r.projectID != "" && !j.StartsChat {
+					// Only legacy drafts have an explicit user-supplied title.
 					if e = send(4, "thread/name/set", object{"threadId": thread, "name": r.title}); e != nil {
 						return e
 					}
@@ -288,6 +292,9 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 					j.Turn = m.Result.Turn.ID
 					s.commit()
 					s.Unlock()
+					if j.StartsChat && r.thread == "" && r.projectID != "" {
+						s.startTitle(r, thread, cmd)
+					}
 				}
 			}
 			if e != nil {

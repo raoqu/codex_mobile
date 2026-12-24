@@ -1,8 +1,17 @@
 #!/usr/bin/env python3
 """Offline App Server fixture for the isolated simulator UI test."""
 import json
+import os
+from pathlib import Path
+import sqlite3
 import sys
 import threading
+import time
+import uuid
+
+thread = str(uuid.uuid4())
+project = None
+ephemeral = False
 
 
 def emit(**message):
@@ -10,23 +19,56 @@ def emit(**message):
 
 
 def event(method, **data):
-    emit(method=method, params=dict(threadId="fixture", **data))
+    emit(method=method, params=dict(threadId=thread, **data))
 
 
-def finish():
-    event("item/completed", item=dict(type="agentMessage", phase="final_answer",
-                                     text="Fixture complete", id="end"))
+def finish(text="Fixture complete"):
+    event("item/completed", item=dict(type="agentMessage", phase="final_answer", text=text, id="end"))
     event("turn/completed", turn=dict(id="round", status="completed"))
+
+
+def fixture_home():
+    home = Path(os.environ["CODEX_HOME"]).resolve()
+    local = Path(__file__).resolve().parents[1] / ".local"
+    if home.parent.parent != local or not home.match("uitest.*/desktop"):
+        raise RuntimeError("Not a simulator fixture")
+    return home
+
+
+def record_thread(prompt):
+    home = fixture_home()
+    with sqlite3.connect(home / "state_5.sqlite") as db:
+        db.execute("""INSERT INTO threads VALUES(?,?,'p',NULL,?,'',1800000000000,0,0,0,
+                    'vscode','codex_mobile','user',0,NULL)""", (thread, str(home), prompt))
+    with sqlite3.connect(home / "thread_history_1.sqlite") as db:
+        db.execute("INSERT INTO thread_history_projection_state VALUES(?,'v1',1,1)", (thread,))
+        db.execute("INSERT INTO thread_turns VALUES(?,'round',1,1800000000,'completed','u','a')", (thread,))
 
 
 for line in sys.stdin:
     m = json.loads(line)
     if "id" not in m:
         continue
-    if m["method"] == "turn/start":
+    params = m["params"]
+    if m["method"] in ("thread/start", "thread/resume"):
+        thread = params.get("threadId", thread)
+        project = params.get("projectId")
+        ephemeral = params.get("ephemeral", False)
+        emit(id=m["id"], result=dict(thread=dict(id=thread, projectId=project)))
+    elif m["method"] == "turn/start":
+        if project == "p":
+            record_thread(params["input"][0]["text"])
         emit(id=m["id"], result=dict(turn=dict(id="round")))
         event("turn/started", turn=dict(id="round"))
-        event("item/agentMessage/delta", itemId="intro", delta="Streaming")
-        threading.Timer(34, finish).start()
+        if ephemeral:
+            time.sleep(5)
+            finish('{"title":"Phone title"}')
+        else:
+            event("item/agentMessage/delta", itemId="intro", delta="Streaming")
+            threading.Timer(8 if project else 34, finish).start()
+    elif m["method"] == "thread/name/set":
+        with sqlite3.connect(fixture_home() / "state_5.sqlite") as db:
+            db.execute("UPDATE threads SET name=? WHERE id=?", (params["name"], params["threadId"]))
+        emit(id=m["id"], result={})
     else:
-        emit(id=m["id"], result=dict(thread=dict(id="fixture")))
+        emit(id=m["id"], result={})

@@ -58,17 +58,18 @@ type Item struct {
 	Detail string `json:"detail,omitempty"`
 }
 type Job struct {
-	signature string
-	ID        string `json:"id"`
-	Chat      string `json:"chat"`
-	Prompt    string `json:"prompt"`
-	Status    string `json:"status"`
-	Compact   bool   `json:"compact"`
-	Created   int64  `json:"created"`
-	Turn      string `json:"turn,omitempty"`
-	Summary   string `json:"summary,omitempty"`
-	Error     string `json:"error,omitempty"`
-	Items     []Item `json:"items,omitempty"`
+	signature  string
+	ID         string `json:"id"`
+	Chat       string `json:"chat"`
+	StartsChat bool   `json:"startsChat,omitempty"`
+	Prompt     string `json:"prompt"`
+	Status     string `json:"status"`
+	Compact    bool   `json:"compact"`
+	Created    int64  `json:"created"`
+	Turn       string `json:"turn,omitempty"`
+	Summary    string `json:"summary,omitempty"`
+	Error      string `json:"error,omitempty"`
+	Items      []Item `json:"items,omitempty"`
 }
 
 func (j *Job) waiting() bool { return j.Status == "queued" || j.Status == "steering" }
@@ -87,13 +88,14 @@ type State struct {
 	Jobs              []*Job            `json:"jobs"`
 }
 type Action struct {
-	Op      string `json:"op"`
-	Project string `json:"project"`
-	Chat    string `json:"chat"`
-	Job     string `json:"job"`
-	Queued  string `json:"queued,omitempty"` // source job for steerQueued; Job identifies the active run
-	Text    string `json:"text"`
-	ID      string `json:"id"` // client-generated enqueue idempotency key
+	Op      string  `json:"op"`
+	Project string  `json:"project"`
+	Chat    string  `json:"chat"`
+	Job     string  `json:"job"`
+	Queued  string  `json:"queued,omitempty"` // source job for steerQueued; Job identifies the active run
+	Text    string  `json:"text"`
+	Prompt  *string `json:"prompt,omitempty"` // first message on new, omitted for legacy title-only drafts
+	ID      string  `json:"id"`               // client-generated enqueue idempotency key
 }
 type control struct {
 	op, text string
@@ -347,6 +349,10 @@ func (s *Store) work(r *run) {
 var errStopped = errors.New("已停止")
 var invalid = errors.New("操作无效或任务状态已变化")
 
+func validJobID(id string) bool {
+	return len(id) <= 128 && !strings.HasPrefix(id, "desktop-")
+}
+
 func (s *Store) act(ctx context.Context, a Action) (string, error) {
 	s.Lock()
 	defer s.Unlock()
@@ -360,10 +366,32 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 		if p != nil && (p.ReadOnly || p.Hidden || p.linked() && (s.desktop == nil || s.syncIssue != "")) {
 			return "", errors.New("桌面项目不可用")
 		}
-		if p == nil || a.Text == "" || len(a.Text) > 256 {
+		if p == nil {
 			return "", invalid
 		}
 		id = uid()
+		if a.Prompt != nil {
+			prompt := strings.TrimSpace(*a.Prompt)
+			if prompt == "" || a.ID == "" || !validJobID(a.ID) {
+				return "", invalid
+			}
+			a.Text = shortText(strings.Join(strings.Fields(prompt), " "), 110)
+			for _, j := range s.Jobs {
+				if j.ID != a.ID {
+					continue
+				}
+				// A lost response can be retried even after the desktop renamed the chat.
+				existing := s.chat(j.Chat)
+				if j.StartsChat && j.Prompt == prompt && existing != nil && !existing.Hidden && existing.Project == p.ID {
+					return existing.ID, nil
+				}
+				return "", invalid
+			}
+			// Persist the first job and its chat together before scheduling either.
+			s.Jobs = append(s.Jobs, &Job{ID: a.ID, Chat: id, StartsChat: true, Prompt: prompt, Created: time.Now().Unix(), Status: "queued"})
+		} else if a.Text == "" || len(a.Text) > 256 {
+			return "", invalid
+		}
 		s.Chats = append(s.Chats, &Chat{ID: id, Title: a.Text, Project: p.ID, Mode: "inherit"})
 	case "createGroup", "assignGroup":
 		if p == nil || p.Hidden {
@@ -401,7 +429,7 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 				}
 				a.Text = "压缩上下文"
 			}
-			if a.Text == "" || len(a.ID) > 128 || strings.HasPrefix(a.ID, "desktop-") {
+			if a.Text == "" || !validJobID(a.ID) {
 				return "", invalid
 			}
 			id = a.ID
