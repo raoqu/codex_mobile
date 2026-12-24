@@ -452,12 +452,14 @@ final class Flow: XCTestCase {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launch()
-    let first = app.staticTexts["UI 验证"]
-    let second = app.staticTexts["独立主机"]
+    // The filter and section header can both display the selected group name.
+    let first = app.buttons["codex-mobile 项目菜单"]
+    let second = app.buttons["sample 项目菜单"]
+    let group = app.buttons["项目组筛选"]
     XCTAssertTrue(first.waitForExistence(timeout: 10))
-    app.buttons["项目组筛选"].tap()
+    group.tap()
     app.buttons["UI 验证"].firstMatch.tap()
-    XCTAssertEqual(app.buttons["项目组筛选"].value as? String, "UI 验证")
+    XCTAssertEqual(group.value as? String, "UI 验证")
     let settings = app.buttons["连接设置"]
     settings.tap()
     XCTAssertTrue(app.buttons["连接 Studio"].waitForExistence(timeout: 5))
@@ -466,8 +468,11 @@ final class Flow: XCTestCase {
     app.buttons["连接 Notebook"].tap()
     XCTAssertTrue(second.waitForExistence(timeout: 8))
     XCTAssertFalse(first.exists)
-    XCTAssertEqual(app.buttons["项目组筛选"].value as? String, "全部")
+    XCTAssertEqual(group.value as? String, "全部")
     XCTAssertEqual(settings.value as? String, "Notebook 中继已连接")
+    group.tap()
+    app.buttons["独立主机"].firstMatch.tap()
+    XCTAssertEqual(group.value as? String, "独立主机")
     app.buttons["会话"].tap()
     let total = app.descendants(matching: .any)["overview-会话"].firstMatch
     XCTAssertTrue(total.wait(for: \.isHittable, toEqual: true, timeout: 5))
@@ -506,6 +511,7 @@ final class Flow: XCTestCase {
     app.launch()
     XCTAssertTrue(second.waitForExistence(timeout: 8))
     XCTAssertEqual(settings.value as? String, "Notebook 中继已连接")
+    XCTAssertEqual(group.value as? String, "独立主机")
     XCTAssertTrue(
       app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Relay task")).firstMatch
         .waitForExistence(timeout: 5))
@@ -513,6 +519,15 @@ final class Flow: XCTestCase {
     app.buttons["连接 Studio"].tap()
     XCTAssertTrue(first.waitForExistence(timeout: 8))
     XCTAssertFalse(second.exists)
+    XCTAssertEqual(group.value as? String, "UI 验证")
+    XCTAssertFalse(app.buttons["Desktop example"].exists)
+    group.tap()
+    app.buttons["全部"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["Desktop example"].waitForExistence(timeout: 5))
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(app.buttons["Desktop example"].waitForExistence(timeout: 8))
+    XCTAssertEqual(group.value as? String, "全部")
     settings.tap()
     app.buttons["移除 Notebook"].tap()
     app.alerts.firstMatch.buttons["移除"].tap()
@@ -688,6 +703,10 @@ final class Flow: XCTestCase {
     app.buttons["Codex 项目"].firstMatch.tap()
     XCTAssertTrue(app.staticTexts["该项目组暂无项目"].waitForExistence(timeout: 5))
     XCTAssertFalse(project.exists)
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["该项目组暂无项目"].waitForExistence(timeout: 8))
+    XCTAssertEqual(group.value as? String, "Mobile")
     group.tap()
     app.buttons["全部"].firstMatch.tap()
     XCTAssertTrue(project.waitForExistence(timeout: 5))

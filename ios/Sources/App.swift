@@ -27,7 +27,7 @@ struct Mark: View {
   var body: some Scene {
     WindowGroup {
       Group {
-        if let pin = client.pair?.pin { Workspace(host: pin).id(pin) } else { Pairing() }
+        if let host = client.pair { Workspace(host: host).id(host.pin) } else { Pairing() }
       }
       .environmentObject(client).tint(.iris)
       .preferredColorScheme(appearance.scheme)
@@ -61,11 +61,13 @@ enum Destination: Hashable {
 
 struct Workspace: View {
   @EnvironmentObject var client: Client
+  @AppStorage private var selectedGroup: String?
   @State private var preferredGroups: [String]
   private let orderKey: String
 
-  init(host: String) {
-    orderKey = "groupOrder.\(host)"
+  init(host: Pair) {
+    _selectedGroup = AppStorage(host.groupFilterKey)
+    orderKey = "groupOrder.\(host.pin)"
     _preferredGroups = State(
       initialValue: UserDefaults.standard.stringArray(forKey: orderKey) ?? [])
   }
@@ -74,9 +76,14 @@ struct Workspace: View {
     let order = GroupOrder(
       groups: client.data.groups, projectGroups: client.data.projects.map(\.group),
       preferred: preferredGroups)
-    WorkspaceTabs(order: order) { names in
+    // Only a successful catalog sync can confirm that a group was removed.
+    let syncedGroups = client.online && client.data.syncIssue == nil ? order.all : nil
+    WorkspaceTabs(selectedGroup: $selectedGroup, order: order) { names in
       preferredGroups = names
       UserDefaults.standard.set(names, forKey: orderKey)
+    }
+    .onChange(of: syncedGroups, initial: true) { _, names in
+      if let names, let selectedGroup, !names.contains(selectedGroup) { self.selectedGroup = nil }
     }
   }
 }
@@ -92,7 +99,7 @@ private struct WorkspaceTabs: View {
   @State private var collapsed = Set<String>()
   @State private var showAll = Set<String>()
   @State private var title = ""
-  @State private var selectedGroup: String?
+  @Binding var selectedGroup: String?
   @State private var searchExpanded = false
   @State private var filter = ""
   @FocusState private var searching: Bool
@@ -118,9 +125,6 @@ private struct WorkspaceTabs: View {
       }
       .background(Color.canvas).toolbar(.hidden, for: .navigationBar)
       .onChange(of: tab) { _, _ in searching = false }
-      .onChange(of: groups) { _, names in
-        if let selectedGroup, !names.contains(selectedGroup) { self.selectedGroup = nil }
-      }
       .navigationDestination(for: Destination.self) { destination in
         switch destination {
         case .draft(let project, let imported):
@@ -267,6 +271,9 @@ private struct WorkspaceTabs: View {
     Menu {
       Picker("项目组", selection: $selectedGroup) {
         Text("全部").tag(nil as String?)
+        if let selectedGroup, !groups.contains(selectedGroup) {
+          Text(groupLabel(selectedGroup)).tag(Optional(selectedGroup)).disabled(true)
+        }
         ForEach(groups, id: \.self) { name in
           Text(groupLabel(name)).tag(Optional(name))
         }

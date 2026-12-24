@@ -11,7 +11,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.28.1、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.29、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.29（iOS 构建号 32）重开时恢复上次选择的主机和项目组，切回其他主机时也恢复该主机的筛选。升级后沿用已保存的主机，项目组从首次选择起记忆。只需用 `./deploy.sh ios` 更新客户端，无需重新配对或更新主机和中继。模拟器 testHostSwitch 检查两台主机的筛选、重启和改回「全部」，testTabsAndGroups 检查空组的恢复。
 
 1.28.1（iOS 构建号 31）修复桌面图片附件的文件路径和英文说明混入请求正文的问题。用 `./deploy.sh ios` 更新客户端，重开已有会话即可，无需重发、重新配对或更新主机和中继。
 
