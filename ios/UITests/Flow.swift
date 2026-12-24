@@ -101,6 +101,62 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testGroupOrder() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    let local = app.staticTexts["UI 验证"]
+    let desktop = app.staticTexts["Codex 项目"]
+    let picker = app.buttons["项目组筛选"]
+    XCTAssertTrue(local.waitForExistence(timeout: 10))
+    XCTAssertLessThan(local.frame.midY, desktop.frame.midY)
+    picker.tap()
+    app.buttons["UI 验证"].firstMatch.tap()
+    XCTAssertTrue(desktop.waitForNonExistence(timeout: 5))
+
+    let rows = app.descendants(matching: .any)
+    let localRow = rows["distribution-UI 验证"].firstMatch
+    let desktopRow = rows["distribution-Codex 项目"].firstMatch
+    func moveAbove(_ source: XCUIElement, _ target: XCUIElement) throws {
+      app.buttons["统计"].tap()
+      XCTAssertTrue(source.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      XCTAssertGreaterThan(source.frame.midY, target.frame.midY)
+      let cell = try XCTUnwrap(
+        app.cells.allElementsBoundByIndex.first {
+          $0.frame.contains(CGPoint(x: source.frame.midX, y: source.frame.midY))
+        })
+      let handle = cell.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+        .withOffset(CGVector(dx: -22, dy: 0))
+      let end = handle.withOffset(CGVector(dx: 0, dy: target.frame.midY - source.frame.midY - 6))
+      handle.press(forDuration: 0.5, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+      XCTAssertLessThan(source.frame.midY, target.frame.midY)
+      app.buttons["项目"].tap()
+      XCTAssertTrue(picker.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
+    try moveAbove(desktopRow, localRow)
+    XCTAssertEqual(picker.value as? String, "UI 验证")
+    XCTAssertFalse(desktop.exists)
+    picker.tap()
+    let all = app.buttons["全部"].firstMatch
+    let first = app.buttons["Codex 项目"].firstMatch
+    XCTAssertTrue(first.waitForExistence(timeout: 4))
+    XCTAssertLessThan(all.frame.midY, first.frame.midY)
+    XCTAssertLessThan(first.frame.midY, app.buttons["UI 验证"].firstMatch.frame.midY)
+    capture("group-order")
+    all.tap()
+    XCTAssertTrue(desktop.waitForExistence(timeout: 5))
+    XCTAssertLessThan(desktop.frame.midY, local.frame.midY)
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(local.waitForExistence(timeout: 10))
+    XCTAssertLessThan(desktop.frame.midY, local.frame.midY)
+    // Restore the fixture order for tests that use the first project.
+    try moveAbove(localRow, desktopRow)
+    XCTAssertLessThan(local.frame.midY, desktop.frame.midY)
+  }
+
+  @MainActor
   func testGroupSearch() throws {
     continueAfterFailure = false
     let app = XCUIApplication()
