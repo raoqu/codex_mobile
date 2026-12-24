@@ -48,7 +48,9 @@ with sqlite3.connect(home / "thread_history_1.sqlite") as db:
       INSERT INTO thread_items VALUES
         ('desktop-test','t1','u',1,'userMessage','{"content":[{"type":"text","text":"Earlier question"}]}'),
         ('desktop-test','t1','c',2,'agentMessage','{"text":"Earlier progress","phase":"commentary"}'),
-        ('desktop-test','t1','a',3,'agentMessage','{"text":"Earlier answer","phase":"final_answer"}');
+        ('desktop-test','t1','cmd1',3,'commandExecution','{"command":"echo example","status":"completed","exitCode":0,"durationMs":25}'),
+        ('desktop-test','t1','cmd2',4,'commandExecution','{"command":"pwd","status":"completed","exitCode":0}'),
+        ('desktop-test','t1','a',5,'agentMessage','{"text":"Earlier answer","phase":"final_answer"}');
     """)
     prompt = {"content": [{"type": "localImage", "path": str(picture)},
                           {"type": "text", "text": "Earlier question"}]}

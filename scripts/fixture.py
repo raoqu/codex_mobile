@@ -73,6 +73,14 @@ for line in sys.stdin:
             if params["input"][0].get("text") == "Hello":
                 threading.Timer(6, lambda: event("item/agentMessage/delta", itemId="intro",
                                                  delta=" 续传")).start()
+            if params["input"][0].get("text") == "Command batch":
+                first = dict(type="commandExecution", command="printf first", id="cmd1")
+                second = dict(type="commandExecution", command="printf second", id="cmd2")
+                event("item/started", item=dict(first, status="inProgress"))
+                event("item/completed", item=dict(first, status="completed", aggregatedOutput="first output"))
+                event("item/started", item=dict(second, status="inProgress"))
+                threading.Timer(14, lambda: event("item/completed", item=dict(
+                    second, status="completed", aggregatedOutput="second output"))).start()
             threading.Timer(8 if project else 34, finish).start()
     elif m["method"] == "thread/name/set":
         with sqlite3.connect(fixture_home() / "state_5.sqlite") as db:

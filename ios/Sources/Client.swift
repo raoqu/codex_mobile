@@ -423,6 +423,13 @@ final class Client: ObservableObject {
     loadingHistory = !chat.isEmpty && !replaying
     watch()
   }
+  func markAllRead() {
+    guard let pair, !sharing, !sessions.unread.isEmpty else { return }
+    completionHistory.markAllRead(sessions.unread)
+    completionHistory.save(pair.pin)
+    sessions = SessionLists(chats: data.chats, history: completionHistory)
+  }
+
   func discardHistory() {
     history = HistoryCache()
   }

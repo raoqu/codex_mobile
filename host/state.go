@@ -58,6 +58,7 @@ type Item struct {
 	Attachments []Attachment `json:"attachments,omitempty"`
 	ID          string       `json:"id"`
 	Kind        string       `json:"kind"`
+	Status      string       `json:"status,omitempty"`
 	Text        string       `json:"text"`
 	Detail      string       `json:"detail,omitempty"`
 }

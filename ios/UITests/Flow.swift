@@ -46,8 +46,9 @@ final class Flow: XCTestCase {
     capture("dark-projects")
     app.buttons["会话"].tap()
     let completed = app.buttons["completed-mac-desktop-test"]
-    XCTAssertTrue(completed.wait(for: \.isHittable, toEqual: true, timeout: 5))
-    XCTAssertEqual(completed.value as? String, "未读")
+    XCTAssertTrue(app.staticTexts["最近完成"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertFalse(completed.exists)
+    XCTAssertFalse(app.buttons["全部已读"].exists)
     XCTAssertTrue(app.staticTexts["当前任务"].isHittable)
     XCTAssertTrue(app.staticTexts["排队任务"].isHittable)
     XCTAssertTrue(app.staticTexts["最近完成"].isHittable)
@@ -203,13 +204,29 @@ final class Flow: XCTestCase {
     XCTAssertTrue(app.buttons["继续播放"].waitForExistence(timeout: 4))
     app.buttons["继续播放"].tap()
     XCTAssertTrue(app.staticTexts["Earlier progress"].waitForExistence(timeout: 5))
-    XCTAssertTrue(app.buttons["重播"].waitForExistence(timeout: 6))
+    XCTAssertTrue(app.buttons["重播"].waitForExistence(timeout: 12))
+    XCTAssertTrue(app.buttons["执行了 2 条命令"].exists)
     capture("history-playback")
     playback.buttons["完成"].tap()
     XCTAssertTrue(playback.waitForNonExistence(timeout: 5))
     XCTAssertFalse(app.staticTexts["Earlier progress"].exists)
     app.buttons["全过程"].firstMatch.tap()
     XCTAssertTrue(app.staticTexts["Earlier progress"].waitForExistence(timeout: 4))
+    let commands = app.buttons["执行了 2 条命令"]
+    XCTAssertTrue(commands.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertEqual(commands.value as? String, "已折叠")
+    capture("desktop-collapsed")
+    commands.tap()
+    XCTAssertEqual(commands.value as? String, "已展开")
+    let command = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label CONTAINS 'echo example'")
+    ).firstMatch
+    XCTAssertTrue(command.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    command.tap()
+    XCTAssertTrue(
+      app.staticTexts.matching(NSPredicate(format: "label CONTAINS '退出码 0'")).firstMatch
+        .waitForExistence(timeout: 4))
+    capture("desktop-expanded")
   }
 
   @MainActor
@@ -559,6 +576,36 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testRunningCommands() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
+    app.buttons["新建会话"].firstMatch.tap()
+    sendFirstMessage(app, "Command batch")
+    let running = app.buttons["正在执行 2 条命令"]
+    let command = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label CONTAINS 'printf first'")
+    ).firstMatch
+    XCTAssertTrue(running.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertFalse(command.exists)
+    capture("commands-running")
+    running.tap()
+    XCTAssertTrue(command.wait(for: \.isHittable, toEqual: true, timeout: 4))
+    command.tap()
+    let output = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'first output'"))
+      .firstMatch
+    XCTAssertTrue(output.waitForExistence(timeout: 4))
+    let done = app.buttons["执行了 2 条命令"]
+    XCTAssertTrue(done.waitForExistence(timeout: 16))
+    XCTAssertTrue(output.exists)
+    XCTAssertEqual(done.value as? String, "已展开")
+    capture("commands-complete")
+    done.tap()
+    XCTAssertFalse(command.exists)
+  }
+
+  @MainActor
   func testSessionCompletion() throws {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -575,7 +622,19 @@ final class Flow: XCTestCase {
     ).firstMatch
     XCTAssertTrue(result.wait(for: \.isHittable, toEqual: true, timeout: 15))
     XCTAssertEqual(result.value as? String, "未读")
+    let mark = app.buttons["全部已读"]
+    XCTAssertTrue(mark.isHittable)
     capture("new-completion")
+    mark.tap()
+    XCTAssertTrue(mark.waitForNonExistence(timeout: 4))
+    XCTAssertEqual(result.value as? String, "已读")
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
+    sessions.tap()
+    XCTAssertTrue(result.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertFalse(mark.exists)
+    XCTAssertEqual(result.value as? String, "已读")
     result.tap()
     XCTAssertTrue(app.staticTexts["Fixture complete"].waitForExistence(timeout: 6))
     app.navigationBars.buttons.firstMatch.tap()

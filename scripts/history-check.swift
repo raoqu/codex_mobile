@@ -172,3 +172,68 @@ func testSessionLists() throws {
 
 try testSessionLists()
 print("会话分组、未读标记、已读 LRU、重启与主机隔离检查通过")
+
+func testDesktopCompletionBaseline() throws {
+  func desktop(_ number: Int, at: Int64 = 50) -> Chat {
+    Chat(
+      id: String(number), project: "p", title: "Desktop", mode: "inherit", last: "",
+      thread: nil, desktop: true, readOnly: nil, busy: nil, pinned: nil,
+      completion: Completion(id: "turn-\(number)", at: at, desktop: true),
+      running: false, waiting: 0, compactions: 0, used: 0, window: 0)
+  }
+  // Upgrade a 1.19/1.20 device with two actual visits, one followed by a new reply.
+  let previous = #"{"seen":{"0":"turn-0","1":"old"},"recent":["1","0"]}"#
+  var history = try JSONDecoder().decode(CompletionHistory.self, from: Data(previous.utf8))
+  var data = Snapshot(chats: (0..<30).map { desktop($0) }, syncIssue: "offline")
+  data.chats[2].completion?.desktop = nil  // legacy desktop host
+  data.chats.append(
+    Chat(
+      id: "mobile", project: "p", title: "Mobile", mode: "inherit", last: "completed",
+      thread: nil, desktop: true, readOnly: nil, busy: nil, pinned: nil,
+      completion: Completion(id: "phone", at: 70), running: false,
+      waiting: 0, compactions: 0, used: 0, window: 0))
+  func lists() -> SessionLists { SessionLists(chats: data.chats, history: history) }
+  history.update(data, indexChanged: true, now: 10)
+  data.syncIssue = nil
+  history.update(data, indexChanged: false, now: 100)
+  precondition(lists().unread.map(\.id) == ["mobile", "1"])
+  precondition(lists().read.map(\.id) == ["0"])
+  history.markAllRead(lists().unread)
+  precondition(lists().unread.isEmpty && lists().read.map(\.id) == ["mobile", "1", "0"])
+  data.chats.append(desktop(30, at: 90))  // late import
+  data.chats[3].completion = Completion(id: "reply", at: 100, desktop: true)
+  data.chats += (101...120).map { desktop($0, at: Int64($0)) }
+  history.update(data, indexChanged: true, now: 125)
+  precondition(lists().unread.count == 21 && lists().unread.last?.id == "3")
+  history.markAllRead(lists().unread)
+  history = try JSONDecoder().decode(CompletionHistory.self, from: JSONEncoder().encode(history))
+  history.update(data, indexChanged: true, now: 130)
+  precondition(lists().unread.isEmpty)
+  precondition(lists().read.map(\.id) == (111...120).reversed().map(String.init))
+  data.chats[3].completion = Completion(id: "next", at: 100, desktop: true)
+  history.update(data, indexChanged: true, now: 131)
+  precondition(lists().unread.map(\.id) == ["3"])
+}
+
+func testCommandGroups() {
+  func item(_ id: String, _ kind: String, _ status: String? = nil) -> Item {
+    Item(id: id, kind: kind, text: id, attachments: nil, status: status)
+  }
+  let items = [
+    item("first", "command", "failed"), item("second", "command", "running"),
+    item("message", "message"), item("third", "command", "completed"),
+    item("search", "tool"), item("files", "files"), item("sh -lc echo", "tool"),
+    item("legacy", "failed"),
+  ]
+  let groups = OutputGroup.split(items[...])
+  precondition(groups.map { $0.items.count } == [2, 1, 1, 1, 1, 2])
+  precondition(OutputGroup.split(items.prefix(1)).first?.id == groups[0].id)
+  precondition(groups[0].commandLabel(jobStatus: "running") == "正在执行 2 条命令")
+  precondition(groups[0].commandLabel(jobStatus: "desktop") == "正在执行 2 条命令")
+  precondition(groups[0].commandLabel(jobStatus: "completed") == "执行了 2 条命令")
+  precondition(groups[2].commandLabel(jobStatus: "running") == "执行了 1 条命令")
+}
+
+try testDesktopCompletionBaseline()
+testCommandGroups()
+print("桌面历史迁移、全部已读、跨轮次提醒与连续命令分组检查通过")

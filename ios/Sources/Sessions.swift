@@ -24,7 +24,10 @@ struct Sessions: View {
           entry(chat, queued: true)
         }
       }
-      section("最近完成", placeholder: lists.unread.isEmpty && lists.read.isEmpty ? "暂无已完成的会话" : nil) {
+      section(
+        "最近完成", placeholder: lists.unread.isEmpty && lists.read.isEmpty ? "暂无已完成的会话" : nil,
+        canMarkAllRead: !lists.unread.isEmpty
+      ) {
         ForEach(lists.unread) { chat in
           entry(chat, unread: true)
         }
@@ -45,7 +48,8 @@ struct Sessions: View {
   }
 
   private func section<Rows: View>(
-    _ title: String, placeholder: String?, @ViewBuilder rows: () -> Rows
+    _ title: String, placeholder: String?, canMarkAllRead: Bool = false,
+    @ViewBuilder rows: () -> Rows
   ) -> some View {
     Section {
       Group {
@@ -59,8 +63,18 @@ struct Sessions: View {
       .listRowInsets(EdgeInsets())
       .listRowBackground(Color.paper)
     } header: {
-      Text(title).font(.headline).foregroundStyle(.primary)
-        .textCase(nil).listRowInsets(EdgeInsets())
+      HStack {
+        Text(title).font(.headline).foregroundStyle(.primary)
+        Spacer()
+        if canMarkAllRead {
+          Button {
+            client.markAllRead()
+          } label: {
+            Image(systemName: "checkmark.circle").font(.title3).foregroundStyle(Color.iris)
+              .frame(width: 44, height: 44).contentShape(Rectangle())
+          }.buttonStyle(.plain).accessibilityLabel("全部已读")
+        }
+      }.textCase(nil).listRowInsets(EdgeInsets())
     }
   }
 

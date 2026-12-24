@@ -275,7 +275,7 @@ struct Conversation: View {
               .font(.callout).foregroundStyle(.secondary)
           }
           ForEach(jobs.filter { !$0.waiting }) { j in
-            TurnView(job: j, all: history) { replay = j }
+            TurnView(job: j, all: history, onExpand: { following = false }) { replay = j }
           }
           Color.clear.frame(height: 1).id("bottom")
         }.padding(.horizontal, 16).padding(.top, 18).frame(maxWidth: 760)
@@ -370,6 +370,7 @@ struct Conversation: View {
 struct TurnView: View {
   let job: Job
   let all: Bool
+  let onExpand: () -> Void
   let replay: () -> Void
   @State private var detail: Bool?
   var expanded: Bool { detail ?? all }
@@ -415,8 +416,8 @@ struct TurnView: View {
           }
         }
       } else {
-        ForEach(job.items ?? []) { item in
-          Output(job: job, item: item)
+        ForEach(OutputGroup.split((job.items ?? [])[...])) { group in
+          GroupedOutput(job: job, group: group, onExpand: onExpand)
         }
         if (job.items ?? []).isEmpty, let summary = job.summary { Prose(job: job, text: summary) }
       }
@@ -429,6 +430,49 @@ struct TurnView: View {
     }.onChange(of: all) { _, _ in detail = nil }
   }
 }
+
+private struct GroupedOutput: View {
+  let job: Job
+  let group: OutputGroup
+  var onExpand: () -> Void = {}
+  @State private var expanded = false
+
+  var body: some View {
+    if group.first.isCommand {
+      let label = group.commandLabel(jobStatus: job.status)
+      VStack(alignment: .leading, spacing: 6) {
+        Button {
+          if !expanded { onExpand() }
+          expanded.toggle()
+        } label: {
+          HStack(spacing: 7) {
+            Image(systemName: "terminal")
+            Text(label)
+            Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
+              .rotationEffect(.degrees(expanded ? 90 : 0))
+          }
+          .font(.subheadline).foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel(label)
+        .accessibilityValue(expanded ? "已展开" : "已折叠")
+        if expanded {
+          VStack(alignment: .leading, spacing: 6) {
+            ForEach(group.items) { item in
+              Output(job: job, item: item)
+            }
+          }.padding(.leading, 12).overlay(alignment: .leading) {
+            Rectangle().fill(.quaternary).frame(width: 1)
+          }.padding(.leading, 7)
+        }
+      }
+    } else {
+      Output(job: job, item: group.first)
+    }
+  }
+}
+
 struct Output: View {
   let job: Job
   let item: Item
@@ -460,7 +504,7 @@ struct Output: View {
             ? "doc.text" : item.kind == "plan" ? "checklist" : "terminal"
         )
         .font(.footnote).lineLimit(1).foregroundStyle(
-          item.kind == "failed" ? Color.errorText : Color.secondary)
+          item.kind == "failed" || item.status == "failed" ? Color.errorText : Color.secondary)
       }.padding(12).background(Color.paper, in: .rect(cornerRadius: 12))
     }
   }
@@ -485,8 +529,8 @@ private struct CachedReplay: View {
                 SentAttachments(job: job, files: job.attachments)
                 if !job.prompt.isEmpty { Text(job.prompt).textSelection(.enabled) }
               }.padding(14).background(Color.prompt, in: .rect(cornerRadius: 18))
-              ForEach(items.prefix(step)) { item in
-                Output(job: job, item: item)
+              ForEach(OutputGroup.split(items.prefix(step))) { group in
+                GroupedOutput(job: job, group: group)
               }
               Color.clear.frame(height: 1).id("end")
             }.padding(16).frame(maxWidth: 760, alignment: .leading)

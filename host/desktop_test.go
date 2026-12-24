@@ -53,8 +53,10 @@ func TestDesktopSync(t *testing.T) {
  WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<23)
  INSERT INTO thread_turns SELECT 'a','t'||n,n,n,'completed','u','a',n+1 FROM seq;
  INSERT INTO thread_items VALUES('a','t23','a',1,'userMessage','{"content":[{"type":"text","text":"question"}]}'),
- ('a','t23','b',2,'reasoning','{"text":"private"}'),('a','t23','c',3,'commandExecution','{"aggregatedOutput":"private"}'),
- ('a','t23','d',4,'agentMessage','{"phase":"final_answer","text":"answer"}');`)
+ ('a','t23','b',2,'reasoning','{"text":"private"}'),
+ ('a','t23','c',3,'commandExecution','{"command":"printf one","status":"completed","exitCode":0,"durationMs":18,"aggregatedOutput":"private"}'),
+ ('a','t23','c2',4,'commandExecution','{"command":"printf two","status":"failed","exitCode":1}'),
+ ('a','t23','d',5,'agentMessage','{"phase":"final_answer","text":"answer"}');`)
 	d, e := openDesktop(home, dir, os.Args[0])
 	if e != nil {
 		t.Fatal(e)
@@ -86,12 +88,18 @@ func TestDesktopSync(t *testing.T) {
 	if len(index.Jobs) > 0 || len(d.cache.pages) > 0 {
 		t.Fatal("index eagerly loaded all history")
 	}
-	if done := index.Chats[0].Completion; done == nil || *done != (Completion{ID: "t23", At: 24}) || index.Chats[1].Completion != nil {
+	if done := index.Chats[0].Completion; done == nil || *done != (Completion{ID: "t23", At: 24, Desktop: true}) || index.Chats[1].Completion != nil {
 		t.Fatalf("wrong desktop completion in index: %+v", done)
 	}
 	page := fetch("mac-a", 20, client)
 	if !page.Older || !page.Reuse || len(page.Jobs) != 20 || page.Jobs[19].Summary != "answer" || page.Jobs[19].Prompt != "question" {
 		t.Fatalf("initial page %d %s", len(page.Jobs), page.SyncIssue)
+	}
+	items := page.Jobs[19].Items
+	if len(items) != 3 || items[0].Kind != "command" || items[0].Text != "printf one" ||
+		items[0].Status != "completed" || items[0].Detail != "退出码 0 · 耗时 18 ms" ||
+		items[1].Kind != "command" || items[1].Text != "printf two" || items[1].Status != "failed" {
+		t.Fatalf("wrong command history: %+v", items)
 	}
 	if n := len(fetch("mac-a", 20, client).Jobs); n != 0 {
 		t.Fatal("resent completed jobs")

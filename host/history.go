@@ -107,7 +107,7 @@ func (d *desktop) page(ctx context.Context, chat Chat, offset int) (*historyPage
 	cache := d.cache
 	key := fmt.Sprintf("%x-%d.page", sha256.Sum256([]byte(d.home+"\x00"+chat.Thread)), offset)
 	path := filepath.Join(cache.dir, key)
-	version := "3:" + chat.ID + ":" + chat.version
+	version := "4:" + chat.ID + ":" + chat.version
 	cache.Lock()
 	p := cache.pages[key]
 	if p != nil && p.Version == version {
@@ -191,11 +191,11 @@ func (d *desktop) readPage(ctx context.Context, chat Chat, offset int) (*history
 	return p, nil
 }
 
-// Select only UI-visible messages and event categories. Raw commands, tool
-// results, reasoning, image bytes and system instructions never enter the cache.
+// Project the command text and status, never raw tool results, reasoning,
+// image bytes, environment variables or system instructions.
 func fillTurn(ctx context.Context, tx *sql.Tx, thread string, j *Job, lookup *nativeLookup) error {
 	rows, err := tx.QueryContext(ctx, `SELECT item_id,item_type,
- CASE WHEN item_type IN ('userMessage','agentMessage','imageGeneration','plan') THEN item_json ELSE NULL END
+ CASE WHEN item_type IN ('userMessage','agentMessage','imageGeneration','plan','commandExecution') THEN item_json ELSE NULL END
  FROM thread_items WHERE thread_id=? AND turn_id=? AND item_type IN
  ('userMessage','agentMessage','imageGeneration','plan','contextCompaction','commandExecution','fileChange','webSearch','mcpToolCall','dynamicToolCall')
  ORDER BY rollout_ordinal`, thread, j.Turn)
@@ -212,6 +212,8 @@ func fillTurn(ctx context.Context, tx *sql.Tx, thread string, j *Job, lookup *na
 		}
 		var msg struct {
 			Text, Phase, SavedPath, Result string
+			Command, Status                string
+			ExitCode, DurationMs           *int64
 			Content                        []struct{ Type, Text, Path, URL string }
 		}
 		if len(raw) > 0 {
@@ -264,13 +266,28 @@ func fillTurn(ctx context.Context, tx *sql.Tx, thread string, j *Job, lookup *na
 			if msg.Phase == "final_answer" {
 				j.Summary = it.Text
 			}
+		case "commandExecution":
+			it.Kind = "command"
+			it.Text = shortText(msg.Command, 32000)
+			it.Status = msg.Status
+			if it.Status == "inProgress" {
+				it.Status = "running"
+			}
+			var details []string
+			if msg.ExitCode != nil {
+				details = append(details, fmt.Sprintf("退出码 %d", *msg.ExitCode))
+			}
+			if msg.DurationMs != nil {
+				details = append(details, fmt.Sprintf("耗时 %d ms", *msg.DurationMs))
+			}
+			it.Detail = strings.Join(details, " · ")
 		case "contextCompaction":
 			it.Kind = "compact"
 			it.Text = "已压缩上下文"
 		case "plan":
 			it.Text = shortText(msg.Text, 8000)
 		default:
-			it.Text = map[string]string{"commandExecution": "执行命令", "fileChange": "修改文件", "webSearch": "网页搜索", "mcpToolCall": "调用工具", "dynamicToolCall": "调用工具"}[it.Kind]
+			it.Text = map[string]string{"fileChange": "修改文件", "webSearch": "网页搜索", "mcpToolCall": "调用工具", "dynamicToolCall": "调用工具"}[it.Kind]
 			it.Kind = "activity"
 			if n := len(j.Items); n > 0 && j.Items[n-1].Kind == "activity" && j.Items[n-1].Text == it.Text {
 				continue

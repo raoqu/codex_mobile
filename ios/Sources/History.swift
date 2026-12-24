@@ -32,6 +32,10 @@ struct Chat: Codable, Identifiable, Equatable {
   let thread: String?
   let desktop, readOnly, busy, pinned: Bool?
   var completion: Completion?
+  var desktopResult: Bool {
+    // Older hosts did not specify the origin of the latest completed turn.
+    completion?.desktop ?? (desktop == true && last.isEmpty)
+  }
   var active: Bool { running || busy == true }
   let running: Bool
   let waiting, compactions, used, window: Int
@@ -47,12 +51,15 @@ struct Chat: Codable, Identifiable, Equatable {
 struct Completion: Codable, Equatable {
   let id: String
   let at: Int64
+  var desktop: Bool?
 }
 
 // Keep the read marker after evicting a shortcut. Otherwise refreshing the
 // same turn would make the eleventh read conversation look unread again.
 struct CompletionHistory: Codable, Equatable {
   private var seen: [String: String] = [:]
+  // Absent in 1.19/1.20. Migrate only after a successful catalog sync.
+  private var desktopSince: Int64?
   private(set) var recent: [String] = []
 
   static func key(_ pin: String) -> String { "completionHistory." + pin }
@@ -72,15 +79,36 @@ struct CompletionHistory: Codable, Equatable {
 
   func unread(_ chat: Chat) -> Bool {
     guard let completion = chat.completion else { return false }
-    return seen[chat.id] != completion.id
+    if let turn = seen[chat.id] { return turn != completion.id }
+    if !chat.desktopResult { return true }
+    // Old threads can appear later when a desktop project is restored.
+    guard let desktopSince else { return false }
+    return completion.at >= desktopSince
   }
 
-  mutating func update(_ snapshot: Snapshot, indexChanged: Bool) {
-    if indexChanged && snapshot.syncIssue == nil && !seen.isEmpty {
-      // An unread replacement should not keep occupying a read shortcut.
-      let visible = Set(snapshot.chats.filter { !self.unread($0) }.map(\.id))
+  mutating func markAllRead(_ unread: [Chat]) {
+    // The batch is sorted newest first. Keep its order for simultaneous reads.
+    for chat in unread { seen[chat.id] = chat.completion?.id }
+    let ids = unread.prefix(10).map(\.id)
+    recent = Array((ids + recent.filter { !ids.contains($0) }).prefix(10))
+  }
+
+  mutating func update(
+    _ snapshot: Snapshot, indexChanged: Bool, now: Int64 = Int64(Date().timeIntervalSince1970)
+  ) {
+    if snapshot.syncIssue == nil && (indexChanged || desktopSince == nil) {
+      if desktopSince == nil {
+        desktopSince = now
+        // Suppress imported history without simulating a visit. Preserve
+        // previously viewed versions so a new reply still gets a green dot.
+        for chat in snapshot.chats where chat.desktopResult && seen[chat.id] == nil {
+          seen[chat.id] = chat.completion?.id
+        }
+      }
+      let visible = Set(snapshot.chats.map(\.id))
       seen = seen.filter { visible.contains($0.key) }
-      recent.removeAll { !visible.contains($0) }
+      let replaced = Set(snapshot.chats.filter { self.unread($0) && seen[$0.id] != nil }.map(\.id))
+      recent.removeAll { !visible.contains($0) || replaced.contains($0) }
     }
     // Selection alone may only have restored a stale cached page. Wait for
     // the matching completed result in a successful foreground subscription.
@@ -124,7 +152,43 @@ struct Item: Codable, Identifiable, Equatable {
   var text: String
   var detail: String?
   let attachments: [Attachment]?
+  var status: String?
+
+  var isCommand: Bool {
+    if kind == "command" || kind == "failed" { return true }
+    // Older mobile turns shared "tool" with web searches and MCP calls.
+    return kind == "tool" && (detail != nil || text.contains(" -lc ") || text.contains(" -c "))
+  }
 }
+
+// Keep the first item ID as the group grows. A streaming update must not
+// reset the expanded state or move commands across a message or another tool.
+struct OutputGroup: Identifiable {
+  let items: ArraySlice<Item>
+  var first: Item { items[items.startIndex] }
+  var id: String { first.id }
+
+  static func split(_ items: ArraySlice<Item>) -> [Self] {
+    var groups: [Self] = []
+    var start = items.startIndex
+    while start < items.endIndex {
+      var end = start + 1
+      if items[start].isCommand {
+        while end < items.endIndex && items[end].isCommand { end += 1 }
+      }
+      groups.append(Self(items: items[start..<end]))
+      start = end
+    }
+    return groups
+  }
+
+  func commandLabel(jobStatus: String) -> String {
+    let live = jobStatus == "running" || jobStatus == "desktop"
+    let running = live && items.contains { $0.status == "running" || $0.status == "inProgress" }
+    return (running ? "正在执行" : "执行了") + " \(items.count) 条命令"
+  }
+}
+
 struct Job: Codable, Identifiable, Equatable {
   let id, chat, prompt, status: String
   let compact: Bool

@@ -14,6 +14,26 @@ import (
 	"time"
 )
 
+func TestCommandUpdates(t *testing.T) {
+	s, err := load(context.Background(), filepath.Join(t.TempDir(), "state"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := &Job{ID: "job", Status: "running"}
+	var v event
+	v.Item.ID, v.Item.Type, v.Item.Command = "cmd", "commandExecution", "printf first"
+	s.observe(j, "item/started", v)
+	s.observe(j, "item/commandExecution/outputDelta", event{ItemID: "cmd", Delta: "output"})
+	if len(j.Items) != 1 || j.Items[0].Kind != "command" || j.Items[0].Status != "running" {
+		t.Fatalf("missing running command: %+v", j.Items)
+	}
+	v.Item.Command, v.Item.Status = "", "failed"
+	s.observe(j, "item/completed", v)
+	if len(j.Items) != 1 || j.Items[0].Status != "failed" || j.Items[0].Text != "printf first" || j.Items[0].Detail != "output" {
+		t.Fatalf("lost command detail on completion: %+v", j.Items)
+	}
+}
+
 func TestConflict(t *testing.T) {
 	for _, v := range []struct {
 		mode, a, b string

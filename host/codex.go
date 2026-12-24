@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -46,7 +47,7 @@ type event struct {
 func input(text string) []object { return []object{{"type": "text", "text": text}} }
 
 func initializeParams(experimental bool) object {
-	params := object{"clientInfo": object{"name": "codex_mobile", "title": "Codex Mobile", "version": "1.19.0"}}
+	params := object{"clientInfo": object{"name": "codex_mobile", "title": "Codex Mobile", "version": "1.21.0"}}
 	if experimental {
 		params["capabilities"] = object{"experimentalApi": true}
 	}
@@ -383,8 +384,14 @@ func (s *Store) observe(j *Job, method string, v event) {
 		get("message").Text += v.Delta
 	case "item/plan/delta":
 		get("plan").Text += v.Delta
-	case "item/commandExecution/outputDelta", "item/fileChange/outputDelta":
-		t := get("tool")
+	case "item/commandExecution/outputDelta":
+		t := get("command")
+		if t.Status == "" {
+			t.Status = "running"
+		}
+		t.Detail = tail(t.Detail + v.Delta)
+	case "item/fileChange/outputDelta":
+		t := get("files")
 		t.Detail = tail(t.Detail + v.Delta)
 	case "item/started", "item/completed":
 		switch it.Type {
@@ -404,13 +411,17 @@ func (s *Store) observe(j *Job, method string, v event) {
 		case "plan":
 			get("plan").Text = it.Text
 		case "commandExecution":
-			t := get("tool")
-			t.Text = it.Command
+			t := get("command")
+			if it.Command != "" {
+				t.Text = it.Command
+			}
+			if method == "item/started" {
+				t.Status = "running"
+			} else {
+				t.Status = cmp.Or(it.Status, "completed")
+			}
 			if it.AggregatedOutput != "" {
 				t.Detail = tail(it.AggregatedOutput)
-			}
-			if it.Status == "failed" {
-				t.Kind = "failed"
 			}
 		case "fileChange":
 			t := get("files")

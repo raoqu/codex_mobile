@@ -120,8 +120,9 @@ func (c Credentials) tls() (*tls.Config, error) {
 }
 
 type Completion struct {
-	ID string `json:"id"`
-	At int64  `json:"at"`
+	ID      string `json:"id"`
+	At      int64  `json:"at"`
+	Desktop bool   `json:"desktop"`
 }
 
 type ChatView struct {
@@ -141,16 +142,18 @@ func (c *ChatView) completion() *Completion {
 		return nil
 	}
 	id, status, at := c.native.id, c.native.status, c.native.at
+	desktop := true
 	if j := c.latest; j != nil {
 		finished := cmp.Or(j.Finished, j.Created)
 		if id == "" || finished > at || j.Turn == id {
 			id, status, at = cmp.Or(j.Turn, j.ID), j.Status, max(at, finished)
+			desktop = false
 		}
 	}
 	if status != "completed" || id == "" {
 		return nil
 	}
-	return &Completion{ID: id, At: at}
+	return &Completion{ID: id, At: at, Desktop: desktop}
 }
 
 type Snapshot struct {

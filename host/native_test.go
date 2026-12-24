@@ -273,13 +273,13 @@ func TestMobileDesktopRoundTrip(t *testing.T) {
 	if c := s.chat(id); c == nil || c.Title != "Desktop edit" || c.Mode != "parallel" || c.Thread != tid {
 		t.Fatalf("lost binding: %+v", c)
 	}
-	verify := func(prompt ...string) {
+	verify := func(desktop bool, prompt ...string) {
 		b, _ := s.view(ctx, id, 20, &streamState{known: map[string]string{}})
 		var v Snapshot
 		if err := json.Unmarshal(b, &v); err != nil || len(v.Jobs) != len(prompt) || len(v.Chats) != 1 {
 			t.Fatalf("bad timeline length %d: %v", len(v.Jobs), err)
 		}
-		if done := v.Chats[0].Completion; done == nil || done.ID != v.Jobs[len(v.Jobs)-1].Turn || done.At <= 0 {
+		if done := v.Chats[0].Completion; done == nil || done.ID != v.Jobs[len(v.Jobs)-1].Turn || done.At <= 0 || done.Desktop != desktop {
 			t.Fatalf("catalog missed latest successful turn: %+v", done)
 		}
 		for i, j := range v.Jobs {
@@ -288,12 +288,12 @@ func TestMobileDesktopRoundTrip(t *testing.T) {
 			}
 		}
 	}
-	verify("first-on-phone", "second-on-desktop")
+	verify(true, "first-on-phone", "second-on-desktop")
 	if _, err := s.act(ctx, Action{Op: "enqueue", Chat: id, Text: "third-on-phone"}); err != nil {
 		t.Fatal(err)
 	}
 	finish()
-	verify("first-on-phone", "second-on-desktop", "third-on-phone")
+	verify(false, "first-on-phone", "second-on-desktop", "third-on-phone")
 	desktopClient(func(call func(string, object) object) {
 		rows := call("thread/list", object{"projectId": pid})["data"].([]any)
 		if len(rows) != 1 || rows[0].(object)["id"] != tid || rows[0].(object)["name"] != "Desktop edit" {
@@ -315,7 +315,7 @@ func TestMobileDesktopRoundTrip(t *testing.T) {
 	if c := s.chat(id); c == nil || c.Hidden || c.ReadOnly || c.Mode != "parallel" {
 		t.Fatalf("lost restored mobile thread: %+v", c)
 	}
-	verify("first-on-phone", "second-on-desktop", "third-on-phone")
+	verify(false, "first-on-phone", "second-on-desktop", "third-on-phone")
 	if calls.Load() != 3 || titles.Load() != 1 || s.chat(id).Thread != tid {
 		t.Fatal("extra call or duplicate thread")
 	}
