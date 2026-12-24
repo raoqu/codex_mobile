@@ -13,26 +13,29 @@ struct Sessions: View {
           .listRowInsets(EdgeInsets())
           .listRowBackground(Color.clear)
       }
-      section("当前任务", placeholder: lists.active.isEmpty ? "暂无执行中的任务" : nil) {
-        ForEach(lists.active) { chat in
-          ChatRow(chat: chat, openChat: openChat, showWaiting: false)
-            .accessibilityIdentifier("active-" + chat.id)
+      if !lists.active.isEmpty {
+        section("当前任务", count: lists.active.count) {
+          ForEach(lists.active) { chat in
+            ChatRow(chat: chat, openChat: openChat, showWaiting: false)
+              .accessibilityIdentifier("active-" + chat.id)
+          }
         }
       }
-      section("排队任务", placeholder: lists.queued.isEmpty ? "暂无排队消息" : nil) {
-        ForEach(lists.queued) { chat in
-          entry(chat, queued: true)
+      if !lists.queued.isEmpty {
+        section("排队任务", count: lists.queued.count) {
+          ForEach(lists.queued) { chat in
+            entry(chat, queued: true)
+          }
         }
       }
-      section(
-        "最近完成", placeholder: lists.unread.isEmpty && lists.read.isEmpty ? "暂无已完成的会话" : nil,
-        canMarkAllRead: !lists.unread.isEmpty
-      ) {
-        ForEach(lists.unread) { chat in
-          entry(chat, unread: true)
-        }
-        ForEach(lists.read) { chat in
-          entry(chat)
+      if !lists.unread.isEmpty || !lists.read.isEmpty {
+        section("最近完成", count: lists.unread.count, canMarkAllRead: !lists.unread.isEmpty) {
+          ForEach(lists.unread) { chat in
+            entry(chat, unread: true)
+          }
+          ForEach(lists.read) { chat in
+            entry(chat)
+          }
         }
       }
     }
@@ -48,23 +51,16 @@ struct Sessions: View {
   }
 
   private func section<Rows: View>(
-    _ title: String, placeholder: String?, canMarkAllRead: Bool = false,
+    _ title: String, count: Int, canMarkAllRead: Bool = false,
     @ViewBuilder rows: () -> Rows
   ) -> some View {
     Section {
-      Group {
-        if let placeholder {
-          Text(placeholder).font(.subheadline).foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, minHeight: 44)
-        } else {
-          rows()
-        }
-      }
-      .listRowInsets(EdgeInsets())
-      .listRowBackground(Color.paper)
+      rows()
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.paper)
     } header: {
       HStack {
-        Text(title).font(.headline).foregroundStyle(.primary)
+        Text(count > 0 ? "\(title)(\(count))" : title).font(.headline).foregroundStyle(.primary)
         Spacer()
         if canMarkAllRead {
           Button {

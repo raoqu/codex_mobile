@@ -11,7 +11,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.21、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.22、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.22（iOS 构建号 24）给「当前任务」「排队任务」「最近完成」标题加上会话数，最近完成只计未读。空分组隐藏，仅有已读会话时保留最近 10 条入口并省略计数。沿用原有目录协议、配对和中继。
+
+模拟器测试 testAppearance、testHostSwitch 检查空分组和仅有已读记录的情况。testTaskNavigation 检查同一会话排队两条消息时标题计为 1，清空队列后分组消失。testSessionCompletion 检查混合已读与未读的计数、全部已读和重启。
 
 1.21（iOS 构建号 23）在全过程和回放中折叠连续命令，支持展开列表和单条详情。「最近完成」首次同步时排除既有桌面历史的未读提示，有未读时提供「全部已读」。请同时升级 Mac 主机和 iOS，沿用配对，无需更新中继。旧主机对桌面命令只提供合并过的活动标记，升级后会按需重建历史页。
 
