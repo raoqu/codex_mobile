@@ -100,6 +100,69 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testReceivedFiles() throws {
+    #if !targetEnvironment(simulator)
+      throw XCTSkip("仅使用隔离的模拟器相册和文件目录")
+    #endif
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Desktop conversation"))
+      .firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 8))
+    row.tap()
+    let photos = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '查看 成品'"))
+    XCTAssertTrue(photos.element(boundBy: 1).waitForExistence(timeout: 8))
+    let loaded = photos.matching(NSPredicate(format: "value == '缩略图已加载'"))
+    XCTAssertTrue(loaded.element(boundBy: 1).waitForExistence(timeout: 8))
+    capture("received-images")
+    photos.element(boundBy: 1).tap()
+    let save = app.buttons["保存到相册"].firstMatch
+    XCTAssertTrue(save.waitForExistence(timeout: 8))
+    save.tap()
+    let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    let alert = system.alerts.firstMatch
+    if alert.waitForExistence(timeout: 3) {
+      let allow = alert.buttons.matching(
+        NSPredicate(format: "label BEGINSWITH 'Allow' OR label BEGINSWITH '允许'")
+      ).firstMatch
+      XCTAssertTrue(allow.exists)
+      allow.tap()
+    }
+    XCTAssertTrue(app.buttons["已保存"].firstMatch.waitForExistence(timeout: 8))
+    capture("received-photo")
+    app.buttons["完成"].firstMatch.tap()
+    let textLink = app.buttons["查看编辑提示词"].firstMatch
+    XCTAssertTrue(textLink.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    textLink.tap()
+    XCTAssertTrue(app.staticTexts["Offline file contents"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["分享或用其他应用打开"].firstMatch.exists)
+    XCTAssertTrue(app.buttons["存储到文件"].firstMatch.exists)
+    capture("received-file")
+    app.buttons["存储到文件"].firstMatch.tap()
+    let picker = app.buttons.matching(
+      NSPredicate(format: "label == 'Save' OR label == '存储' OR label == '保存'")
+    ).firstMatch
+    XCTAssertTrue(picker.waitForExistence(timeout: 8))
+    capture("received-export")
+    let localFolder = app.otherElements.matching(
+      NSPredicate(format: "identifier CONTAINS 'com.apple.FileProvider.LocalStorage'")
+    ).firstMatch
+    if localFolder.exists {
+      picker.tap()
+    } else {
+      picker.swipeDown()
+    }
+    XCTAssertTrue(app.buttons["完成"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    app.buttons["完成"].firstMatch.tap()
+    let imageLink = app.buttons["下载高清成品"].firstMatch
+    XCTAssertTrue(imageLink.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    imageLink.tap()
+    XCTAssertTrue(save.waitForExistence(timeout: 8))
+  }
+
+  @MainActor
   func testDesktopHistory() throws {
     continueAfterFailure = false
     let app = XCUIApplication()

@@ -39,7 +39,7 @@ def record_thread(prompt):
     home = fixture_home()
     with sqlite3.connect(home / "state_5.sqlite") as db:
         db.execute("""INSERT INTO threads VALUES(?,?,'p',NULL,?,'',1800000000000,0,0,0,
-                    'vscode','codex_mobile','user',0,NULL)""", (thread, str(home), prompt))
+                    'vscode','codex_mobile','user',0,NULL)""", (thread, str(Path.cwd()), prompt))
     with sqlite3.connect(home / "thread_history_1.sqlite") as db:
         db.execute("INSERT INTO thread_history_projection_state VALUES(?,'v1',1,1)", (thread,))
         db.execute("INSERT INTO thread_turns VALUES(?,'round',1,1800000000,'completed','u','a')", (thread,))

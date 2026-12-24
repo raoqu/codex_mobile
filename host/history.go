@@ -103,7 +103,7 @@ func (d *desktop) page(ctx context.Context, chat Chat, offset int) (*historyPage
 	cache := d.cache
 	key := fmt.Sprintf("%x-%d.page", sha256.Sum256([]byte(d.home+"\x00"+chat.Thread)), offset)
 	path := filepath.Join(cache.dir, key)
-	version := "2:" + chat.ID + ":" + chat.version
+	version := "3:" + chat.ID + ":" + chat.version
 	cache.Lock()
 	p := cache.pages[key]
 	if p != nil && p.Version == version {
@@ -153,7 +153,7 @@ func (d *desktop) readPage(ctx context.Context, chat Chat, offset int) (*history
 	rows, err := tx.QueryContext(ctx, `SELECT turn_id,status,coalesce(started_at,0)
  FROM thread_turns t WHERE thread_id=? AND
  (first_user_item_id IS NOT NULL OR final_agent_item_id IS NOT NULL OR
- EXISTS(SELECT 1 FROM thread_items i WHERE i.thread_id=t.thread_id AND i.turn_id=t.turn_id AND i.item_type IN ('userMessage','agentMessage','contextCompaction')))
+ EXISTS(SELECT 1 FROM thread_items i WHERE i.thread_id=t.thread_id AND i.turn_id=t.turn_id AND i.item_type IN ('userMessage','agentMessage','imageGeneration','contextCompaction')))
  ORDER BY rollout_ordinal DESC LIMIT ? OFFSET ?`, chat.Thread, pageSize+1, offset)
 	if err != nil {
 		return nil, err
@@ -181,7 +181,7 @@ func (d *desktop) readPage(ctx context.Context, chat Chat, offset int) (*history
 	rows.Close()
 	slices.Reverse(p.Jobs)
 	for _, j := range p.Jobs {
-		if err = fillTurn(ctx, tx, chat.Thread, j); err != nil {
+		if err = fillTurn(ctx, tx, chat.Thread, j, nil); err != nil {
 			return nil, err
 		}
 	}
@@ -189,12 +189,12 @@ func (d *desktop) readPage(ctx context.Context, chat Chat, offset int) (*history
 }
 
 // Select only UI-visible messages and event categories. Raw commands, tool
-// results, reasoning, attachments and system instructions never enter the cache.
-func fillTurn(ctx context.Context, tx *sql.Tx, thread string, j *Job) error {
+// results, reasoning, image bytes and system instructions never enter the cache.
+func fillTurn(ctx context.Context, tx *sql.Tx, thread string, j *Job, lookup *nativeLookup) error {
 	rows, err := tx.QueryContext(ctx, `SELECT item_id,item_type,
- CASE WHEN item_type IN ('userMessage','agentMessage','plan') THEN item_json ELSE NULL END
+ CASE WHEN item_type IN ('userMessage','agentMessage','imageGeneration','plan') THEN item_json ELSE NULL END
  FROM thread_items WHERE thread_id=? AND turn_id=? AND item_type IN
- ('userMessage','agentMessage','plan','contextCompaction','commandExecution','fileChange','webSearch','mcpToolCall','dynamicToolCall')
+ ('userMessage','agentMessage','imageGeneration','plan','contextCompaction','commandExecution','fileChange','webSearch','mcpToolCall','dynamicToolCall')
  ORDER BY rollout_ordinal`, thread, j.Turn)
 	if err != nil {
 		return err
@@ -208,8 +208,8 @@ func fillTurn(ctx context.Context, tx *sql.Tx, thread string, j *Job) error {
 			return err
 		}
 		var msg struct {
-			Text, Phase string
-			Content     []struct{ Type, Text string }
+			Text, Phase, SavedPath, Result string
+			Content                        []struct{ Type, Text, Path, URL string }
 		}
 		if len(raw) > 0 {
 			if err = json.Unmarshal(raw, &msg); err != nil {
@@ -223,19 +223,34 @@ func fillTurn(ctx context.Context, tx *sql.Tx, thread string, j *Job) error {
 				if v.Type == "text" {
 					parts = append(parts, v.Text)
 				} else if v.Type == "image" || v.Type == "localImage" {
-					parts = append(parts, "[图片]")
+					if file, ok := lookup.image(v.Path, v.URL); ok {
+						it.Attachments = append(it.Attachments, file)
+					} else {
+						parts = append(parts, "[图片]")
+					}
 				}
 			}
 			text := shortText(strings.Join(parts, "\n"), 32000)
-			if text == "" {
+			if text == "" && len(it.Attachments) == 0 {
 				continue
 			}
-			if j.Prompt == "" {
-				j.Prompt = text
+			if j.Prompt == "" && len(j.Attachments) == 0 {
+				j.Prompt, j.Attachments = text, it.Attachments
 				continue
 			}
 			it.Kind = "steer"
 			it.Text = text
+		case "imageGeneration":
+			var src string
+			if msg.SavedPath == "" && msg.Result != "" {
+				src = "data:image/png;base64," + msg.Result
+			}
+			file, ok := lookup.image(msg.SavedPath, src)
+			if !ok {
+				continue
+			}
+			it.Attachments = []Attachment{file}
+			it.Kind = "image"
 		case "agentMessage":
 			it.Kind = "message"
 			it.Text = shortText(msg.Text, 64000)
@@ -263,7 +278,7 @@ func fillTurn(ctx context.Context, tx *sql.Tx, thread string, j *Job) error {
 	if j.Summary == "" {
 		j.Summary = last
 	}
-	if j.Prompt == "" {
+	if j.Prompt == "" && len(j.Attachments) == 0 {
 		j.Prompt = "桌面端进度"
 	}
 	return rows.Err()

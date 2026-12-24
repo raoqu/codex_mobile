@@ -4,6 +4,8 @@ go 1.24.4
 
 require (
 	github.com/coder/websocket v1.8.15
+	github.com/yuin/goldmark v1.8.7
+	golang.org/x/image v0.26.0
 	modernc.org/sqlite v1.45.0
 )
 

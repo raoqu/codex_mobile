@@ -188,7 +188,7 @@ struct Conversation: View {
           Text("\(n + 1)").monospacedDigit().foregroundStyle(.secondary)
           VStack(alignment: .leading, spacing: 4) {
             Text(j.prompt).lineLimit(4)
-            SentAttachments(files: j.attachments)
+            SentAttachments(job: j, files: j.attachments)
             HStack(spacing: 6) {
               if pending {
                 ProgressView().controlSize(.small)
@@ -278,6 +278,12 @@ struct Conversation: View {
           }
           Color.clear.frame(height: 1).id("bottom")
         }.padding(.horizontal, 16).padding(.top, 18).frame(maxWidth: 760)
+          .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+          } action: { _ in
+            // Thumbnails can finish after the last stream update.
+            if following { proxy.scrollTo("bottom", anchor: .bottom) }
+          }
       }.scrollDismissesKeyboard(.interactively)
         .simultaneousGesture(DragGesture(minimumDistance: 14).onChanged { _ in following = false })
         .onChange(of: client.data.jobs, initial: true) { _, _ in
@@ -414,8 +420,8 @@ struct TurnView: View {
       HStack {
         Spacer(minLength: 30)
         VStack(alignment: .leading, spacing: 6) {
-          SentAttachments(files: job.attachments)
-          Text(job.prompt).textSelection(.enabled)
+          SentAttachments(job: job, files: job.attachments)
+          if !job.prompt.isEmpty { Text(job.prompt).textSelection(.enabled) }
         }.padding(.horizontal, 15).padding(.vertical, 11)
           .background(Color.prompt, in: .rect(cornerRadius: 18))
       }
@@ -439,12 +445,17 @@ struct TurnView: View {
         if job.status == "canceled" { Text("已取消").font(.caption).foregroundStyle(.secondary) }
       }
       if job.status == "completed" && !expanded, let summary = job.summary, !summary.isEmpty {
-        Prose(text: summary)
+        Prose(job: job, text: summary)
+        if !summary.contains("![") {
+          ForEach((job.items ?? []).filter { $0.kind == "image" }) { item in
+            Output(job: job, item: item)
+          }
+        }
       } else {
         ForEach(job.items ?? []) { item in
-          Output(item: item)
+          Output(job: job, item: item)
         }
-        if (job.items ?? []).isEmpty, let summary = job.summary { Prose(text: summary) }
+        if (job.items ?? []).isEmpty, let summary = job.summary { Prose(job: job, text: summary) }
       }
       if let error = job.error {
         Label(error, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(
@@ -455,26 +466,20 @@ struct TurnView: View {
     }.onChange(of: all) { _, _ in detail = nil }
   }
 }
-struct Prose: View {
-  let text: String
-  var body: some View {
-    Text(
-      (try? AttributedString(
-        markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-        ?? AttributedString(text)
-    ).lineSpacing(5).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-  }
-}
 struct Output: View {
+  let job: Job
   let item: Item
   @State private var open = false
   var body: some View {
     switch item.kind {
-    case "message": Prose(text: item.text)
+    case "message": Prose(job: job, text: item.text)
+    case "image":
+      if !item.text.isEmpty { Prose(job: job, text: item.text) }
+      SentAttachments(job: job, files: item.attachments, compact: false)
     case "activity":
       Label(item.text, systemImage: "terminal").font(.caption).foregroundStyle(.secondary)
     case "steer":
-      SentAttachments(files: item.attachments)
+      SentAttachments(job: job, files: item.attachments)
       Label("引导 · " + item.text, systemImage: "arrow.turn.down.right").font(.callout)
         .foregroundStyle(Color.iris)
     case "compact":

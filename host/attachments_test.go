@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -90,7 +91,25 @@ func TestAttachmentLifecycle(t *testing.T) {
 	if strings.Count(text, "中文 note.txt") != 2 || strings.Contains(text, "photo.png") {
 		t.Fatal(text)
 	}
+	for i, want := range [][]byte{file, photo, []byte("test fixture 2")} {
+		ref := j.Attachments[i].Batch + "-" + strconv.Itoa(i)
+		w := getFile(stored, j.Chat, j.ID, ref, false)
+		if w.Code != 200 || !bytes.Equal(w.Body.Bytes(), want) {
+			t.Fatal("wrong attachment after restart", i, w.Code)
+		}
+		if w = getFile(stored, j.Chat, "again", ref, false); w.Code != 404 {
+			t.Fatal("cross-task access")
+		}
+	}
 	imagePath := inputs[1]["path"].(string)
+	j.Summary = generatedImage(imagePath)
+	if w := getFile(stored, j.Chat, j.ID, fileHash(imagePath), false); !bytes.Equal(w.Body.Bytes(), photo) {
+		t.Fatal("could not open a link to the original photo")
+	}
+	stored.Jobs[1].Summary = j.Summary
+	if getFile(stored, j.Chat, "again", fileHash(imagePath), false).Code != 404 {
+		t.Fatal("linked attachment from unrelated task")
+	}
 	info, err := os.Stat(imagePath)
 	if err != nil || info.Mode().Perm() != 0600 {
 		t.Fatal("image permissions", err)
@@ -100,6 +119,9 @@ func TestAttachmentLifecycle(t *testing.T) {
 	}
 	if _, err := stored.taskInput(j.Prompt, j.Attachments); err == nil {
 		t.Fatal("same-size edit went unnoticed")
+	}
+	if w := getFile(stored, j.Chat, j.ID, j.Attachments[1].Batch+"-1", false); w.Code != 404 {
+		t.Fatal("mutated attachment returned")
 	}
 	if err = os.Remove(imagePath); err != nil {
 		t.Fatal(err)

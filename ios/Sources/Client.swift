@@ -543,6 +543,36 @@ final class Client: ObservableObject {
     }
     return try JSONDecoder().decode([String: String].self, from: bytes)
   }
+  func receive(_ file: ChatFile, preview: Bool) async throws -> ReceivedFile {
+    guard online, let endpoint, let pair, let session,
+      let address = endpoint.hasPrefix("wss://") ? tunnel?.local : endpoint,
+      var parts = URLComponents(string: address + "/v1/file")
+    else { throw Failure("正在连接主机，请稍后重试") }
+    parts.queryItems = [
+      URLQueryItem(name: "chat", value: file.chat), URLQueryItem(name: "job", value: file.job),
+      URLQueryItem(name: "ref", value: file.ref),
+      URLQueryItem(name: "preview", value: preview ? "1" : "0"),
+    ]
+    guard let url = parts.url else { throw Failure("文件链接无效") }
+    var request = URLRequest(url: url, timeoutInterval: preview ? 30 : 180)
+    request.setValue("Bearer " + pair.token, forHTTPHeaderField: "Authorization")
+    let (temp, response) = try await session.download(for: request)
+    defer { try? FileManager.default.removeItem(at: temp) }
+    guard session === self.session, !Task.isCancelled else { throw CancellationError() }
+    guard let http = response as? HTTPURLResponse else { throw Failure("无法连接主机") }
+    switch http.statusCode {
+    case 200: break
+    case 401: throw Failure("请重新配对主机")
+    case 404: throw Failure("请确认文件仍在 Mac 的可访问目录中，并已将主机升级到 1.15 或更高版本。")
+    case 413: throw Failure("单个文件最多接收 128 MiB")
+    default: throw Failure("主机无法提供此文件，请稍后重试")
+    }
+    let result = try await Task.detached {
+      try ReceivedFile(temp: temp, response: http, file: file, preview: preview)
+    }.value
+    guard session === self.session, !Task.isCancelled else { throw CancellationError() }
+    return result
+  }
   func act(
     _ op: String, project: String = "", chat: String = "", job: String = "", text: String = ""
   ) {

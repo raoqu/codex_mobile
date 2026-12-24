@@ -223,6 +223,18 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 			if i, ok := positions[j.Turn]; ok {
 				copy := *j
 				copy.Created = prior[i].Created
+				// Older mobile jobs omitted imageGeneration events. Restore
+				// those from the native turn without changing stored jobs.
+				isImage := func(it Item) bool { return it.Kind == "image" }
+				if !slices.ContainsFunc(j.Items, isImage) && slices.ContainsFunc(prior[i].Items, isImage) {
+					copy.Items = slices.Clone(j.Items)
+					for _, it := range prior[i].Items {
+						if isImage(it) {
+							copy.Items = append(copy.Items, it)
+						}
+					}
+					copy.signature = prior[i].signature
+				}
 				prior[i] = &copy
 			} else {
 				v.Jobs = append(v.Jobs, j)
@@ -295,6 +307,7 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 }
 func (s *Store) api(token string) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/file", s.download)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, revision) })
 	mux.HandleFunc("GET /v1/relay", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

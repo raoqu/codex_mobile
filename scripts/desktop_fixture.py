@@ -1,10 +1,18 @@
 """Create a synthetic sidebar and a completed thread for XCUITest only."""
+import json
 import os
 from pathlib import Path
 import sqlite3
 
 home = Path(os.environ["MOBILE_HOME"]) / "desktop"
 home.mkdir(mode=0o700)
+project = home.parent.with_name(home.parent.name + "-output")
+project.mkdir(mode=0o700)
+picture = project / "成品 图.png"
+picture.write_bytes((Path(__file__).resolve().parents[1] /
+                     "ios/Sources/Assets.xcassets/Terminal.imageset/Terminal.png").read_bytes())
+note = project / f"编辑 提示词{home.parent.suffix}.txt"
+note.write_text("Offline file contents", encoding="utf-8")
 with sqlite3.connect(home / "state_5.sqlite") as db:
     db.executescript("""
       CREATE TABLE projects(id,name,position);
@@ -12,8 +20,8 @@ with sqlite3.connect(home / "state_5.sqlite") as db:
       CREATE TABLE threads(id,cwd,project_id,name,title,preview,recency_at_ms,updated_at_ms,updated_at,is_pinned,source,originator,thread_source,archived,attached_thread_parent_id);
       INSERT INTO projects VALUES('p','Desktop example',0);
     """)
-    db.execute("INSERT INTO project_roots VALUES('p',?,0)", (str(home),))
-    db.execute("""INSERT INTO threads VALUES('desktop-test',?,'p','Desktop conversation','','',1700000000000,0,0,0,'vscode','Codex Desktop','user',0,NULL)""", (str(home),))
+    db.execute("INSERT INTO project_roots VALUES('p',?,0)", (str(project),))
+    db.execute("""INSERT INTO threads VALUES('desktop-test',?,'p','Desktop conversation','','',1700000000000,0,0,0,'vscode','Codex Desktop','user',0,NULL)""", (str(project),))
 with sqlite3.connect(home / ".codex-global-state.sqlite") as db:
     db.execute("CREATE TABLE settings(scope,key,value)")
 with sqlite3.connect(home / "thread_history_1.sqlite") as db:
@@ -28,3 +36,10 @@ with sqlite3.connect(home / "thread_history_1.sqlite") as db:
         ('desktop-test','t1','c',2,'agentMessage','{"text":"Earlier progress","phase":"commentary"}'),
         ('desktop-test','t1','a',3,'agentMessage','{"text":"Earlier answer","phase":"final_answer"}');
     """)
+    prompt = {"content": [{"type": "localImage", "path": str(picture)},
+                          {"type": "text", "text": "Earlier question"}]}
+    answer = {"phase": "final_answer", "text":
+              "Earlier answer\n\n[下载高清成品](" + picture.as_uri() + ") · "
+              f"[查看编辑提示词](编辑%20提示词{home.parent.suffix}.txt)\n\n![示例](成品 图.png)"}
+    for key, item in [("u", prompt), ("a", answer)]:
+        db.execute("UPDATE thread_items SET item_json=? WHERE item_id=?", (json.dumps(item), key))

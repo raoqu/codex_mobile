@@ -27,6 +27,7 @@ const (
 )
 
 type Attachment struct {
+	Ref    string `json:"ref,omitempty"` // Desktop image reference. Never store image bytes in history.
 	Name   string `json:"name"`
 	Image  bool   `json:"image"`
 	Size   int64  `json:"size"`

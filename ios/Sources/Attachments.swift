@@ -7,6 +7,8 @@ struct Attachment: Codable, Equatable {
   let name: String
   let image: Bool
   let size: Int
+  var ref: String?
+  var batch: String?
   var sizeLabel: String { ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file) }
 }
 
@@ -234,24 +236,6 @@ struct DraftAttachments: View {
             .toolbar { Button("完成") { photo = nil } }
         }
       }
-    }
-  }
-}
-
-struct SentAttachments: View {
-  let files: [Attachment]?
-  var body: some View {
-    if let files, !files.isEmpty {
-      VStack(alignment: .leading, spacing: 4) {
-        ForEach(files.indices, id: \.self) { i in
-          let file = files[i]
-          HStack(spacing: 5) {
-            Image(systemName: file.image ? "photo" : "doc")
-            Text(file.name).lineLimit(1).truncationMode(.middle)
-            Text(file.sizeLabel).foregroundStyle(.secondary).fixedSize()
-          }
-        }
-      }.font(.caption)
     }
   }
 }

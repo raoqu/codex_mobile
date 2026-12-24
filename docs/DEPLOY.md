@@ -11,7 +11,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.14、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.15、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.15（iOS 构建号 16）需同时更新 iOS 和提供文件的 Mac 主机，复用已有配对和中继。旧主机无法提供下载。升级后打开已有会话即可加载图片，无需重发或重新执行任务。主机对文件的读取受 Mac 目录权限限制。手机只在点「保存到相册」时请求添加照片权限。无需为下载功能调整任务沙箱。
+
+`./dev.sh check` 包括文件引用、大小、图片缩放、附件完整性与访问范围检查。按上文运行 `./dev.sh ui`，其中 testReceivedFiles 使用合成的桌面会话，在模拟器检查图片、带空格和中文的文件名、文本预览和系统导出。该测试会在模拟器相册添加一张应用标记图片，在「我的 iPhone」为当前目标时还会保存测试文本。请使用测试专用模拟器。
 
 1.14 需同步更新 iOS 和每台接收附件的 Mac 主机，沿用已有配对和中继。新装主机默认完整访问。附件保存在主机私有目录的 attachments 子目录，备份和迁移时与 state.json 一并保护。请预留磁盘空间。回滚旧主机前先清空队列，旧版不支持带附件的消息。
 

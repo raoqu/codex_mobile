@@ -34,8 +34,8 @@ type event struct {
 	ThreadID, TurnID, ItemID, Delta string
 	Turn                            turn
 	Item                            struct {
-		ID, Type, Text, Command, AggregatedOutput, Status, Phase, Tool, Server, Query string
-		Changes                                                                       []struct{ Path string }
+		ID, Type, Text, Command, AggregatedOutput, Status, Phase, Tool, Server, Query, SavedPath string
+		Changes                                                                                  []struct{ Path string }
 	}
 	TokenUsage struct {
 		Last               struct{ TotalTokens int64 }
@@ -46,7 +46,7 @@ type event struct {
 func input(text string) []object { return []object{{"type": "text", "text": text}} }
 
 func initializeParams(experimental bool) object {
-	params := object{"clientInfo": object{"name": "codex_mobile", "title": "Codex Mobile", "version": "1.14.0"}}
+	params := object{"clientInfo": object{"name": "codex_mobile", "title": "Codex Mobile", "version": "1.15.0"}}
 	if experimental {
 		params["capabilities"] = object{"experimentalApi": true}
 	}
@@ -373,6 +373,11 @@ func (s *Store) observe(j *Job, method string, v event) {
 		t.Detail = tail(t.Detail + v.Delta)
 	case "item/started", "item/completed":
 		switch it.Type {
+		case "imageGeneration":
+			if method != "item/completed" || it.SavedPath == "" {
+				return
+			}
+			get("image").Text = generatedImage(it.SavedPath)
 		case "agentMessage":
 			t := get("message")
 			if it.Text != "" {

@@ -23,5 +23,7 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>将你选中的会话图片保存到相册</string>
 </dict>
 </plist>
