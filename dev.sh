@@ -18,6 +18,8 @@ if [[ "${1:-}" = ui ]]; then
   export MOBILE_HOME="$(mktemp -d "$PWD/.local/uitest.XXXXXX")"
   export CODEX_BIN="$PWD/scripts/fixture.py"
   export DEV_PORT=18763
+  export MOBILE_DESKTOP=1 MOBILE_DESKTOP_BIN="$CODEX_BIN" CODEX_HOME="$MOBILE_HOME/desktop"
+  python3 scripts/desktop_fixture.py
 else
   export MOBILE_HOME="$PWD/.local/dev"
 fi

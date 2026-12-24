@@ -2,6 +2,22 @@ import XCTest
 
 final class Flow: XCTestCase {
   @MainActor
+  func testDesktopHistory() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Desktop conversation"))
+      .firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 8))
+    row.tap()
+    XCTAssertTrue(app.staticTexts["Earlier question"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["Earlier answer"].waitForExistence(timeout: 8))
+    XCTAssertFalse(app.staticTexts["Earlier progress"].exists)
+    app.buttons["全过程"].firstMatch.tap()
+    XCTAssertTrue(app.staticTexts["Earlier progress"].waitForExistence(timeout: 4))
+  }
+  @MainActor
   func testQueueAndHistory() throws {
     continueAfterFailure = false
     let app = XCUIApplication()

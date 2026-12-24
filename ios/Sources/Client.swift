@@ -4,10 +4,14 @@ import SwiftUI
 
 struct Project: Codable, Identifiable, Equatable {
   let id, group, name, mode: String
+  let desktop, readOnly: Bool?
 }
 struct Chat: Codable, Identifiable, Equatable {
   let id, project, title, mode, last: String
   let thread: String?
+  let desktop, readOnly, busy, pinned: Bool?
+  let updated: Int64?
+  var active: Bool { running || busy == true }
   let running: Bool
   let waiting, compactions, used, window: Int
 }
@@ -29,6 +33,8 @@ struct Snapshot: Decodable, Equatable {
   var selected = ""
   var older = false
   var order: [String] = []
+  var reuseIndex: Bool?
+  var syncIssue: String?
 }
 struct Pair: Codable {
   let url, pin, token: String
@@ -121,6 +127,7 @@ final class Client: ObservableObject {
   @Published private(set) var online = false
   @Published private(set) var issue: String?
   @Published var alert: String?
+  @Published private(set) var loadingHistory = false
   private var stream: Task<Void, Never>?
   private var session: URLSession?
   private var selected = ""
@@ -178,11 +185,13 @@ final class Client: ObservableObject {
     if selected == chat { return }
     selected = chat
     limit = 20
+    loadingHistory = !chat.isEmpty
     data.jobs = []
     data.older = false
     watch()
   }
   func more() {
+    loadingHistory = true
     limit += 20
     watch()
   }
@@ -190,7 +199,9 @@ final class Client: ObservableObject {
     stream?.cancel()
     guard let session, let pair, foreground else { return }
     let key = selected
-    guard let url = URL(string: "\(pair.url)/v1/stream?chat=\(key)&limit=\(limit)") else { return }
+    guard let url = URL(string: "\(pair.url)/v1/stream?chat=\(key)&limit=\(limit)&delta=1") else {
+      return
+    }
     var req = URLRequest(url: url)
     req.setValue("Bearer " + pair.token, forHTTPHeaderField: "Authorization")
     stream = Task {
@@ -206,9 +217,19 @@ final class Client: ObservableObject {
             var snapshot = try JSONDecoder().decode(
               Snapshot.self, from: Data(line.dropFirst(6).utf8))
             guard key == selected else { return }
+            if snapshot.reuseIndex == true {
+              snapshot.projects = data.projects
+              snapshot.chats = data.chats
+            }
+            snapshot.reuseIndex = nil
             for job in snapshot.jobs { jobs[job.id] = job }
             snapshot.jobs = snapshot.order.compactMap { jobs[$0] }
             if snapshot.jobs.count != snapshot.order.count { throw Failure("历史记录有变化，正在重新同步") }
+            if jobs.count > snapshot.jobs.count {
+              let retained = Set(snapshot.order)
+              jobs = jobs.filter { retained.contains($0.key) }
+            }
+            if loadingHistory { loadingHistory = false }
             if !online {
               online = true
               issue = nil

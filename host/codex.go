@@ -64,7 +64,21 @@ func codex(ctx context.Context, s *Store, r *run) error {
 	if bin == "" {
 		bin = "codex"
 	}
-	return session(ctx, s, r, exec.CommandContext(ctx, bin, "app-server", "--listen", "stdio://"))
+	if r.desktop != nil {
+		bin = r.desktop.bin
+		if r.thread != "" {
+			var status string
+			e := r.desktop.history.QueryRowContext(ctx, "SELECT coalesce((SELECT status FROM thread_turns WHERE thread_id=? ORDER BY rollout_ordinal DESC LIMIT 1),'')", r.thread).Scan(&status)
+			if e != nil || status == "inProgress" {
+				return errors.New("桌面会话忙或无法确认状态，请稍后重试")
+			}
+		}
+	}
+	cmd := exec.CommandContext(ctx, bin, "app-server", "--listen", "stdio://")
+	if r.desktop != nil {
+		cmd.Env = append(os.Environ(), "CODEX_HOME="+r.desktop.home)
+	}
+	return session(ctx, s, r, cmd)
 }
 func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 	ctx, cancel := context.WithCancel(parent)
@@ -199,6 +213,9 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 					e = send(2, "thread/start", p)
 				} else {
 					p["threadId"] = thread
+					if r.desktop != nil {
+						p["excludeTurns"] = true
+					}
 					e = send(2, "thread/resume", p)
 				}
 			case "2":

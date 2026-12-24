@@ -1,0 +1,381 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/url"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+const bundledCLI = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+const looseProject = "desktop-inbox"
+
+// Only the Go service's own index and cache are writable. Keep the original
+// WAL databases live (immutable=1 would miss new data in uncheckpointed WAL).
+type desktop struct {
+	meta, settings, history *sql.DB
+	home, bin               string
+	cache                   *pageCache
+	refresh                 chan struct{}
+}
+
+func readDB(dir, name string) (*sql.DB, error) {
+	u := url.URL{Scheme: "file", Path: filepath.Join(dir, name)}
+	db, err := sql.Open("sqlite", u.String()+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(800)&_pragma=trusted_schema(0)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(2)
+	return db, nil
+}
+func openDesktop(home, dir, bin string) (*desktop, error) {
+	if !filepath.IsAbs(home) {
+		return nil, errors.New("Codex 数据目录应为绝对路径")
+	}
+	d := &desktop{home: home, bin: bin, refresh: make(chan struct{}, 1)}
+	var err error
+	for db, name := range map[**sql.DB]string{&d.meta: "state_5.sqlite", &d.settings: ".codex-global-state.sqlite", &d.history: "thread_history_1.sqlite"} {
+		if *db, err = readDB(home, name); err != nil {
+			d.close()
+			return nil, err
+		}
+	}
+	d.cache, err = newPageCache(filepath.Join(dir, "desktop-pages"))
+	if err != nil {
+		d.close()
+		return nil, err
+	}
+	return d, nil
+}
+func (d *desktop) close() {
+	for _, db := range []*sql.DB{d.meta, d.settings, d.history} {
+		if db != nil {
+			db.Close()
+		}
+	}
+}
+
+type sidebar struct {
+	ids           map[string]map[string]string
+	assigned      map[string]struct{ ProjectID, ProjectKind string }
+	pinned, loose []string
+}
+
+func (d *desktop) sidebar(ctx context.Context) (sidebar, error) {
+	var v sidebar
+	rows, e := d.settings.QueryContext(ctx, `SELECT key,value FROM settings WHERE scope='global' AND key IN ('app-server-project-id-by-legacy-project-id-by-host','thread-project-assignments','pinned-project-ids','projectless-thread-ids')`)
+	if e != nil {
+		return v, e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k string
+		var raw []byte
+		if e = rows.Scan(&k, &raw); e != nil {
+			return v, e
+		}
+		var dst any
+		switch k {
+		case "app-server-project-id-by-legacy-project-id-by-host":
+			dst = &v.ids
+		case "thread-project-assignments":
+			dst = &v.assigned
+		case "pinned-project-ids":
+			dst = &v.pinned
+		case "projectless-thread-ids":
+			dst = &v.loose
+		}
+		if e = json.Unmarshal(raw, dst); e != nil {
+			return v, e
+		}
+	}
+	return v, rows.Err()
+}
+
+func shortText(text string, n int) string {
+	text = strings.TrimSpace(text)
+	if r := []rune(text); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return text
+}
+func usableRoot(path string) bool {
+	if !filepath.IsAbs(path) || filepath.Clean(path) == "/" {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+type catalog struct {
+	projects []*Project
+	chats    []*Chat
+}
+
+func (d *desktop) catalog(ctx context.Context) (catalog, error) {
+	var index catalog
+	sidebar, err := d.sidebar(ctx)
+	if err != nil {
+		return index, err
+	}
+	ids := sidebar.ids["local:"+d.home]
+	translate := func(id string) string {
+		if mapped := ids[id]; mapped != "" {
+			return mapped
+		}
+		return id
+	}
+	pins := map[string]int{}
+	for i, id := range sidebar.pinned {
+		pins[translate(id)] = i + 1
+	}
+	rows, err := d.meta.QueryContext(ctx, `SELECT p.id,p.name,r.path FROM projects p JOIN project_roots r ON r.project_id=p.id ORDER BY p.position,r.position`)
+	if err != nil {
+		return index, err
+	}
+	defer rows.Close()
+	byID := map[string]*Project{}
+	byRoot := map[string]*Project{}
+	_, binErr := os.Stat(d.bin)
+	for rows.Next() {
+		var id, name, path string
+		if err = rows.Scan(&id, &name, &path); err != nil {
+			return index, err
+		}
+		path = filepath.Clean(path)
+		if byID[id] == nil {
+			group := "Codex 项目"
+			if pins[id] > 0 {
+				group = "置顶项目"
+			}
+			p := &Project{ID: "mac-" + id, Name: name, Path: path, Group: group, Mode: "serial", Desktop: true, ReadOnly: binErr != nil || !usableRoot(path)}
+			index.projects = append(index.projects, p)
+			byID[id] = p
+		}
+		byRoot[path] = byID[id]
+	}
+	if err = rows.Err(); err != nil {
+		return index, err
+	}
+	slices.SortStableFunc(index.projects, func(a, b *Project) int {
+		i, j := pins[strings.TrimPrefix(a.ID, "mac-")], pins[strings.TrimPrefix(b.ID, "mac-")]
+		if i == 0 {
+			i = 1 << 30
+		}
+		if j == 0 {
+			j = 1 << 30
+		}
+		return i - j
+	})
+	// Filter out CLI runs, helper processes, spawned agents and archived threads.
+	rows, err = d.meta.QueryContext(ctx, `SELECT id, cwd, coalesce(project_id,''), substr(coalesce(nullif(name,''),nullif(title,''),preview,''),1,160),
+    coalesce(recency_at_ms,updated_at_ms,updated_at*1000,0),coalesce(is_pinned,0)
+    FROM threads WHERE archived=0 AND source='vscode' AND attached_thread_parent_id IS NULL
+    AND (originator='Codex Desktop' OR (originator IS NULL AND thread_source='user'))
+    ORDER BY 6 DESC,5 DESC,id`)
+	if err != nil {
+		return index, err
+	}
+	defer rows.Close()
+	type stamp struct{ version, status string }
+	stamps := map[string]stamp{}
+	versions, err := d.history.QueryContext(ctx, `SELECT s.thread_id, coalesce(items_revision,'')||':'||next_rollout_ordinal||':'||next_rollout_byte_offset,
+ coalesce((SELECT status FROM thread_turns t WHERE t.thread_id=s.thread_id ORDER BY rollout_ordinal DESC LIMIT 1),'')
+ FROM thread_history_projection_state s`)
+	if err != nil {
+		return index, err
+	}
+	defer versions.Close()
+	for versions.Next() {
+		var thread string
+		var st stamp
+		if err = versions.Scan(&thread, &st.version, &st.status); err != nil {
+			return index, err
+		}
+		stamps[thread] = st
+	}
+	if err = versions.Err(); err != nil {
+		return index, err
+	}
+	loose := &Project{ID: looseProject, Group: "其他会话", Name: "未归入项目", Mode: "serial", Desktop: true, ReadOnly: true}
+	hasLoose := false
+	for rows.Next() {
+		var cwd, pid string
+		c := &Chat{Mode: "inherit", Desktop: true}
+		if err = rows.Scan(&c.Thread, &cwd, &pid, &c.Title, &c.Updated, &c.Pinned); err != nil {
+			return index, err
+		}
+		c.ID = "mac-" + c.Thread
+		c.Title = shortText(strings.Join(strings.Fields(c.Title), " "), 110)
+		if c.Title == "" {
+			c.Title = "未命名会话"
+		}
+		p := byID[pid]
+		if p == nil && !slices.Contains(sidebar.loose, c.Thread) {
+			if a, ok := sidebar.assigned[c.Thread]; ok && a.ProjectKind == "local" {
+				p = byID[translate(a.ProjectID)]
+			}
+			if p == nil {
+				p = byRoot[filepath.Clean(cwd)]
+			}
+		}
+		if p == nil {
+			p = loose
+			hasLoose = true
+		}
+		c.Project = p.ID
+		st := stamps[c.Thread]
+		c.version = fmt.Sprintf("%s:%s:%d", st.version, st.status, c.Updated)
+		c.Busy = st.status == "inProgress"
+		c.ReadOnly = p.ReadOnly || binErr != nil || filepath.Clean(cwd) != p.Path || st.version == ""
+		index.chats = append(index.chats, c)
+	}
+	if hasLoose {
+		index.projects = append(index.projects, loose)
+	}
+	return index, rows.Err()
+}
+
+// Reconcile by desktop thread ID, retaining mobile IDs, local jobs and overrides.
+// A removed thread with mobile jobs stays as a hidden scheduling record.
+func (s *Store) merge(index catalog) {
+	s.Lock()
+	defer s.Unlock()
+	projects := []*Project{}
+	chats := []*Chat{}
+	seen := map[string]bool{}
+	byPath := map[string]*Project{}
+	for _, p := range s.Projects {
+		if !p.Desktop {
+			projects = append(projects, p)
+			byPath[p.Path] = p
+		}
+	}
+	aliases := map[string]string{}
+	for _, p := range index.projects {
+		if local := byPath[p.Path]; local != nil {
+			aliases[p.ID] = local.ID
+			continue
+		}
+		if prev := s.project(p.ID); prev != nil {
+			p.Mode = prev.Mode
+		}
+		projects = append(projects, p)
+		seen[p.ID] = true
+	}
+	owned := map[string]bool{}
+	keep := map[string]bool{}
+	for _, j := range s.Jobs {
+		keep[j.Chat] = true
+	}
+	for _, c := range s.Chats {
+		if !c.Desktop {
+			chats = append(chats, c)
+			owned[c.Thread] = true
+		}
+	}
+	for _, c := range index.chats {
+		if owned[c.Thread] {
+			continue
+		}
+		if pid := aliases[c.Project]; pid != "" {
+			c.Project = pid
+		}
+		if prev := s.chat(c.ID); prev != nil {
+			c.Mode, c.Compactions, c.Used, c.Window = prev.Mode, prev.Compactions, prev.Used, prev.Window
+		}
+		chats = append(chats, c)
+		seen[c.ID] = true
+	}
+	for _, c := range s.Chats {
+		if c.Desktop && !seen[c.ID] && keep[c.ID] {
+			copy := *c
+			copy.Hidden = true
+			copy.ReadOnly = true
+			copy.Busy = false
+			chats = append(chats, &copy)
+		}
+	}
+	for _, p := range s.Projects {
+		if p.Desktop && !seen[p.ID] && slices.ContainsFunc(chats, func(c *Chat) bool { return c.Project == p.ID }) {
+			copy := *p
+			copy.ReadOnly = true
+			copy.Hidden = !slices.ContainsFunc(chats, func(c *Chat) bool { return c.Project == p.ID && !c.Hidden })
+			projects = append(projects, &copy)
+		}
+	}
+	if s.syncIssue == "" && reflect.DeepEqual(projects, s.Projects) && reflect.DeepEqual(chats, s.Chats) {
+		return
+	}
+	s.Projects = projects
+	s.Chats = chats
+	s.syncIssue = ""
+	s.signal()
+	if s.started {
+		s.schedule()
+	}
+}
+
+func (s *Store) refreshDesktop() {
+	d := s.desktop
+	ctx, cancel := context.WithTimeout(s.ctx, 6*time.Second)
+	defer cancel()
+	index, err := d.catalog(ctx)
+	if err != nil {
+		if s.ctx.Err() != nil {
+			return
+		}
+		s.Lock()
+		if s.syncIssue == "" {
+			log.Printf("Codex desktop index: %v", err)
+			s.syncIssue = "桌面索引暂不可用，稍后自动重试"
+			s.signal()
+		}
+		s.Unlock()
+		return
+	}
+	s.merge(index)
+}
+func (s *Store) watchDesktop() {
+	// Warm only a small set of recent finished conversations, never every history.
+	s.Lock()
+	var warm []Chat
+	for _, c := range s.Chats {
+		if c.Desktop && !c.Hidden && !c.Busy && c.version != "" {
+			warm = append(warm, *c)
+		}
+		if len(warm) == 4 {
+			break
+		}
+	}
+	s.Unlock()
+	s.desktop.cache.prune()
+	for _, c := range warm {
+		ctx, cancel := context.WithTimeout(s.ctx, 750*time.Millisecond)
+		_, _ = s.desktop.page(ctx, c, 0)
+		cancel()
+	}
+	ticker := time.NewTicker(4 * time.Second)
+	defer ticker.Stop()
+	defer s.desktop.close()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-ticker.C:
+		case <-s.desktop.refresh:
+		}
+		s.refreshDesktop()
+	}
+}

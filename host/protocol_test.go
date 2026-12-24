@@ -18,7 +18,16 @@ import (
 // Run the installed Codex binary against a local deterministic Responses fixture.
 // No account, external model, existing project or user session is used.
 func TestInstalledProtocol(t *testing.T) {
-	bin, err := exec.LookPath("codex")
+	testProtocol(t, "codex", false)
+}
+func TestDesktopProtocol(t *testing.T) {
+	if _, err := os.Stat(bundledCLI); err != nil {
+		t.Skip("desktop app not installed")
+	}
+	testProtocol(t, bundledCLI, true)
+}
+func testProtocol(t *testing.T, path string, native bool) {
+	bin, err := exec.LookPath(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,6 +88,9 @@ func TestInstalledProtocol(t *testing.T) {
 	for _, text := range []string{"first-pine", "second-sky", "compact"} {
 		j := &Job{Chat: c.ID, Prompt: text, Compact: text == "compact"}
 		r := &run{path: project, thread: c.Thread, job: j, commands: make(chan control)}
+		if native {
+			r.desktop = &desktop{home: home, bin: bin}
+		}
 		cmd := exec.CommandContext(ctx, bin, "-c", `model="gpt-5.4"`, "-c", `model_provider="fixture"`, "-c", `model_providers.fixture.name="Fixture"`, "-c", `model_providers.fixture.base_url="`+srv.URL+`/v1"`, "-c", `model_providers.fixture.wire_api="responses"`, "app-server", "--listen", "stdio://")
 		cmd.Env = []string{"CODEX_HOME=" + home, "HOME=" + home, "PATH=" + os.Getenv("PATH"), "RUST_LOG=error", "NO_PROXY=127.0.0.1,localhost", "HTTP_PROXY=http://127.0.0.1:1", "HTTPS_PROXY=http://127.0.0.1:1"}
 		cmd.Stderr = os.Stderr

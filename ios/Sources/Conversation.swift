@@ -15,6 +15,11 @@ struct Conversation: View {
   var running: Job? { jobs.first { $0.status == "running" } }
   var waiting: [Job] { jobs.filter { $0.status == "queued" } }
   var project: Project? { client.data.projects.first { $0.id == chat.project } }
+  var unavailable: Bool {
+    chat.readOnly == true || project?.readOnly == true
+      || (chat.desktop == true && client.data.syncIssue != nil)
+  }
+  var onDesktop: Bool { chat.busy == true && !chat.running }
   var canSend: Bool {
     !sending && client.online && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
@@ -25,8 +30,20 @@ struct Conversation: View {
           .orange
         ).padding(.vertical, 6)
       }
+      if let warning = client.data.syncIssue {
+        Text(warning).font(.caption).foregroundStyle(.orange)
+      }
       transcript
-      composer
+      if onDesktop || unavailable {
+        Label(
+          onDesktop ? "桌面端正在执行，完成后可继续" : "当前会话仅供查看",
+          systemImage: onDesktop ? "desktopcomputer" : "eye"
+        )
+        .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding()
+        .background(.bar)
+      } else {
+        composer
+      }
     }
     .background(Color.canvas).navigationBarTitleDisplayMode(.inline)
     .toolbar {
@@ -55,7 +72,7 @@ struct Conversation: View {
               confirm = true
             } label: {
               Label("压缩上下文", systemImage: "arrow.down.right.and.arrow.up.left")
-            }.disabled(chat.thread == nil)
+            }.disabled(chat.thread == nil || unavailable || onDesktop)
           }
           Section("已完成的任务") {
             Toggle("显示完整过程", isOn: $history)
@@ -108,15 +125,19 @@ struct Conversation: View {
     ScrollViewReader { proxy in
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 21) {
-          if client.data.older {
+          if client.loadingHistory {
+            ProgressView("正在加载历史").font(.caption).frame(maxWidth: .infinity)
+          } else if client.data.older {
             Button("载入更早的任务") {
               following = false
               client.more()
             }.frame(maxWidth: .infinity)
           }
-          if jobs.isEmpty && client.data.selected == chat.id {
+          if jobs.isEmpty && client.data.selected == chat.id && !client.loadingHistory {
             ContentUnavailableView(
-              "新会话", systemImage: "text.bubble", description: Text("发送第一个任务，后续消息会沿用本次会话的上下文。")
+              chat.desktop == true ? "暂无可见历史" : "新会话", systemImage: "text.bubble",
+              description: Text(
+                chat.desktop == true ? "主机会自动同步桌面端的新消息。" : "发送第一个任务，后续消息会沿用本次会话的上下文。")
             ).padding(.top, 68)
           }
           ForEach(jobs.filter { $0.status != "queued" }) { j in
@@ -232,7 +253,9 @@ struct TurnView: View {
       HStack(spacing: 8) {
         Mark(size: 24)
         Text("Codex").font(.subheadline.bold())
-        Text(Date(timeIntervalSince1970: job.created), style: .time).font(.caption).foregroundStyle(
+        Text(
+          Date(timeIntervalSince1970: job.created), format: .dateTime.month().day().hour().minute()
+        ).font(.caption).foregroundStyle(
           .secondary)
         Spacer()
         if job.status == "completed" && !(job.items ?? []).isEmpty {
@@ -277,6 +300,8 @@ struct Output: View {
   var body: some View {
     switch item.kind {
     case "message": Prose(text: item.text)
+    case "activity":
+      Label(item.text, systemImage: "terminal").font(.caption).foregroundStyle(.secondary)
     case "steer":
       Label("引导 · " + item.text, systemImage: "arrow.turn.down.right").font(.callout)
         .foregroundStyle(Color.iris)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -22,6 +23,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -93,33 +95,79 @@ type ChatView struct {
 	Last    string `json:"last"`
 }
 type Snapshot struct {
-	Projects []Project   `json:"projects"`
-	Chats    []*ChatView `json:"chats"`
-	Selected string      `json:"selected"`
-	Jobs     []*Job      `json:"jobs"`
-	Older    bool        `json:"older"`
-	Order    []string    `json:"order"`
+	Reuse     bool        `json:"reuseIndex,omitempty"`
+	SyncIssue string      `json:"syncIssue,omitempty"`
+	Projects  []Project   `json:"projects"`
+	Chats     []*ChatView `json:"chats"`
+	Selected  string      `json:"selected"`
+	Jobs      []*Job      `json:"jobs"`
+	Older     bool        `json:"older"`
+	Order     []string    `json:"order"`
 }
 
-// The stream sends an initial snapshot and then coalesces changes; reconnects
-// always re-establish a consistent view, including queue reordering.
-func (s *Store) view(selected string, limit int, known map[string]string) ([]byte, chan struct{}) {
+type streamState struct {
+	known map[string]string
+	index [32]byte
+	delta bool
+}
+
+func (s *Store) history(ctx context.Context, id string, limit int) (Chat, []*Job, bool, error) {
 	s.Lock()
-	defer s.Unlock()
-	v := Snapshot{Projects: []Project{}, Chats: []*ChatView{}, Jobs: []*Job{}, Selected: selected}
+	chat := s.chat(id)
+	if chat == nil || chat.Hidden || !chat.Desktop || s.desktop == nil {
+		s.Unlock()
+		return Chat{}, nil, false, nil
+	}
+	copy := *chat
+	s.Unlock()
+	jobs, older, err := s.desktop.recent(ctx, copy, limit)
+	return copy, jobs, older, err
+}
+
+// Do not hold the scheduler lock while waiting for desktop SQLite or the disk cache.
+func (s *Store) view(ctx context.Context, selected string, limit int, client *streamState) ([]byte, chan struct{}) {
+	for {
+		c, jobs, older, err := s.history(ctx, selected, limit)
+		s.Lock()
+		current := s.chat(selected)
+		if c.ID != "" && (current == nil || current.Hidden || current.version != c.version) && ctx.Err() == nil {
+			s.Unlock()
+			continue
+		}
+		data := s.snapshot(selected, limit, client, jobs, older, err)
+		changed := s.changed
+		s.Unlock()
+		return data, changed
+	}
+}
+func (s *Store) snapshot(selected string, limit int, client *streamState, prior []*Job, older bool, historyErr error) []byte {
+	v := Snapshot{Projects: []Project{}, Chats: []*ChatView{}, Jobs: []*Job{}, Selected: selected, Older: older, SyncIssue: s.syncIssue}
+	if historyErr != nil {
+		v.SyncIssue = "无法读取桌面会话，正在重试"
+	}
 	for _, p := range s.Projects {
+		if p.Hidden {
+			continue
+		}
 		x := *p
 		x.Path = ""
 		v.Projects = append(v.Projects, x)
 	}
 	m := map[string]*ChatView{}
 	for _, c := range s.Chats {
+		if c.Hidden {
+			continue
+		}
 		x := &ChatView{Chat: *c}
 		m[c.ID] = x
 		v.Chats = append(v.Chats, x)
 	}
+	mobileTurns := map[string]bool{}
 	for _, j := range s.Jobs {
 		c := m[j.Chat]
+		if c == nil {
+			continue
+		}
 		c.Last = j.Status
 		if j.Status == "running" {
 			c.Running = true
@@ -128,8 +176,35 @@ func (s *Store) view(selected string, limit int, known map[string]string) ([]byt
 			c.Waiting++
 		}
 		if j.Chat == selected {
+			if j.Turn != "" {
+				mobileTurns[j.Turn] = true
+			}
 			v.Jobs = append(v.Jobs, j)
 		}
+	}
+	for _, j := range prior {
+		if !mobileTurns[j.Turn] {
+			v.Jobs = append(v.Jobs, j)
+		}
+	}
+	if len(prior) > 0 {
+		slices.SortStableFunc(v.Jobs, func(a, b *Job) int {
+			// Keep the explicit queue order, independent of enqueue time.
+			rank := func(j *Job) int {
+				if j.Status == "queued" {
+					return 2
+				}
+				if j.Status == "running" {
+					return 1
+				}
+				return 0
+			}
+			i, k := rank(a), rank(b)
+			if i != 0 || k != 0 {
+				return i - k
+			}
+			return cmp.Compare(a.Created, b.Created)
+		})
 	}
 	if n := len(v.Jobs); n > limit {
 		start := n - limit
@@ -139,22 +214,40 @@ func (s *Store) view(selected string, limit int, known map[string]string) ([]byt
 				break
 			}
 		}
-		v.Older = start > 0
+		v.Older = v.Older || start > 0
 		v.Jobs = v.Jobs[start:]
 	}
-	// Completed jobs are immutable. Send their payloads once per subscription.
 	v.Order = make([]string, 0, len(v.Jobs))
 	delta := make([]*Job, 0)
 	for _, job := range v.Jobs {
 		v.Order = append(v.Order, job.ID)
-		if job.Status == "running" || known[job.ID] != job.Status {
+		status := job.Status
+		status += job.signature
+		if job.Status == "running" || client.known[job.ID] != status {
 			delta = append(delta, job)
 		}
-		known[job.ID] = job.Status
+		client.known[job.ID] = status
 	}
 	v.Jobs = delta
+	if len(client.known) > len(v.Order) {
+		next := map[string]string{}
+		for _, id := range v.Order {
+			next[id] = client.known[id]
+		}
+		client.known = next
+	}
+	if client.delta {
+		catalog, _ := json.Marshal([]any{v.Projects, v.Chats})
+		digest := sha256.Sum256(catalog)
+		if digest == client.index {
+			v.Reuse = true
+			v.Projects = []Project{}
+			v.Chats = []*ChatView{}
+		}
+		client.index = digest
+	}
 	data, _ := json.Marshal(v)
-	return data, s.changed
+	return data
 }
 func (s *Store) api(token string) http.Handler {
 	mux := http.NewServeMux()
@@ -191,9 +284,16 @@ func (s *Store) api(token string) http.Handler {
 		keep := time.NewTicker(15 * time.Second)
 		defer keep.Stop()
 		rc := http.NewResponseController(w)
-		known := map[string]string{}
+		client := &streamState{known: map[string]string{}, delta: r.URL.Query().Get("delta") == "1"}
+		limit = min(limit, 500)
+		if s.desktop != nil {
+			select {
+			case s.desktop.refresh <- struct{}{}:
+			default:
+			}
+		}
 		for {
-			data, news := s.view(id, limit, known)
+			data, news := s.view(r.Context(), id, limit, client)
 			rc.SetWriteDeadline(time.Now().Add(20 * time.Second))
 			if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
 				return
@@ -275,6 +375,23 @@ func main() {
 	if len(os.Args) != 1 {
 		log.Fatal("usage: host [version | probe ADDRESS:PORT COMMIT | pair https://address:port | add GROUP NAME DIRECTORY]")
 	}
+	if os.Getenv("MOBILE_DESKTOP") == "1" {
+		home := os.Getenv("CODEX_HOME")
+		if home == "" {
+			user, err := os.UserHomeDir()
+			must(err)
+			home = filepath.Join(user, ".codex")
+		}
+		bin := os.Getenv("MOBILE_DESKTOP_BIN")
+		if bin == "" {
+			bin = bundledCLI
+		}
+		s.desktop, e = openDesktop(home, dir, bin)
+		must(e)
+		s.refreshDesktop()
+	} else {
+		s.merge(catalog{})
+	}
 	if len(s.Projects) == 0 {
 		log.Fatal("先运行 host add GROUP NAME DIRECTORY 注册项目")
 	}
@@ -290,6 +407,9 @@ func main() {
 	ln, e := net.Listen("tcp", address)
 	must(e)
 	s.start()
+	if s.desktop != nil {
+		go s.watchDesktop()
+	}
 	if dir := os.Getenv("MOBILE_INBOX"); dir != "" {
 		must(os.MkdirAll(dir, 0700))
 		go s.watchInbox(dir)

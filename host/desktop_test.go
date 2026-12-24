@@ -1,0 +1,131 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func sqlExec(t *testing.T, db *sql.DB, q string, args ...any) {
+	t.Helper()
+	if _, err := db.Exec(q, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+func testDB(t *testing.T, dir, name string) *sql.DB {
+	db, e := sql.Open("sqlite", filepath.Join(dir, name))
+	if e != nil {
+		t.Fatal(e)
+	}
+	sqlExec(t, db, "PRAGMA journal_mode=WAL")
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+func TestDesktopSync(t *testing.T) {
+	dir, home := t.TempDir(), t.TempDir()
+	meta := testDB(t, home, "state_5.sqlite")
+	settings := testDB(t, home, ".codex-global-state.sqlite")
+	history := testDB(t, home, "thread_history_1.sqlite")
+	sqlExec(t, meta, `CREATE TABLE projects (id TEXT,name TEXT,position INT);
+ CREATE TABLE project_roots(project_id TEXT,path TEXT,position INT);
+ CREATE TABLE threads(id TEXT,cwd TEXT,project_id TEXT,name TEXT,title TEXT,preview TEXT,recency_at_ms INT,updated_at_ms INT,updated_at INT,is_pinned INT,source TEXT,originator TEXT,thread_source TEXT,archived INT,attached_thread_parent_id TEXT);
+ INSERT INTO projects VALUES ('p','Codex project',0);`)
+	sqlExec(t, meta, "INSERT INTO project_roots VALUES ('p',?,0)", dir)
+	for _, id := range []string{"a", "other", "archived", "agent"} {
+		sqlExec(t, meta, `INSERT INTO threads VALUES(?,?,NULL,NULL,?,'',1000,0,0,0,'vscode','Codex Desktop','user',?,?)`, id, dir, id, id == "archived", map[string]any{"agent": "parent"}[id])
+	}
+	sqlExec(t, settings, `CREATE TABLE settings(scope TEXT,key TEXT,value TEXT);
+ INSERT INTO settings VALUES('global','projectless-thread-ids','["other"]'),('global','pinned-project-ids','["old"]'),('global','thread-project-assignments','{"a":{"projectKind":"local","projectId":"old"}}');`)
+	alias, _ := json.Marshal(map[string]any{"local:" + home: map[string]string{"old": "p"}})
+	sqlExec(t, settings, "INSERT INTO settings VALUES('global','app-server-project-id-by-legacy-project-id-by-host',?)", string(alias))
+	sqlExec(t, history, `CREATE TABLE thread_history_projection_state(thread_id TEXT,items_revision TEXT,next_rollout_ordinal INT,next_rollout_byte_offset INT);
+ CREATE TABLE thread_turns(thread_id TEXT,turn_id TEXT,rollout_ordinal INT,started_at INT,status TEXT, first_user_item_id TEXT, final_agent_item_id TEXT);
+ CREATE TABLE thread_items(thread_id TEXT,turn_id TEXT,item_id TEXT,rollout_ordinal INT,item_type TEXT,item_json TEXT);
+ INSERT INTO thread_history_projection_state VALUES('a','r1',200,50);
+ WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<23)
+ INSERT INTO thread_turns SELECT 'a','t'||n,n,n,'completed','u','a' FROM seq;
+ INSERT INTO thread_items VALUES('a','t23','a',1,'userMessage','{"content":[{"type":"text","text":"question"}]}'),
+ ('a','t23','b',2,'reasoning','{"text":"private"}'),('a','t23','c',3,'commandExecution','{"aggregatedOutput":"private"}'),
+ ('a','t23','d',4,'agentMessage','{"phase":"final_answer","text":"answer"}');`)
+	d, e := openDesktop(home, dir, os.Args[0])
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer d.close()
+	ctx := context.Background()
+	s, _ := load(ctx, filepath.Join(dir, "state"), nil)
+	s.desktop = d
+	s.refreshDesktop()
+	if len(s.Chats) != 2 || len(s.Projects) != 2 || s.Projects[0].Group != "置顶项目" || s.chat("mac-other").Project != looseProject || s.chat("mac-a").ReadOnly {
+		t.Fatalf("index %v %v %s", s.Chats, s.Projects, s.syncIssue)
+	}
+	if _, e = d.meta.Exec("DELETE FROM projects"); e == nil {
+		t.Fatal("source writable")
+	}
+	fetch := func(id string, n int, stream *streamState) Snapshot {
+		raw, _ := s.view(ctx, id, n, stream)
+		if strings.Contains(string(raw), "private") || strings.Contains(string(raw), dir) {
+			t.Fatal("sensitive data exposed")
+		}
+		var v Snapshot
+		if err := json.Unmarshal(raw, &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	client := &streamState{known: map[string]string{}, delta: true}
+	if len(fetch("", 20, client).Jobs) > 0 || len(d.cache.pages) > 0 {
+		t.Fatal("index eagerly loaded all history")
+	}
+	page := fetch("mac-a", 20, client)
+	if !page.Older || !page.Reuse || len(page.Jobs) != 20 || page.Jobs[19].Summary != "answer" || page.Jobs[19].Prompt != "question" {
+		t.Fatalf("initial page %d %s", len(page.Jobs), page.SyncIssue)
+	}
+	if n := len(fetch("mac-a", 20, client).Jobs); n != 0 {
+		t.Fatal("resent completed jobs")
+	}
+	d.cache, e = newPageCache(d.cache.dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	sqlExec(t, history, `UPDATE thread_items SET item_json='{"text":"edited"}' WHERE item_id='d'`)
+	page = fetch("mac-a", 40, client)
+	if page.Older || len(page.Jobs) != 3 || len(page.Order) != 23 {
+		t.Fatal("paging")
+	}
+	if d.cache.pages == nil || len(d.cache.pages) != 2 {
+		t.Fatal("cache")
+	}
+	cached, e := d.page(ctx, *s.chat("mac-a"), 0)
+	if e != nil || cached.Jobs[19].Summary != "answer" {
+		t.Fatal("cold restart disk cache")
+	}
+	sqlExec(t, history, `UPDATE thread_history_projection_state SET items_revision='r2'; UPDATE thread_turns SET status='inProgress' WHERE turn_id='t23'`)
+	sqlExec(t, meta, `UPDATE threads SET name='Renamed' WHERE id='a'`)
+	s.refreshDesktop()
+	page = fetch("mac-a", 20, client)
+	if len(page.Jobs) != 1 || page.Jobs[0].Summary != "edited" || s.chat("mac-a").Title != "Renamed" || !s.chat("mac-a").Busy {
+		t.Fatal("refresh failed")
+	}
+	if _, e = s.act(ctx, Action{Op: "enqueue", Chat: "mac-a", Text: "x"}); e == nil {
+		t.Fatal("busy thread accepted")
+	}
+	if _, e = s.act(ctx, Action{Op: "enqueue", Chat: "mac-other", Text: "x"}); e == nil {
+		t.Fatal("projectless thread accepted")
+	}
+	s.Jobs = []*Job{{ID: "native", Turn: "t23", Created: 23, Chat: "mac-a", Status: "completed"}}
+	page = fetch("mac-a", 20, client)
+	if len(page.Order) != 20 || page.Order[19] != "native" {
+		t.Fatal("duplicate mobile turn")
+	}
+	sqlExec(t, meta, "UPDATE threads SET archived=1 WHERE id='a'")
+	s.refreshDesktop()
+	page = fetch("mac-a", 20, client)
+	if len(page.Chats) != 1 || len(page.Order) > 0 {
+		t.Fatal("archive still visible")
+	}
+}

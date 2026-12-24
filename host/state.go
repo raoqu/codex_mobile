@@ -18,13 +18,23 @@ import (
 )
 
 type Project struct {
-	ID    string `json:"id"`
-	Group string `json:"group"`
-	Name  string `json:"name"`
-	Path  string `json:"path,omitempty"`
-	Mode  string `json:"mode"`
+	Desktop  bool   `json:"desktop,omitempty"`
+	ReadOnly bool   `json:"readOnly,omitempty"`
+	Hidden   bool   `json:"hidden,omitempty"`
+	ID       string `json:"id"`
+	Group    string `json:"group"`
+	Name     string `json:"name"`
+	Path     string `json:"path,omitempty"`
+	Mode     string `json:"mode"`
 }
 type Chat struct {
+	Desktop     bool  `json:"desktop,omitempty"`
+	ReadOnly    bool  `json:"readOnly,omitempty"`
+	Hidden      bool  `json:"hidden,omitempty"`
+	Busy        bool  `json:"busy,omitempty"`
+	Pinned      bool  `json:"pinned,omitempty"`
+	Updated     int64 `json:"updated,omitempty"`
+	version     string
 	ID          string `json:"id"`
 	Project     string `json:"project"`
 	Title       string `json:"title"`
@@ -41,16 +51,17 @@ type Item struct {
 	Detail string `json:"detail,omitempty"`
 }
 type Job struct {
-	ID      string `json:"id"`
-	Chat    string `json:"chat"`
-	Prompt  string `json:"prompt"`
-	Status  string `json:"status"`
-	Compact bool   `json:"compact"`
-	Created int64  `json:"created"`
-	Turn    string `json:"turn,omitempty"`
-	Summary string `json:"summary,omitempty"`
-	Error   string `json:"error,omitempty"`
-	Items   []Item `json:"items,omitempty"`
+	signature string
+	ID        string `json:"id"`
+	Chat      string `json:"chat"`
+	Prompt    string `json:"prompt"`
+	Status    string `json:"status"`
+	Compact   bool   `json:"compact"`
+	Created   int64  `json:"created"`
+	Turn      string `json:"turn,omitempty"`
+	Summary   string `json:"summary,omitempty"`
+	Error     string `json:"error,omitempty"`
+	Items     []Item `json:"items,omitempty"`
 }
 type State struct {
 	Projects []*Project `json:"projects"`
@@ -70,6 +81,7 @@ type control struct {
 	reply    chan error
 }
 type run struct {
+	desktop      *desktop
 	job          *Job
 	path, thread string
 	commands     chan control
@@ -77,6 +89,9 @@ type run struct {
 }
 type engine func(context.Context, *Store, *run) error
 type Store struct {
+	started   bool
+	desktop   *desktop
+	syncIssue string
 	sync.Mutex
 	State
 	file    string
@@ -211,7 +226,23 @@ func (s *Store) schedule() {
 		}
 		c := s.chat(j.Chat)
 		p := s.project(c.Project)
+		if c.Hidden || p.Hidden || c.ReadOnly || p.ReadOnly {
+			j.Status = "canceled"
+			j.Error = "项目或会话已不可用"
+			s.commit()
+			continue
+		}
+		if (c.Desktop || p.Desktop) && (s.desktop == nil || s.syncIssue != "") {
+			blocked = append(blocked, c)
+			continue
+		}
 		busy := slices.ContainsFunc(blocked, func(b *Chat) bool { return conflict(p, c, b) })
+		for _, other := range s.Chats {
+			if other.Busy && !other.Hidden && conflict(p, c, other) {
+				busy = true
+				break
+			}
+		}
 		for id := range s.active {
 			if conflict(p, c, s.chat(id)) {
 				busy = true
@@ -224,6 +255,9 @@ func (s *Store) schedule() {
 		}
 		j.Status = "running"
 		r := &run{job: j, path: p.Path, thread: c.Thread, commands: make(chan control), done: make(chan struct{})}
+		if c.Desktop || p.Desktop {
+			r.desktop = s.desktop
+		}
 		s.active[c.ID] = r
 		s.commit()
 		s.workers.Add(1)
@@ -257,6 +291,12 @@ func (s *Store) work(r *run) {
 			j.Summary = "上下文已压缩"
 		}
 	}
+	if r.desktop != nil {
+		select {
+		case r.desktop.refresh <- struct{}{}:
+		default:
+		}
+	}
 	close(r.done)
 	delete(s.active, j.Chat)
 	s.commit()
@@ -276,6 +316,9 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 	var id string
 	switch a.Op {
 	case "new":
+		if p != nil && (p.ReadOnly || p.Hidden || p.Desktop && (s.desktop == nil || s.syncIssue != "")) {
+			return "", errors.New("桌面项目不可用")
+		}
 		if p == nil || a.Text == "" || len(a.Text) > 256 {
 			return "", invalid
 		}
@@ -287,7 +330,7 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 		}
 		p.Mode = a.Text
 	default:
-		if c == nil {
+		if c == nil || c.Hidden {
 			return "", invalid
 		}
 		switch a.Op {
@@ -297,13 +340,20 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 			}
 			c.Mode = a.Text
 		case "enqueue", "compact":
+			project := s.project(c.Project)
+			if c.ReadOnly || project == nil || project.ReadOnly || project.Hidden || (c.Desktop || project.Desktop) && (s.desktop == nil || s.syncIssue != "") {
+				return "", errors.New("桌面会话当前仅供查看")
+			}
+			if c.Desktop && c.Busy && s.active[c.ID] == nil {
+				return "", errors.New("桌面端正在执行，请等待本轮结束")
+			}
 			if a.Op == "compact" {
 				if c.Thread == "" {
 					return "", errors.New("请先完成一轮对话")
 				}
 				a.Text = "压缩上下文"
 			}
-			if a.Text == "" || len(a.ID) > 128 {
+			if a.Text == "" || len(a.ID) > 128 || strings.HasPrefix(a.ID, "desktop-") {
 				return "", invalid
 			}
 			id = a.ID
@@ -371,6 +421,7 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 }
 func (s *Store) start() {
 	s.Lock()
+	s.started = true
 	defer s.Unlock()
 	s.commit()
 	s.schedule()

@@ -79,7 +79,9 @@ import os,plistlib,sys
 root,label,dest=sys.argv[1:]
 env={"PATH":os.environ['HOST_NODE']+":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
      "CODEX_BIN":os.environ['HOST_CODEX'],"MOBILE_HOME":root,"MOBILE_LISTEN":os.environ['MOBILE_LISTEN']}
-if os.getenv("MOBILE_INBOX"):env["MOBILE_INBOX"]=os.environ["MOBILE_INBOX"]
+env["MOBILE_DESKTOP"]=os.getenv("MOBILE_DESKTOP","1")
+for key in ("MOBILE_INBOX","MOBILE_DESKTOP_BIN","CODEX_HOME"):
+    if os.getenv(key): env[key]=os.environ[key]
 with open(dest,'wb') as f:plistlib.dump(dict(Label=label,ProgramArguments=[root+"/current/host"],RunAtLoad=True,KeepAlive=True,EnvironmentVariables=env,StandardErrorPath=root+"/host.log",ThrottleInterval=10),f)
 PY
 plutil -lint "$release/service.plist"

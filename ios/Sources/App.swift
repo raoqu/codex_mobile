@@ -54,9 +54,14 @@ struct Workspace: View {
   @State private var settings = false
   @State private var creating: Project?
   @State private var collapsed = Set<String>()
+  @State private var showAll = Set<String>()
   @State private var title = ""
   @State private var filter = ""
-  var groups: [String] { Array(Set(client.data.projects.map(\.group))).sorted() }
+  var groups: [String] {
+    var seen = Set<String>()
+    let groups = client.data.projects.map(\.group).filter { seen.insert($0).inserted }
+    return groups.filter { $0 == "置顶项目" } + groups.filter { $0 != "置顶项目" }
+  }
   var body: some View {
     NavigationStack(path: $path) {
       ScrollView {
@@ -85,6 +90,10 @@ struct Workspace: View {
                 .multilineTextAlignment(.leading)
             }
           }
+          if let warning = client.data.syncIssue {
+            Label(warning, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(
+              .orange)
+          }
           if client.data.chats.count > 4 {
             HStack {
               Image(systemName: "magnifyingglass")
@@ -103,7 +112,7 @@ struct Workspace: View {
             let projects = client.data.projects.filter { $0.group == group && matches($0) }
             if !projects.isEmpty {
               HStack(spacing: 6) {
-                Image(systemName: "square.stack.3d.up")
+                Image(systemName: group == "置顶项目" ? "pin.fill" : "square.stack.3d.up")
                 Text(group)
                 Text("\(projects.count)").foregroundStyle(.tertiary)
               }.font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 6)
@@ -118,11 +127,17 @@ struct Workspace: View {
           }
         }.padding(.horizontal, 18).padding(.bottom, 36).frame(maxWidth: 720)
       }.background(Color.canvas).toolbar(.hidden, for: .navigationBar)
+        .refreshable { client.watch() }
         .navigationDestination(for: String.self) { id in
           if let c = client.data.chats.first(where: { $0.id == id }) {
             Conversation(chat: c).id(id)
           } else {
-            ProgressView("正在载入会话")
+            if client.data.selected == id && !client.loadingHistory {
+              ContentUnavailableView(
+                "会话已移出列表", systemImage: "archivebox", description: Text("会话可能已在桌面端归档。"))
+            } else {
+              ProgressView("正在载入会话")
+            }
           }
         }
         .onChange(of: path) { _, ids in client.select(ids.last ?? "") }
@@ -163,6 +178,8 @@ struct Workspace: View {
           || $0.title.localizedCaseInsensitiveContains(filter))
     }
     let open = !collapsed.contains(p.id) || !filter.isEmpty
+    let full = showAll.contains(p.id) || !filter.isEmpty
+    let visible = full ? chats : Array(chats.prefix(3))
     return VStack(spacing: 0) {
       HStack(spacing: 8) {
         Button {
@@ -178,31 +195,38 @@ struct Workspace: View {
           }.frame(minHeight: 44)
         }.buttonStyle(.plain)
         Spacer(minLength: 0)
-        Menu {
-          ForEach(["serial", "parallel"], id: \.self) { mode in
-            Button {
-              client.act("projectMode", project: p.id, text: mode)
-            } label: {
-              Label(
-                mode == "serial" ? "默认串行" : "默认并行", systemImage: mode == p.mode ? "checkmark" : "")
+        if p.readOnly == true {
+          Label("仅查看", systemImage: "eye").font(.caption).foregroundStyle(.secondary)
+        } else {
+          Menu {
+            ForEach(["serial", "parallel"], id: \.self) { mode in
+              Button {
+                client.act("projectMode", project: p.id, text: mode)
+              } label: {
+                Label(
+                  mode == "serial" ? "默认串行" : "默认并行", systemImage: mode == p.mode ? "checkmark" : ""
+                )
+              }
             }
+            Text("并行会话共用项目目录，请避免同时修改同一文件。")
+          } label: {
+            Text(p.mode == "serial" ? "串行" : "并行").font(.caption.weight(.medium)).padding(
+              .horizontal, 10
+            ).padding(.vertical, 7).background(Color.iris.opacity(0.09), in: Capsule())
           }
-          Text("并行会话共用项目目录，请避免同时修改同一文件。")
-        } label: {
-          Text(p.mode == "serial" ? "串行" : "并行").font(.caption.weight(.medium)).padding(
-            .horizontal, 10
-          ).padding(.vertical, 7).background(Color.iris.opacity(0.09), in: Capsule())
+          Button {
+            title = ""
+            creating = p
+          } label: {
+            Image(systemName: "plus").font(.headline).frame(width: 34, height: 44)
+          }.accessibilityLabel("新建会话")
         }
-        Button {
-          title = ""
-          creating = p
-        } label: {
-          Image(systemName: "plus").font(.headline).frame(width: 34, height: 44)
-        }.accessibilityLabel("新建会话")
       }.padding(.horizontal, 16).padding(.vertical, 5)
       if open {
         Divider().padding(.horizontal, 16)
-        if chats.isEmpty {
+        if chats.isEmpty && p.readOnly == true {
+          Text("暂无可查看的会话").font(.footnote).foregroundStyle(.secondary).padding()
+        } else if chats.isEmpty {
           Button {
             title = ""
             creating = p
@@ -215,14 +239,25 @@ struct Workspace: View {
             }.frame(maxWidth: .infinity).padding(.vertical, 30)
           }.buttonStyle(.plain)
         } else {
-          ForEach(chats) { c in
+          ForEach(visible) { c in
             NavigationLink(value: c.id) {
               HStack(spacing: 13) {
-                Image(systemName: c.running ? "waveform" : "bubble.left").foregroundStyle(
-                  c.running ? Color.iris : .secondary
-                ).symbolEffect(.variableColor, isActive: c.running)
+                Image(
+                  systemName: c.active
+                    ? "waveform"
+                    : (c.pinned == true
+                      ? "pin.fill" : (c.desktop == true ? "desktopcomputer" : "bubble.left"))
+                ).foregroundStyle(
+                  c.active ? Color.iris : .secondary
+                ).symbolEffect(.variableColor, isActive: c.active)
                 VStack(alignment: .leading, spacing: 4) {
-                  Text(c.title).lineLimit(1).font(.body.weight(.medium))
+                  Text(c.title).lineLimit(2).font(.body.weight(.medium))
+                  if let timestamp = c.updated, c.mode == "inherit" {
+                    Text(
+                      Date(timeIntervalSince1970: Double(timestamp) / 1000),
+                      format: .dateTime.month().day().hour().minute()
+                    ).font(.caption2).foregroundStyle(.secondary)
+                  }
                   if c.mode != "inherit" {
                     Text(c.mode == "parallel" ? "允许并行" : "独占执行").font(.caption).foregroundStyle(
                       .secondary)
@@ -230,15 +265,26 @@ struct Workspace: View {
                 }
                 Spacer()
                 if c.waiting > 0 { Text("\(c.waiting) 排队").foregroundStyle(.orange).font(.caption) }
-                if c.running {
-                  Text("执行中").font(.caption).foregroundStyle(Color.iris)
+                if c.active {
+                  Text(c.running ? "执行中" : "桌面运行中").font(.caption).foregroundStyle(Color.iris)
                 } else if c.last == "failed" {
                   Image(systemName: "exclamationmark.circle").foregroundStyle(.red)
                 }
                 Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
               }.padding(.horizontal, 18).padding(.vertical, 16).contentShape(Rectangle())
             }.buttonStyle(.plain)
-            if c.id != chats.last?.id { Divider().padding(.leading, 51) }
+            if c.id != visible.last?.id { Divider().padding(.leading, 51) }
+          }
+          if chats.count > 3 && filter.isEmpty {
+            Divider().padding(.horizontal, 16)
+            Button {
+              if full { showAll.remove(p.id) } else { showAll.insert(p.id) }
+            } label: {
+              HStack {
+                Text(full ? "收起会话" : "查看全部 \(chats.count) 个会话")
+                Image(systemName: full ? "chevron.up" : "chevron.down").font(.caption2)
+              }.font(.footnote.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44)
+            }
           }
         }
       }
@@ -256,7 +302,7 @@ struct Overview: View {
       }
       HStack(spacing: 25) {
         number("会话", client.data.chats.count)
-        number("执行中", client.data.chats.filter(\.running).count)
+        number("执行中", client.data.chats.filter(\.active).count)
         number("排队中", client.data.chats.reduce(0) { $0 + $1.waiting })
       }
     }
