@@ -119,12 +119,40 @@ func (c Credentials) tls() (*tls.Config, error) {
 	return &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS13}, nil
 }
 
+type Completion struct {
+	ID string `json:"id"`
+	At int64  `json:"at"`
+}
+
 type ChatView struct {
 	Chat
-	Running bool   `json:"running"`
-	Waiting int    `json:"waiting"`
-	Last    string `json:"last"`
+	Running    bool        `json:"running"`
+	Waiting    int         `json:"waiting"`
+	Last       string      `json:"last"`
+	Completion *Completion `json:"completion,omitempty"`
+	latest     *Job
 }
+
+// The latest native turn wins ties: a desktop reply can follow a mobile
+// turn within the same second. Until the projection catches up, use the
+// mobile result with the same turn ID so an index refresh cannot re-flag it.
+func (c *ChatView) completion() *Completion {
+	if c.Running || c.Busy || c.Waiting > 0 {
+		return nil
+	}
+	id, status, at := c.native.id, c.native.status, c.native.at
+	if j := c.latest; j != nil {
+		finished := cmp.Or(j.Finished, j.Created)
+		if id == "" || finished > at || j.Turn == id {
+			id, status, at = cmp.Or(j.Turn, j.ID), j.Status, max(at, finished)
+		}
+	}
+	if status != "completed" || id == "" {
+		return nil
+	}
+	return &Completion{ID: id, At: at}
+}
+
 type Snapshot struct {
 	Groups       []string          `json:"groups,omitempty"`
 	Reuse        bool              `json:"reuseIndex,omitempty"`
@@ -222,6 +250,8 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 		}
 		if j.waiting() {
 			c.Waiting++
+		} else if j.Status != "canceled" {
+			c.latest = j
 		}
 		if j.Chat == selected {
 			if i, ok := positions[j.Turn]; ok {
@@ -251,6 +281,9 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 				v.Jobs = append(v.Jobs, j)
 			}
 		}
+	}
+	for _, c := range v.Chats {
+		c.Completion = c.completion()
 	}
 	if len(prior) > 0 {
 		v.Jobs = append(v.Jobs, prior...)

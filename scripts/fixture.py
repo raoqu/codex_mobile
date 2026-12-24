@@ -42,7 +42,7 @@ def record_thread(prompt):
                     'vscode','codex_mobile','user',0,NULL)""", (thread, str(Path.cwd()), prompt))
     with sqlite3.connect(home / "thread_history_1.sqlite") as db:
         db.execute("INSERT INTO thread_history_projection_state VALUES(?,'v1',1,1)", (thread,))
-        db.execute("INSERT INTO thread_turns VALUES(?,'round',1,1800000000,'completed','u','a')", (thread,))
+        db.execute("INSERT INTO thread_turns VALUES(?,'round',1,1800000000,'completed','u','a',1800000001)", (thread,))
 
 
 for line in sys.stdin:

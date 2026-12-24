@@ -11,7 +11,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.18、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.19、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.19（iOS 构建号 21）新增第二个标签「会话」，包含统计卡片、当前任务、按会话汇总的排队任务和最近完成。项目分布和分享设置仍在「统计」。请升级 iOS 和提供完成记录的 Mac 主机，沿用已有配对和中继。旧主机可继续显示执行和排队状态，缺少最近完成所需的轮次标识。升级后，未在本设备读过的结果默认显示绿点。
+
+`./dev.sh check` 通过 TestDesktopSync、TestMobileDesktopRoundTrip、TestQueue 和 scripts/history-check.swift 检查跨端完成轮次、重启、未读、已读淘汰和主机隔离。`./dev.sh ui` 的 testAppearance、testTabsAndGroups、testSessionCompletion、testTaskNavigation 检查三个标签、重启后的已读状态、队列计数及各入口返回行为。
 
 1.18（iOS 构建号 20）在手机内存中缓存最近查看的 30 个会话，点有输出的任务旁的播放按钮可回放缓存。升级这台 Mac 和 iOS 后，重开、翻页和断线重连可按版本补齐记录，进行中的输出可只传新增片段。旧主机仍能使用本地缓存与回放，重订阅时返回完整首帧。无需重新配对或更新中继。
 

@@ -44,12 +44,22 @@ final class Flow: XCTestCase {
     app.buttons["关闭"].tap()
     XCTAssertTrue(projects.wait(for: \.isHittable, toEqual: true, timeout: 5))
     capture("dark-projects")
-    app.buttons["统计"].tap()
-    XCTAssertTrue(app.staticTexts["项目分布"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+    app.buttons["会话"].tap()
+    let completed = app.buttons["completed-mac-desktop-test"]
+    XCTAssertTrue(completed.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertEqual(completed.value as? String, "未读")
+    XCTAssertTrue(app.staticTexts["当前任务"].isHittable)
+    XCTAssertTrue(app.staticTexts["排队任务"].isHittable)
+    XCTAssertTrue(app.staticTexts["最近完成"].isHittable)
+    capture("dark-sessions")
     let items = app.descendants(matching: .any)
     let columns = ["项目组", "项目", "会话", "执行中", "排队中"].map { items["overview-\($0)"].firstMatch }
     XCTAssertEqual(columns.map { $0.value as? String }, ["2", "2", "3", "2", "0"])
     XCTAssertEqual(columns.map { $0.frame.midX }, columns.map { $0.frame.midX }.sorted())
+    app.buttons["统计"].tap()
+    XCTAssertTrue(app.staticTexts["项目分布"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertFalse(app.staticTexts["当前任务"].isHittable)
+    XCTAssertFalse(columns[0].isHittable)
     XCTAssertEqual(items["distribution-UI 验证"].firstMatch.value as? String, "1 个项目 · 0 个会话")
     XCTAssertEqual(items["distribution-Codex 项目"].firstMatch.value as? String, "1 个项目 · 3 个会话")
     capture("dark-statistics")
@@ -70,6 +80,10 @@ final class Flow: XCTestCase {
     app.launch()
     XCTAssertTrue(projects.waitForExistence(timeout: 10))
     capture("light-projects")
+    app.buttons["会话"].tap()
+    XCTAssertTrue(completed.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertEqual(completed.value as? String, "已读")
+    capture("light-sessions")
     app.buttons["统计"].tap()
     XCTAssertTrue(app.staticTexts["项目分布"].wait(for: \.isHittable, toEqual: true, timeout: 5))
     capture("light-statistics")
@@ -274,8 +288,8 @@ final class Flow: XCTestCase {
     XCTAssertEqual(group.value as? String, "Codex 项目")
     XCTAssertTrue(desktop.exists)
     capture("filter-active")
-    app.buttons["统计"].tap()
-    XCTAssertTrue(app.staticTexts["项目分布"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+    app.buttons["会话"].tap()
+    XCTAssertTrue(app.staticTexts["当前任务"].wait(for: \.isHittable, toEqual: true, timeout: 5))
     XCTAssertEqual(app.descendants(matching: .any)["overview-项目"].firstMatch.value as? String, "2")
     app.buttons["项目"].tap()
     XCTAssertTrue(expand.wait(for: \.isHittable, toEqual: true, timeout: 5))
@@ -372,7 +386,7 @@ final class Flow: XCTestCase {
     capture("empty-conversation")
     app.navigationBars.buttons.firstMatch.tap()
     XCTAssertTrue(app.buttons["new-chat-mac-p"].waitForExistence(timeout: 6))
-    app.buttons["统计"].tap()
+    app.buttons["会话"].tap()
     let count = app.descendants(matching: .any)["overview-会话"].firstMatch
     XCTAssertTrue(count.wait(for: \.isHittable, toEqual: true, timeout: 5))
     XCTAssertEqual(count.value as? String, "3")
@@ -471,8 +485,14 @@ final class Flow: XCTestCase {
     XCTAssertFalse(app.staticTexts["研发工作台"].exists)
     let stats = app.staticTexts["项目分布"]
     XCTAssertTrue(original.isHittable)
+    let sessions = app.staticTexts["最近完成"]
+    app.swipeLeft()
+    XCTAssertTrue(sessions.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertTrue(app.buttons["会话"].isSelected)
     app.swipeLeft()
     XCTAssertTrue(stats.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    app.swipeRight()
+    XCTAssertTrue(sessions.wait(for: \.isHittable, toEqual: true, timeout: 5))
     app.swipeRight()
     XCTAssertTrue(original.wait(for: \.isHittable, toEqual: true, timeout: 5))
     app.buttons["统计"].tap()
@@ -520,12 +540,14 @@ final class Flow: XCTestCase {
     app.buttons["全部"].firstMatch.tap()
     XCTAssertTrue(project.waitForExistence(timeout: 5))
     XCTAssertFalse(custom.exists)
-    app.buttons["统计"].tap()
-    XCTAssertTrue(stats.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    app.buttons["会话"].tap()
+    XCTAssertTrue(sessions.wait(for: \.isHittable, toEqual: true, timeout: 5))
     let items = app.descendants(matching: .any)
     XCTAssertEqual(items["overview-项目组"].firstMatch.value as? String, "1")
     XCTAssertEqual(items["overview-项目"].firstMatch.value as? String, "2")
     let chatTotal = try XCTUnwrap(items["overview-会话"].firstMatch.value as? String)
+    app.buttons["统计"].tap()
+    XCTAssertTrue(stats.wait(for: \.isHittable, toEqual: true, timeout: 5))
     XCTAssertEqual(
       items["distribution-Codex 项目"].firstMatch.value as? String, "2 个项目 · \(chatTotal) 个会话")
     XCTAssertFalse(items["distribution-Mobile"].firstMatch.exists)
@@ -537,13 +559,48 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testSessionCompletion() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
+    app.buttons["new-chat-mac-p"].tap()
+    sendFirstMessage(app, "Session result")
+    app.navigationBars.buttons.firstMatch.tap()
+    let sessions = app.buttons["会话"]
+    XCTAssertTrue(sessions.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    sessions.tap()
+    let result = app.buttons.matching(
+      NSPredicate(format: "identifier BEGINSWITH 'completed-' AND label == 'Phone title'")
+    ).firstMatch
+    XCTAssertTrue(result.wait(for: \.isHittable, toEqual: true, timeout: 15))
+    XCTAssertEqual(result.value as? String, "未读")
+    capture("new-completion")
+    result.tap()
+    XCTAssertTrue(app.staticTexts["Fixture complete"].waitForExistence(timeout: 6))
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(result.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertEqual(result.value as? String, "已读")
+    XCTAssertTrue(sessions.isSelected)
+    result.tap()
+    XCTAssertTrue(app.staticTexts["Fixture complete"].waitForExistence(timeout: 6))
+    app.buttons["会话菜单"].tap()
+    let archive = app.buttons["归档会话"].firstMatch
+    XCTAssertTrue(archive.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+    archive.tap()
+    app.alerts.firstMatch.buttons["归档"].tap()
+    XCTAssertTrue(sessions.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    XCTAssertFalse(result.exists)
+  }
+
+  @MainActor
   func testTaskNavigation() throws {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launch()
     XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
     let projects = app.buttons["项目组筛选"]
-    let stats = app.buttons["统计"]
+    let sessions = app.buttons["会话"]
     let tasks = ["Second task", "First task"]
     let prior = app.buttons.matching(
       NSPredicate(format: "label CONTAINS %@", "Desktop conversation")
@@ -551,14 +608,20 @@ final class Flow: XCTestCase {
     prior.tap()
     XCTAssertTrue(app.staticTexts["Earlier answer"].waitForExistence(timeout: 8))
     app.navigationBars.buttons.firstMatch.tap()
-    XCTAssertTrue(stats.wait(for: \.isHittable, toEqual: true, timeout: 6))
-    stats.tap()
+    XCTAssertTrue(sessions.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    sessions.tap()
     let heading = app.staticTexts["当前任务"]
     XCTAssertTrue(heading.wait(for: \.isHittable, toEqual: true, timeout: 6))
     func row(_ title: String) -> XCUIElement {
       app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
     }
     for title in tasks { XCTAssertTrue(row(title).isHittable) }
+    let completed = app.buttons["completed-mac-desktop-test"]
+    XCTAssertEqual(completed.value as? String, "已读")
+    completed.tap()
+    XCTAssertTrue(app.staticTexts["Earlier answer"].waitForExistence(timeout: 5))
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(heading.wait(for: \.isHittable, toEqual: true, timeout: 5))
     capture("current-tasks")
     for (index, title) in tasks.enumerated() {
       row(title).tap()
@@ -572,8 +635,24 @@ final class Flow: XCTestCase {
         app.buttons["发送到任务队列"].tap()
         let queue = app.buttons["waiting"]
         XCTAssertTrue(queue.waitForExistence(timeout: 5))
+        input.tap()
+        input.typeText("Another message")
+        app.buttons["发送到任务队列"].tap()
+        app.navigationBars.buttons.firstMatch.tap()
+        let queued = app.buttons["queued-mac-busy-b"]
+        XCTAssertTrue(queued.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(queued.value as? String, "2 条排队消息")
+        XCTAssertEqual(app.buttons.matching(identifier: "queued-mac-busy-b").count, 1)
+        XCTAssertEqual(queued.label, title)
+        XCTAssertTrue(app.buttons["active-mac-busy-b"].isHittable)
+        capture("session-queue")
+        queued.tap()
+        XCTAssertTrue(app.navigationBars.staticTexts[title].waitForExistence(timeout: 5))
+        XCTAssertTrue(queue.wait(for: \.isHittable, toEqual: true, timeout: 5))
         queue.tap()
         XCTAssertTrue(app.staticTexts["After desktop"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Another message"].exists)
+        app.buttons["取消排队"].firstMatch.tap()
         app.buttons["取消排队"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["队列已清空"].waitForExistence(timeout: 5))
         app.buttons["完成"].firstMatch.tap()
@@ -586,7 +665,8 @@ final class Flow: XCTestCase {
           thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
       }
       XCTAssertTrue(heading.wait(for: \.isHittable, toEqual: true, timeout: 5))
-      XCTAssertTrue(stats.isSelected)
+      XCTAssertTrue(sessions.isSelected)
+      XCTAssertFalse(app.buttons["queued-mac-busy-b"].exists)
       XCTAssertFalse(app.buttons["会话菜单"].exists)
     }
     app.buttons["项目"].tap()
@@ -607,11 +687,13 @@ final class Flow: XCTestCase {
     let app = XCUIApplication()
     app.launch()
     XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
+    app.buttons["会话"].tap()
+    let count = app.descendants(matching: .any)["overview-会话"].firstMatch
+    XCTAssertTrue(count.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    let initial = try XCTUnwrap(Int(count.value as? String ?? ""))
     app.buttons["统计"].tap()
     let menu = app.buttons["统计菜单"]
     XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 6))
-    let count = app.descendants(matching: .any)["overview-会话"].firstMatch
-    let initial = try XCTUnwrap(Int(count.value as? String ?? ""))
     menu.tap()
     app.buttons["设置"].firstMatch.tap()
     let destination = app.buttons["share-project-mac-p"].firstMatch
@@ -658,7 +740,7 @@ final class Flow: XCTestCase {
     func checkCount(_ expected: Int) {
       app.navigationBars.buttons.firstMatch.tap()
       XCTAssertTrue(app.buttons["项目组筛选"].wait(for: \.isHittable, toEqual: true, timeout: 5))
-      app.buttons["统计"].tap()
+      app.buttons["会话"].tap()
       XCTAssertTrue(count.wait(for: \.isHittable, toEqual: true, timeout: 6))
       XCTAssertEqual(count.value as? String, String(expected))
       app.buttons["项目"].tap()
@@ -704,7 +786,7 @@ final class Flow: XCTestCase {
     archive.tap()
     app.alerts.firstMatch.buttons["归档"].tap()
     XCTAssertTrue(app.buttons["项目组筛选"].wait(for: \.isHittable, toEqual: true, timeout: 8))
-    app.buttons["统计"].tap()
+    app.buttons["会话"].tap()
     XCTAssertTrue(count.wait(for: \.isHittable, toEqual: true, timeout: 6))
     XCTAssertEqual(count.value as? String, String(initial))
   }

@@ -125,6 +125,11 @@ func usableRoot(path string) bool {
 	return err == nil && info.IsDir()
 }
 
+type turnStamp struct {
+	id, status string
+	at         int64
+}
+
 type catalog struct {
 	projects []*Project
 	chats    []*Chat
@@ -209,11 +214,17 @@ func (d *desktop) catalog(ctx context.Context) (catalog, error) {
 	if !rows.Next() {
 		return index, rows.Err()
 	}
-	type stamp struct{ version, status string }
+	type stamp struct {
+		version string
+		turnStamp
+	}
 	stamps := map[string]stamp{}
 	versions, err := d.history.QueryContext(ctx, `SELECT s.thread_id, coalesce(items_revision,'')||':'||next_rollout_ordinal||':'||next_rollout_byte_offset,
- coalesce((SELECT status FROM thread_turns t WHERE t.thread_id=s.thread_id ORDER BY rollout_ordinal DESC LIMIT 1),'')
- FROM thread_history_projection_state s`)
+ coalesce(t.status,''),
+ CASE WHEN t.status='completed' AND NOT `+visibleTurn+` THEN '' ELSE coalesce(t.turn_id,'') END,
+ coalesce(t.completed_at,t.started_at,0)
+ FROM thread_history_projection_state s LEFT JOIN thread_turns t ON t.thread_id=s.thread_id
+ AND t.rollout_ordinal=(SELECT max(rollout_ordinal) FROM thread_turns WHERE thread_id=s.thread_id)`)
 	if err != nil {
 		return index, err
 	}
@@ -221,7 +232,7 @@ func (d *desktop) catalog(ctx context.Context) (catalog, error) {
 	for versions.Next() {
 		var thread string
 		var st stamp
-		if err = versions.Scan(&thread, &st.version, &st.status); err != nil {
+		if err = versions.Scan(&thread, &st.version, &st.status, &st.id, &st.at); err != nil {
 			return index, err
 		}
 		stamps[thread] = st
@@ -259,7 +270,8 @@ func (d *desktop) catalog(ctx context.Context) (catalog, error) {
 			hasLoose = true
 		}
 		c.Project = p.ID
-		c.version = fmt.Sprintf("%s:%s:%d", st.version, st.status, c.Updated)
+		c.version = fmt.Sprintf("%s:%s:%s:%d", st.version, st.status, st.id, c.Updated)
+		c.native = st.turnStamp
 		c.Busy = st.status == "inProgress"
 		c.ReadOnly = p.ReadOnly || binErr != nil || filepath.Clean(cwd) != p.Path || st.version == ""
 		index.chats = append(index.chats, c)

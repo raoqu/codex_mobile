@@ -111,6 +111,19 @@ func TestQueue(t *testing.T) {
 	close(gates["b"])
 	close(gates["c"])
 	s.workers.Wait()
+	saved, err := load(ctx, path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := saved.view(ctx, "", 20, &streamState{})
+	var index Snapshot
+	if err := json.Unmarshal(raw, &index); err != nil || len(index.Chats) != 3 || len(index.Jobs) != 0 {
+		t.Fatal("invalid restored index", err)
+	}
+	// Task b ran after d, and canceling e is not a completion.
+	if done := index.Chats[1].Completion; done == nil || done.ID != "round-b" || done.At <= 0 {
+		t.Fatalf("queue order or completion lost after restart: %+v", done)
+	}
 }
 
 func TestCreateAndSend(t *testing.T) {

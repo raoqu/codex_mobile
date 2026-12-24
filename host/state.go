@@ -44,6 +44,7 @@ type Chat struct {
 	Pinned      bool  `json:"pinned,omitempty"`
 	Updated     int64 `json:"updated,omitempty"`
 	version     string
+	native      turnStamp
 	ID          string `json:"id"`
 	Project     string `json:"project"`
 	Title       string `json:"title"`
@@ -72,6 +73,7 @@ type Job struct {
 	Status        string `json:"status"`
 	Compact       bool   `json:"compact"`
 	Created       int64  `json:"created"`
+	Finished      int64  `json:"finished,omitempty"`
 	Turn          string `json:"turn,omitempty"`
 	Summary       string `json:"summary,omitempty"`
 	Error         string `json:"error,omitempty"`
@@ -350,6 +352,9 @@ func (s *Store) work(r *run) {
 		if j.Compact && j.Summary == "" {
 			j.Summary = "上下文已压缩"
 		}
+	}
+	if !j.waiting() {
+		j.Finished = time.Now().Unix()
 	}
 	if r.desktop != nil {
 		select {

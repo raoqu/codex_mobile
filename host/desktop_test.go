@@ -46,11 +46,12 @@ func TestDesktopSync(t *testing.T) {
 	alias, _ := json.Marshal(map[string]any{"local:" + home: map[string]string{"old": "p"}})
 	sqlExec(t, settings, "INSERT INTO settings VALUES('global','app-server-project-id-by-legacy-project-id-by-host',?)", string(alias))
 	sqlExec(t, history, `CREATE TABLE thread_history_projection_state(thread_id TEXT,items_revision TEXT,next_rollout_ordinal INT,next_rollout_byte_offset INT);
- CREATE TABLE thread_turns(thread_id TEXT,turn_id TEXT,rollout_ordinal INT,started_at INT,status TEXT, first_user_item_id TEXT, final_agent_item_id TEXT);
+ CREATE TABLE thread_turns(thread_id TEXT,turn_id TEXT,rollout_ordinal INT,started_at INT,status TEXT, first_user_item_id TEXT, final_agent_item_id TEXT,completed_at INT);
  CREATE TABLE thread_items(thread_id TEXT,turn_id TEXT,item_id TEXT,rollout_ordinal INT,item_type TEXT,item_json TEXT);
- INSERT INTO thread_history_projection_state VALUES('a','r1',200,50);
+ INSERT INTO thread_history_projection_state VALUES('a','r1',200,50),('other','r1',1,10);
+ INSERT INTO thread_turns VALUES('other','invisible',1,1,'completed',NULL,NULL,2);
  WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<23)
- INSERT INTO thread_turns SELECT 'a','t'||n,n,n,'completed','u','a' FROM seq;
+ INSERT INTO thread_turns SELECT 'a','t'||n,n,n,'completed','u','a',n+1 FROM seq;
  INSERT INTO thread_items VALUES('a','t23','a',1,'userMessage','{"content":[{"type":"text","text":"question"}]}'),
  ('a','t23','b',2,'reasoning','{"text":"private"}'),('a','t23','c',3,'commandExecution','{"aggregatedOutput":"private"}'),
  ('a','t23','d',4,'agentMessage','{"phase":"final_answer","text":"answer"}');`)
@@ -81,8 +82,12 @@ func TestDesktopSync(t *testing.T) {
 		return v
 	}
 	client := &streamState{known: map[string]string{}, delta: true}
-	if len(fetch("", 20, client).Jobs) > 0 || len(d.cache.pages) > 0 {
+	index := fetch("", 20, client)
+	if len(index.Jobs) > 0 || len(d.cache.pages) > 0 {
 		t.Fatal("index eagerly loaded all history")
+	}
+	if done := index.Chats[0].Completion; done == nil || *done != (Completion{ID: "t23", At: 24}) || index.Chats[1].Completion != nil {
+		t.Fatalf("wrong desktop completion in index: %+v", done)
 	}
 	page := fetch("mac-a", 20, client)
 	if !page.Older || !page.Reuse || len(page.Jobs) != 20 || page.Jobs[19].Summary != "answer" || page.Jobs[19].Prompt != "question" {
@@ -111,6 +116,9 @@ func TestDesktopSync(t *testing.T) {
 	sqlExec(t, meta, `UPDATE threads SET name='Renamed' WHERE id='a'`)
 	s.refreshDesktop()
 	page = fetch("mac-a", 20, client)
+	if page.Reuse || page.Chats[0].Completion != nil {
+		t.Fatal("running desktop chat still marked completed")
+	}
 	if len(page.Jobs) != 1 || page.Jobs[0].Summary != "edited" || s.chat("mac-a").Title != "Renamed" || !s.chat("mac-a").Busy {
 		t.Fatal("refresh failed")
 	}
@@ -267,4 +275,35 @@ func TestPromoteActiveMobileChat(t *testing.T) {
 	if strings.Join(order, ",") != "follow up,after desktop" {
 		t.Fatal("queue did not resume after desktop became idle", order)
 	}
+}
+
+func TestCompletionIndex(t *testing.T) {
+	s, _ := load(context.Background(), filepath.Join(t.TempDir(), "state"), nil)
+	chat := &Chat{ID: "c"}
+	s.Chats = []*Chat{chat}
+	job := &Job{ID: "mobile", Chat: chat.ID, Created: 3, Status: "completed"}
+	s.Jobs = []*Job{job}
+	stream := &streamState{delta: true}
+	check := func(id string, at int64) {
+		t.Helper()
+		var v Snapshot
+		raw := s.snapshot("", 20, stream, nil, false, nil)
+		if err := json.Unmarshal(raw, &v); err != nil || v.Reuse || len(v.Chats) != 1 || len(v.Jobs) != 0 {
+			t.Fatalf("missing catalog change: %s", raw)
+		}
+		done := v.Chats[0].Completion
+		if (id == "" && done != nil) || (id != "" && (done == nil || done.ID != id || done.At != at)) {
+			t.Fatalf("expected %q at %d, got %+v", id, at, done)
+		}
+	}
+	check("mobile", 3)
+	job.Turn, job.Finished = "phone-turn", 10
+	chat.native = turnStamp{id: "previous", status: "completed", at: 8}
+	check("phone-turn", 10)
+	chat.native = turnStamp{id: "desktop-turn", status: "completed", at: 10}
+	check("desktop-turn", 10)
+	chat.native.id = "another-desktop-turn"
+	check("another-desktop-turn", 10)
+	chat.native.status = "failed"
+	check("", 0)
 }

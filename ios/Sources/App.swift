@@ -97,13 +97,15 @@ private struct WorkspaceTabs: View {
     NavigationStack(path: $path) {
       TabView(selection: $tab) {
         projects.tag(0)
-        Statistics(order: order, saveOrder: saveOrder, openChat: openChat).tag(1)
+        Sessions(groupCount: order.visible.count, openChat: openChat).tag(1)
+        Statistics(order: order, saveOrder: saveOrder).tag(2)
       }
       .tabViewStyle(.page(indexDisplayMode: .never))
       .safeAreaInset(edge: .bottom, spacing: 0) {
         HStack(spacing: 8) {
           tabButton(0, "项目", "folder")
-          tabButton(1, "统计", "chart.bar")
+          tabButton(1, "会话", "bubble.left.and.bubble.right")
+          tabButton(2, "统计", "chart.bar")
         }.padding(.horizontal, 24).padding(.vertical, 5)
           .background(.bar).overlay(alignment: .top) { Divider() }
       }
@@ -163,7 +165,7 @@ private struct WorkspaceTabs: View {
     }
   }
 
-  // Both tabs open a single detail above the selected tab. Ignore extra
+  // Project and session rows open a single detail above the selected tab. Ignore extra
   // taps during a push so Back can never reveal another conversation.
   private func openChat(_ id: String) {
     guard path.isEmpty else { return }
@@ -451,6 +453,7 @@ private struct WorkspaceTabs: View {
 struct ChatRow: View {
   let chat: Chat
   let openChat: (String) -> Void
+  var showWaiting = true
   var body: some View {
     Button {
       openChat(chat.id)
@@ -467,7 +470,9 @@ struct ChatRow: View {
         Text(chat.title).lineLimit(1).font(.subheadline).frame(
           maxWidth: .infinity, alignment: .leading)
         if chat.mode == "serial" { SerialIndicator() }
-        if chat.waiting > 0 { Text("\(chat.waiting) 排队").foregroundStyle(Color.warningText) }
+        if showWaiting && chat.waiting > 0 {
+          Text("\(chat.waiting) 排队").foregroundStyle(Color.warningText)
+        }
         if chat.active {
           Text(chat.running ? "执行中" : "桌面运行中").foregroundStyle(Color.iris)
         } else if chat.last == "failed" {
@@ -558,38 +563,14 @@ struct Statistics: View {
   @EnvironmentObject var client: Client
   let order: GroupOrder
   let saveOrder: ([String]) -> Void
-  let openChat: (String) -> Void
 
   var body: some View {
-    let active = client.data.chats.filter { $0.active || $0.waiting > 0 }
     let projects = Dictionary(grouping: client.data.projects, by: \.group)
     let chatsByProject = client.data.chats.reduce(into: [String: Int]()) { counts, chat in
       counts[chat.project, default: 0] += 1
     }
     let canMove = order.visible.count > 1
     List {
-      Section {
-        Overview(groupCount: projects.count)
-          .listRowInsets(EdgeInsets())
-          .listRowBackground(Color.clear)
-      }
-      if !active.isEmpty {
-        Section {
-          // Each task owns its hit area, including when the active list changes.
-          ForEach(active) { chat in
-            ChatRow(chat: chat, openChat: openChat)
-              .listRowInsets(EdgeInsets())
-              .listRowBackground(Color.paper)
-              .listRowSeparator(.hidden)
-              .overlay(alignment: .bottom) {
-                if chat.id != active.last?.id { Divider().padding(.leading, 44) }
-              }
-          }
-        } header: {
-          Text("当前任务").font(.headline).foregroundStyle(.primary)
-            .textCase(nil).listRowInsets(EdgeInsets())
-        }
-      }
       Section {
         if projects.isEmpty {
           Text("暂无项目").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity)

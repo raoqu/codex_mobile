@@ -41,10 +41,10 @@ with sqlite3.connect(home / ".codex-global-state.sqlite") as db:
 with sqlite3.connect(home / "thread_history_1.sqlite") as db:
     db.executescript("""
       CREATE TABLE thread_history_projection_state(thread_id,items_revision,next_rollout_ordinal,next_rollout_byte_offset);
-      CREATE TABLE thread_turns(thread_id,turn_id,rollout_ordinal,started_at,status,first_user_item_id,final_agent_item_id);
+      CREATE TABLE thread_turns(thread_id,turn_id,rollout_ordinal,started_at,status,first_user_item_id,final_agent_item_id,completed_at);
       CREATE TABLE thread_items(thread_id,turn_id,item_id,rollout_ordinal,item_type,item_json);
       INSERT INTO thread_history_projection_state VALUES('desktop-test','v1',2,200);
-      INSERT INTO thread_turns VALUES('desktop-test','t1',1,1700000000,'completed','u','a');
+      INSERT INTO thread_turns VALUES('desktop-test','t1',1,1700000000,'completed','u','a',1700000001);
       INSERT INTO thread_items VALUES
         ('desktop-test','t1','u',1,'userMessage','{"content":[{"type":"text","text":"Earlier question"}]}'),
         ('desktop-test','t1','c',2,'agentMessage','{"text":"Earlier progress","phase":"commentary"}'),
@@ -60,7 +60,7 @@ with sqlite3.connect(home / "thread_history_1.sqlite") as db:
         db.execute("UPDATE thread_items SET item_json=? WHERE item_id=?", (json.dumps(item), key))
     for thread, title in active.items():
         db.execute("INSERT INTO thread_history_projection_state VALUES(?,'v1',1,100)", (thread,))
-        db.execute("INSERT INTO thread_turns VALUES(?,?,1,1699999999,'inProgress','u',NULL)", (thread, thread))
+        db.execute("INSERT INTO thread_turns VALUES(?,?,1,1699999999,'inProgress','u',NULL,NULL)", (thread, thread))
         content = {"content": [{"type": "text", "text": "Running " + title}]}
         db.execute("INSERT INTO thread_items VALUES(?,?,'u',1,'userMessage',?)",
                    (thread, thread, json.dumps(content)))

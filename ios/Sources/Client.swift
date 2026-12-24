@@ -152,6 +152,8 @@ final class Client: ObservableObject {
   private var session: URLSession?
   private var tunnel: Tunnel?
   private var history = HistoryCache()
+  private var completionHistory = CompletionHistory()
+  @Published private(set) var sessions = SessionLists()
   @Published private(set) var replaying = false
   var canLoadMore: Bool { data.older && limit < 500 }
   private var limit = 20
@@ -300,6 +302,7 @@ final class Client: ObservableObject {
     try Vault.replace(list)
     for host in hosts where !list.contains(where: { $0.pin == host.pin }) {
       UserDefaults.standard.removeObject(forKey: ShareDestination.preference(for: host.pin))
+      UserDefaults.standard.removeObject(forKey: CompletionHistory.key(host.pin))
     }
     hosts = list
     if changed || session == nil { connect() }
@@ -366,6 +369,8 @@ final class Client: ObservableObject {
     data = Snapshot()
     replaying = false
     history = HistoryCache()
+    sessions = SessionLists()
+    completionHistory = CompletionHistory()
     limit = 20
     shareProjectID = nil
     guard let p = pair, p.valid else { return }
@@ -375,6 +380,7 @@ final class Client: ObservableObject {
     cfg.urlCache = nil
     session = URLSession(configuration: cfg, delegate: Pinned(p.pin), delegateQueue: nil)
     guard !sharing else { return }
+    completionHistory = CompletionHistory.load(p.pin)
     shareProjectID = UserDefaults.standard.string(forKey: ShareDestination.preference(for: p.pin))
     discoverRoutes()
     watch()
@@ -475,7 +481,6 @@ final class Client: ObservableObject {
             guard session === self.session, key == data.selected else { return }
             let indexChanged = snapshot.reuseIndex != true
             try snapshot.merge(with: data, first: first, resumed: allowResume)
-            first = false
             // A failed desktop read is not evidence that the history was deleted.
             let stale =
               snapshot.syncIssue != nil && snapshot.order.isEmpty && !data.jobs.isEmpty
@@ -486,6 +491,17 @@ final class Client: ObservableObject {
               snapshot.versions = data.versions
               snapshot.older = data.older
             }
+            if !sharing && foreground
+              && (first || indexChanged || data.syncIssue != snapshot.syncIssue)
+            {
+              let previous = completionHistory
+              if !stale { completionHistory.update(snapshot, indexChanged: indexChanged) }
+              if completionHistory != previous { completionHistory.save(pair.pin) }
+              if indexChanged || completionHistory != previous {
+                sessions = SessionLists(chats: snapshot.chats, history: completionHistory)
+              }
+            }
+            first = false
             history.update(snapshot, limit: limit, indexChanged: indexChanged)
             if replaying != stale { replaying = stale }
             if loadingHistory { loadingHistory = false }

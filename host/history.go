@@ -15,6 +15,11 @@ import (
 	"time"
 )
 
+// A completed turn must be readable on the phone before the catalog can
+// advertise it as unread. Keep the same visibility rule as the history page.
+const visibleTurn = `(t.first_user_item_id IS NOT NULL OR t.final_agent_item_id IS NOT NULL OR
+ EXISTS(SELECT 1 FROM thread_items i WHERE i.thread_id=t.thread_id AND i.turn_id=t.turn_id AND i.item_type IN ('userMessage','agentMessage','imageGeneration','contextCompaction')))`
+
 const pageSize = 20
 const maxMemory = 16 << 20
 const maxDisk = 96 << 20
@@ -151,8 +156,7 @@ func (d *desktop) readPage(ctx context.Context, chat Chat, offset int) (*history
 	defer tx.Rollback()
 	rows, err := tx.QueryContext(ctx, `SELECT turn_id,status,coalesce(started_at,0)
  FROM thread_turns t WHERE thread_id=? AND
- (first_user_item_id IS NOT NULL OR final_agent_item_id IS NOT NULL OR
- EXISTS(SELECT 1 FROM thread_items i WHERE i.thread_id=t.thread_id AND i.turn_id=t.turn_id AND i.item_type IN ('userMessage','agentMessage','imageGeneration','contextCompaction')))
+ `+visibleTurn+`
  ORDER BY rollout_ordinal DESC LIMIT ? OFFSET ?`, chat.Thread, pageSize+1, offset)
 	if err != nil {
 		return nil, err

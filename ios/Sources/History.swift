@@ -18,6 +18,7 @@ struct Chat: Codable, Identifiable, Equatable {
   let id, project, title, mode, last: String
   let thread: String?
   let desktop, readOnly, busy, pinned: Bool?
+  var completion: Completion?
   var active: Bool { running || busy == true }
   let running: Bool
   let waiting, compactions, used, window: Int
@@ -30,6 +31,81 @@ struct Chat: Codable, Identifiable, Equatable {
       running: false, waiting: 0, compactions: 0, used: 0, window: 0)
   }
 }
+struct Completion: Codable, Equatable {
+  let id: String
+  let at: Int64
+}
+
+// Keep the read marker after evicting a shortcut. Otherwise refreshing the
+// same turn would make the eleventh read conversation look unread again.
+struct CompletionHistory: Codable, Equatable {
+  private var seen: [String: String] = [:]
+  private(set) var recent: [String] = []
+
+  static func key(_ pin: String) -> String { "completionHistory." + pin }
+
+  static func load(_ pin: String) -> Self {
+    guard let bytes = UserDefaults.standard.data(forKey: key(pin)),
+      let history = try? JSONDecoder().decode(Self.self, from: bytes)
+    else { return Self() }
+    return history
+  }
+
+  func save(_ pin: String) {
+    if let bytes = try? JSONEncoder().encode(self) {
+      UserDefaults.standard.set(bytes, forKey: Self.key(pin))
+    }
+  }
+
+  func unread(_ chat: Chat) -> Bool {
+    guard let completion = chat.completion else { return false }
+    return seen[chat.id] != completion.id
+  }
+
+  mutating func update(_ snapshot: Snapshot, indexChanged: Bool) {
+    if indexChanged && snapshot.syncIssue == nil && !seen.isEmpty {
+      // An unread replacement should not keep occupying a read shortcut.
+      let visible = Set(snapshot.chats.filter { !self.unread($0) }.map(\.id))
+      seen = seen.filter { visible.contains($0.key) }
+      recent.removeAll { !visible.contains($0) }
+    }
+    // Selection alone may only have restored a stale cached page. Wait for
+    // the matching completed result in a successful foreground subscription.
+    let id = snapshot.selected
+    guard !id.isEmpty, let chat = snapshot.chats.first(where: { $0.id == id }),
+      let turn = chat.completion?.id,
+      snapshot.jobs.contains(where: { $0.status == "completed" && ($0.turn ?? $0.id) == turn })
+    else { return }
+    seen[id] = turn
+    recent.removeAll { $0 == id }
+    recent.insert(id, at: 0)
+    if recent.count > 10 { recent.removeLast() }
+  }
+}
+
+struct SessionLists {
+  var active: [Chat] = []
+  var queued: [Chat] = []
+  var unread: [Chat] = []
+  var read: [Chat] = []
+
+  init(chats: [Chat] = [], history: CompletionHistory = CompletionHistory()) {
+    var completed: [String: Chat] = [:]
+    for chat in chats {
+      if chat.active { active.append(chat) }
+      if chat.waiting > 0 { queued.append(chat) }
+      guard !chat.active, chat.waiting == 0, chat.completion != nil else { continue }
+      if history.unread(chat) {
+        unread.append(chat)
+      } else {
+        completed[chat.id] = chat
+      }
+    }
+    unread.sort { ($0.completion?.at ?? 0) > ($1.completion?.at ?? 0) }
+    read = history.recent.compactMap { completed[$0] }
+  }
+}
+
 struct Item: Codable, Identifiable, Equatable {
   let id, kind: String
   var text: String

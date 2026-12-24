@@ -93,3 +93,61 @@ func testHistoryCache() throws {
 
 try testHistoryCache()
 print("Swift 会话 LRU、增量合并和失效检查通过")
+
+func testSessionLists() throws {
+  func chat(_ number: Int, waiting: Int = 0, running: Bool = false, busy: Bool = false) -> Chat {
+    Chat(
+      id: String(number), project: "p", title: "duplicate title", mode: "inherit", last: "",
+      thread: nil, desktop: nil, readOnly: nil, busy: busy, pinned: nil,
+      completion: Completion(id: "turn-\(number)", at: Int64(number)),
+      running: running, waiting: waiting, compactions: 0, used: 0, window: 0)
+  }
+
+  var history = CompletionHistory()
+  var data = Snapshot(chats: (0..<50).map { chat($0) })
+  data.chats += [
+    chat(50, waiting: 3, busy: true), chat(51, waiting: 2), chat(52, running: true),
+    Chat.draft("p"),
+  ]
+  func lists() -> SessionLists { SessionLists(chats: data.chats, history: history) }
+  precondition(lists().active.map(\.id) == ["50", "52"])
+  precondition(lists().queued.map(\.waiting) == [3, 2])
+  precondition(lists().unread.map(\.id) == (0..<50).reversed().map(String.init))
+  func view(_ i: Int, turn: String? = nil) {
+    let id = String(i)
+    data.selected = id
+    data.jobs = [
+      Job(
+        id: "job-\(i)", chat: id, prompt: "test", status: "completed", compact: false,
+        created: 0, turn: turn ?? "turn-\(i)", error: nil, writerRetries: nil, attachments: nil)
+    ]
+    history.update(data, indexChanged: false)
+  }
+  for i in 0..<10 { view(i) }
+  view(0)
+  view(10)
+  precondition(lists().read.map(\.id) == ["10", "0", "9", "8", "7", "6", "5", "4", "3", "2"])
+  precondition(lists().unread.count == 39)
+  let pin = UUID().uuidString
+  defer { UserDefaults.standard.removeObject(forKey: CompletionHistory.key(pin)) }
+  history.save(pin)
+  precondition(CompletionHistory.load(pin) == history)
+  precondition(CompletionHistory.load(UUID().uuidString) == CompletionHistory())
+  history = CompletionHistory.load(pin)
+  history.update(data, indexChanged: true)
+  precondition(lists().unread.count == 39 && !lists().read.contains { $0.id == "1" })
+  view(1)
+  precondition(lists().read.first?.id == "1" && lists().read.count == 10)
+  // A second turn may finish offline, even within the same second.
+  data.chats[1].completion = Completion(id: "next", at: 1)
+  history.update(data, indexChanged: true)
+  precondition(lists().unread.count == 40 && !lists().read.contains { $0.id == "1" })
+  view(1, turn: "next")
+  precondition(lists().read.first?.id == "1" && lists().unread.count == 39)
+  data.chats.remove(at: 1)
+  history.update(data, indexChanged: true)
+  precondition(!history.recent.contains("1"))
+}
+
+try testSessionLists()
+print("会话分组、未读标记、已读 LRU、重启与主机隔离检查通过")

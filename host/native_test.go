@@ -279,6 +279,9 @@ func TestMobileDesktopRoundTrip(t *testing.T) {
 		if err := json.Unmarshal(b, &v); err != nil || len(v.Jobs) != len(prompt) || len(v.Chats) != 1 {
 			t.Fatalf("bad timeline length %d: %v", len(v.Jobs), err)
 		}
+		if done := v.Chats[0].Completion; done == nil || done.ID != v.Jobs[len(v.Jobs)-1].Turn || done.At <= 0 {
+			t.Fatalf("catalog missed latest successful turn: %+v", done)
+		}
 		for i, j := range v.Jobs {
 			if j.Prompt != prompt[i] || j.Chat != id || j.Summary != "fixture answer" {
 				t.Fatalf("wrong turn %d: %+v", i, j)
