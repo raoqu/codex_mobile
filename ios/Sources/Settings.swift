@@ -1,0 +1,169 @@
+import SwiftUI
+
+private let automaticTitle = "自动选择最近项目"
+
+struct WorkspaceSettings: View {
+  @EnvironmentObject private var client: Client
+  @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
+  @State private var choosing = false
+  let order: GroupOrder
+  let showHosts: () -> Void
+
+  private var current: Project? {
+    client.data.projects.first { $0.id == client.shareProjectID }
+  }
+
+  private var selection: String {
+    guard let preference = client.sharePreference else { return automaticTitle }
+    if preference.isEmpty { return "已关闭" }
+    return current?.name ?? "项目不可用"
+  }
+
+  var body: some View {
+    List {
+      Section {
+        row("主机", icon: "desktopcomputer", value: client.pair?.label ?? "", action: showHosts)
+      }.listRowBackground(Color.paper)
+      Section {
+        row("默认项目", icon: "folder", value: selection) { choosing = true }
+      } header: {
+        Text("接收分享").font(.headline).foregroundStyle(.primary)
+          .textCase(nil).listRowInsets(EdgeInsets())
+      } footer: {
+        if client.sharePreference == "" {
+          Text("选择默认项目后即可从其他应用分享内容。")
+        } else if let current {
+          Text("从其他应用分享内容时，会在「\(current.name)」中新建会话。")
+        } else {
+          Text("请连接主机并选择可写项目。")
+        }
+      }.listRowBackground(Color.paper)
+      Section {
+        AppearancePicker(appearance: $appearance)
+          .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+      }
+    }
+    .listStyle(.insetGrouped).listSectionSpacing(20)
+    .contentMargins(.top, 8, for: .scrollContent)
+    .safeAreaInset(edge: .top, spacing: 0) {
+      Text("设置").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+        .padding(.horizontal, 20).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .background(Color.canvas)
+    }
+    .scrollContentBackground(.hidden).frame(maxWidth: 720)
+    .refreshable { await client.refresh() }
+    .sheet(isPresented: $choosing) {
+      ShareProjectPicker(order: order).preferredColorScheme(appearance.scheme)
+    }
+  }
+
+  private func row(_ title: String, icon: String, value: String, action: @escaping () -> Void)
+    -> some View
+  {
+    Button(action: action) {
+      HStack(spacing: 10) {
+        Image(systemName: icon).foregroundStyle(Color.iris).frame(width: 24)
+        Text(title).layoutPriority(1)
+        Spacer(minLength: 0)
+        Text(value).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+      }.frame(minHeight: 36).contentShape(Rectangle())
+    }.buttonStyle(.plain).accessibilityLabel(title).accessibilityValue(value)
+  }
+}
+
+private struct ShareProjectPicker: View {
+  @EnvironmentObject private var client: Client
+  @Environment(\.dismiss) private var dismiss
+  @State private var filter = ""
+  @State private var error: String?
+  let order: GroupOrder
+
+  var body: some View {
+    let projects = client.data.projects.filter { $0.readOnly != true }
+    NavigationStack {
+      Group {
+        if projects.count > 10 {
+          choices(projects, query: filter.trimmingCharacters(in: .whitespacesAndNewlines))
+            .searchable(
+              text: $filter, placement: .navigationBarDrawer(displayMode: .always),
+              prompt: "搜索项目或分组")
+        } else {
+          choices(projects, query: "")
+        }
+      }
+      .navigationTitle("默认项目").navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+      }
+      .alert(
+        "无法修改默认项目", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })
+      ) {
+        Button("好") { error = nil }
+      } message: {
+        Text(error ?? "")
+      }
+    }
+    .presentationDetents(projects.count > 4 ? [.large] : [.medium, .large])
+    .presentationDragIndicator(.visible)
+  }
+
+  private func choices(_ projects: [Project], query: String) -> some View {
+    let matches = projects.filter {
+      query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)
+        || $0.group.localizedCaseInsensitiveContains(query)
+    }
+    let groups = Dictionary(grouping: matches, by: \.group)
+    return List {
+      if query.isEmpty {
+        Section {
+          option(
+            automaticTitle, icon: "clock.arrow.circlepath", selected: client.sharePreference == nil
+          ) {
+            choose(nil, automatic: true)
+          }.accessibilityIdentifier("share-automatic").disabled(!client.online)
+          option("关闭分享", icon: "nosign", selected: client.sharePreference == "") {
+            choose(nil)
+          }
+        }
+      }
+      if matches.isEmpty {
+        Text(query.isEmpty ? "暂无可用项目" : "未找到匹配的项目").foregroundStyle(.secondary)
+      }
+      ForEach(order.visible, id: \.self) { group in
+        if let members = groups[group] {
+          Section(group) {
+            ForEach(members) { project in
+              option(project.name, icon: "folder", selected: project.id == client.sharePreference) {
+                choose(project)
+              }
+              .accessibilityIdentifier("share-project-" + project.id)
+              .disabled(!client.online || (project.desktop == true && client.data.syncIssue != nil))
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private func option(_ title: String, icon: String, selected: Bool, action: @escaping () -> Void)
+    -> some View
+  {
+    Button(action: action) {
+      HStack {
+        Label(title, systemImage: icon).foregroundStyle(.primary)
+        Spacer()
+        if selected { Image(systemName: "checkmark").fontWeight(.semibold) }
+      }.contentShape(Rectangle())
+    }.accessibilityLabel(title).accessibilityAddTraits(selected ? .isSelected : [])
+  }
+
+  private func choose(_ project: Project?, automatic: Bool = false) {
+    do {
+      try client.chooseShareProject(project, automatic: automatic)
+      dismiss()
+    } catch {
+      self.error = error.localizedDescription
+    }
+  }
+}

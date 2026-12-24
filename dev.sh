@@ -54,6 +54,11 @@ pair="$MOBILE_HOME/pair.json"
 if [[ "${1:-}" = ui ]]; then
   second="$MOBILE_HOME/second"
   MOBILE_HOME="$second" .local/codex-mobile-host add "独立主机" sample "$second"
+  # The second UI fixture has eleven writable projects to exercise search.
+  for index in {1..10}; do
+    mkdir "$second/extra$index"
+    MOBILE_HOME="$second" .local/codex-mobile-host add "独立主机" "Extra$index" "$second/extra$index"
+  done
   # Simulate a different LAN with the wrong certificate at the direct address.
   MOBILE_HOME="$second" MOBILE_HOST_NAME=Notebook MOBILE_RELAY=https://127.0.0.1:18762 \
     .local/codex-mobile-host pair https://127.0.0.1:18763

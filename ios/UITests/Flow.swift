@@ -60,13 +60,25 @@ final class Flow: XCTestCase {
     let columns = ["项目组", "项目", "会话", "执行中", "排队中"].map { items["overview-\($0)"].firstMatch }
     XCTAssertEqual(columns.map { $0.value as? String }, ["2", "2", "3", "2", "0"])
     XCTAssertEqual(columns.map { $0.frame.midX }, columns.map { $0.frame.midX }.sorted())
-    app.buttons["统计"].tap()
-    XCTAssertTrue(app.staticTexts["项目分布"].wait(for: \.isHittable, toEqual: true, timeout: 5))
-    XCTAssertFalse(app.staticTexts["当前任务(2)"].isHittable)
-    XCTAssertFalse(columns[0].isHittable)
-    XCTAssertEqual(items["distribution-UI 验证"].firstMatch.value as? String, "1 个项目 · 0 个会话")
+    let expand = app.buttons["展开项目分布"]
+    let localGroup = items["distribution-UI 验证"].firstMatch
+    XCTAssertTrue(expand.isHittable)
+    XCTAssertFalse(localGroup.exists)
+    expand.tap()
+    XCTAssertTrue(localGroup.waitForExistence(timeout: 5))
+    XCTAssertEqual(localGroup.value as? String, "1 个项目 · 0 个会话")
     XCTAssertEqual(items["distribution-Codex 项目"].firstMatch.value as? String, "1 个项目 · 3 个会话")
-    capture("dark-statistics")
+    capture("dark-distribution")
+    app.buttons["收起项目分布"].tap()
+    XCTAssertTrue(localGroup.waitForNonExistence(timeout: 4))
+    app.buttons["设置"].tap()
+    let project = app.buttons["默认项目"]
+    XCTAssertTrue(project.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertEqual(project.value as? String, "自动选择最近项目")
+    XCTAssertFalse(app.staticTexts["项目分布"].isHittable)
+    XCTAssertFalse(columns[0].isHittable)
+    XCTAssertFalse(app.buttons["share-automatic"].exists)
+    capture("dark-settings-tab")
     app.buttons["项目"].tap()
     let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Desktop conversation"))
       .firstMatch
@@ -91,9 +103,10 @@ final class Flow: XCTestCase {
     XCTAssertTrue(app.staticTexts["最近完成"].isHittable)
     XCTAssertFalse(app.staticTexts["最近完成(0)"].exists)
     capture("light-sessions")
-    app.buttons["统计"].tap()
-    XCTAssertTrue(app.staticTexts["项目分布"].wait(for: \.isHittable, toEqual: true, timeout: 5))
-    capture("light-statistics")
+    XCTAssertGreaterThan(expand.frame.midY, completed.frame.maxY)
+    app.buttons["设置"].tap()
+    XCTAssertTrue(project.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    capture("light-settings-tab")
     app.buttons["项目"].tap()
     XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5))
     settings.tap()
@@ -236,6 +249,37 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testDefaultProject() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
+    app.buttons["设置"].tap()
+    let project = app.buttons["默认项目"]
+    let automatic = app.buttons["share-automatic"]
+    let disabled = app.buttons["关闭分享"]
+    XCTAssertTrue(project.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertEqual(project.value as? String, "自动选择最近项目")
+    XCTAssertFalse(automatic.exists)
+    project.tap()
+    XCTAssertTrue(automatic.wait(for: \.isSelected, toEqual: true, timeout: 5))
+    XCTAssertFalse(app.searchFields.firstMatch.exists)
+    capture("project-options")
+    app.buttons["取消"].firstMatch.tap()
+    XCTAssertTrue(automatic.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(project.value as? String, "自动选择最近项目")
+    project.tap()
+    disabled.tap()
+    XCTAssertTrue(automatic.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(project.value as? String, "已关闭")
+    project.tap()
+    XCTAssertTrue(disabled.wait(for: \.isSelected, toEqual: true, timeout: 5))
+    automatic.tap()
+    XCTAssertTrue(automatic.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(project.value as? String, "自动选择最近项目")
+  }
+
+  @MainActor
   func testGroupOrder() throws {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -253,7 +297,11 @@ final class Flow: XCTestCase {
     let localRow = rows["distribution-UI 验证"].firstMatch
     let desktopRow = rows["distribution-Codex 项目"].firstMatch
     func moveAbove(_ source: XCUIElement, _ target: XCUIElement, at x: CGFloat) {
-      app.buttons["统计"].tap()
+      app.buttons["会话"].tap()
+      let expand = app.buttons["展开项目分布"]
+      XCTAssertTrue(expand.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      XCTAssertFalse(source.exists)
+      expand.tap()
       XCTAssertTrue(source.wait(for: \.isHittable, toEqual: true, timeout: 5))
       XCTAssertGreaterThan(source.frame.midY, target.frame.midY)
       // At default text size two 30 pt rows share an 18 pt gap and 18 pt outer insets.
@@ -379,6 +427,22 @@ final class Flow: XCTestCase {
     }
     XCTAssertFalse(app.staticTexts["暂无执行中的任务"].exists)
     capture("empty-sessions")
+    app.buttons["设置"].tap()
+    let project = app.buttons["默认项目"]
+    XCTAssertTrue(project.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    project.tap()
+    let search = app.searchFields.firstMatch
+    XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    search.tap()
+    search.typeText("extra10")
+    let match = app.buttons["Extra10"]
+    XCTAssertTrue(match.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertFalse(app.buttons["Extra1"].exists)
+    XCTAssertTrue(search.exists)
+    capture("project-search")
+    match.tap()
+    XCTAssertTrue(search.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(project.value as? String, "Extra10")
     app.buttons["项目"].tap()
     XCTAssertTrue(second.wait(for: \.isHittable, toEqual: true, timeout: 5))
     // Exercise a write through the same authenticated fallback as the stream.
@@ -519,20 +583,20 @@ final class Flow: XCTestCase {
     XCTAssertTrue(original.waitForExistence(timeout: 10))
     XCTAssertFalse(app.staticTexts["Codex Mobile"].exists)
     XCTAssertFalse(app.staticTexts["研发工作台"].exists)
-    let stats = app.staticTexts["项目分布"]
+    let settings = app.buttons["默认项目"]
     XCTAssertTrue(original.isHittable)
     let sessions = app.descendants(matching: .any)["overview-会话"].firstMatch
     app.swipeLeft()
     XCTAssertTrue(sessions.wait(for: \.isHittable, toEqual: true, timeout: 5))
     XCTAssertTrue(app.buttons["会话"].isSelected)
     app.swipeLeft()
-    XCTAssertTrue(stats.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5))
     app.swipeRight()
     XCTAssertTrue(sessions.wait(for: \.isHittable, toEqual: true, timeout: 5))
     app.swipeRight()
     XCTAssertTrue(original.wait(for: \.isHittable, toEqual: true, timeout: 5))
-    app.buttons["统计"].tap()
-    XCTAssertTrue(stats.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    app.buttons["设置"].tap()
+    XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5))
     app.buttons["项目"].tap()
     XCTAssertTrue(original.wait(for: \.isHittable, toEqual: true, timeout: 5))
     let menu = app.buttons["codex-mobile 项目菜单"].firstMatch
@@ -582,8 +646,10 @@ final class Flow: XCTestCase {
     XCTAssertEqual(items["overview-项目组"].firstMatch.value as? String, "1")
     XCTAssertEqual(items["overview-项目"].firstMatch.value as? String, "2")
     let chatTotal = try XCTUnwrap(items["overview-会话"].firstMatch.value as? String)
-    app.buttons["统计"].tap()
-    XCTAssertTrue(stats.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    let expand = app.buttons["展开项目分布"]
+    if !expand.isHittable { app.swipeUp() }
+    expand.tap()
+    XCTAssertTrue(items["distribution-Codex 项目"].firstMatch.waitForExistence(timeout: 5))
     XCTAssertEqual(
       items["distribution-Codex 项目"].firstMatch.value as? String, "2 个项目 · \(chatTotal) 个会话")
     XCTAssertFalse(items["distribution-Mobile"].firstMatch.exists)
@@ -855,19 +921,19 @@ final class Flow: XCTestCase {
     checkCount(initial)
     // The first two shares needed no settings. Pin a project and verify
     // that the selection also works after restarting the app.
-    app.buttons["统计"].tap()
-    let menu = app.buttons["统计菜单"]
-    XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 6))
-    menu.tap()
-    app.buttons["设置"].firstMatch.tap()
+    app.buttons["设置"].tap()
+    let project = app.buttons["默认项目"]
+    XCTAssertTrue(project.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    XCTAssertEqual(project.value as? String, "自动选择最近项目")
+    project.tap()
     let automatic = app.buttons["share-automatic"].firstMatch
     XCTAssertTrue(automatic.wait(for: \.isSelected, toEqual: true, timeout: 6))
     let destination = app.buttons["share-project-mac-p"].firstMatch
     XCTAssertTrue(destination.waitForExistence(timeout: 6))
     destination.tap()
-    XCTAssertTrue(destination.wait(for: \.isSelected, toEqual: true, timeout: 5))
+    XCTAssertTrue(destination.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(project.value as? String, "Desktop example")
     capture("share-settings")
-    app.buttons["完成"].firstMatch.tap()
     app.terminate()
     app.launch()
     XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))

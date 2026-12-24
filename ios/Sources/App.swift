@@ -90,15 +90,15 @@ private struct WorkspaceTabs: View {
     NavigationStack(path: $path) {
       TabView(selection: $tab) {
         projects.tag(0)
-        Sessions(groupCount: order.visible.count, openChat: openChat).tag(1)
-        Statistics(order: order, saveOrder: saveOrder).tag(2)
+        Sessions(order: order, saveOrder: saveOrder, openChat: openChat).tag(1)
+        WorkspaceSettings(order: order) { settings = true }.tag(2)
       }
       .tabViewStyle(.page(indexDisplayMode: .never))
       .safeAreaInset(edge: .bottom, spacing: 0) {
         HStack(spacing: 8) {
           tabButton(0, "项目", "folder")
           tabButton(1, "会话", "bubble.left.and.bubble.right")
-          tabButton(2, "统计", "chart.bar")
+          tabButton(2, "设置", "gearshape")
         }.padding(.horizontal, 24).padding(.vertical, 5)
           .background(.bar).overlay(alignment: .top) { Divider() }
       }
@@ -484,185 +484,6 @@ struct ChatRow: View {
         Image(systemName: "chevron.right").font(.caption2.bold()).foregroundStyle(.tertiary)
       }.font(.caption).padding(.horizontal, 15).frame(minHeight: 44).contentShape(Rectangle())
     }.buttonStyle(.plain)
-  }
-}
-
-private struct ShareSettings: View {
-  @EnvironmentObject private var client: Client
-  @Environment(\.dismiss) private var dismiss
-  @State private var filter = ""
-  @State private var error: String?
-  let order: GroupOrder
-
-  var body: some View {
-    let projects = client.data.projects.filter {
-      $0.readOnly != true
-        && (filter.isEmpty || $0.name.localizedCaseInsensitiveContains(filter)
-          || $0.group.localizedCaseInsensitiveContains(filter))
-    }
-    let current = projects.first { $0.id == client.shareProjectID }
-    NavigationStack {
-      List {
-        if filter.isEmpty {
-          Section {
-            LabeledContent("主机", value: client.pair?.label ?? "")
-            LabeledContent("默认项目", value: current?.name ?? "未设置")
-            Button {
-              choose(nil, automatic: true)
-            } label: {
-              HStack {
-                Text("自动使用最近打开的项目")
-                Spacer()
-                if client.automaticShareProject { Image(systemName: "checkmark") }
-              }
-            }.accessibilityAddTraits(client.automaticShareProject ? .isSelected : [])
-              .accessibilityIdentifier("share-automatic")
-              .disabled(!client.online)
-            if client.automaticShareProject || client.shareProjectID != nil {
-              Button("关闭分享") { choose(nil) }
-            }
-          } header: {
-            Text("接收分享")
-          } footer: {
-            Text("从其他应用分享时直接打开新会话。自动模式使用这台主机上最近打开的可写项目，首次使用取第一个可写项目。也可以在下方固定项目。")
-          }
-        }
-        if projects.isEmpty {
-          Text(filter.isEmpty ? "暂无可用项目" : "未找到匹配的项目").foregroundStyle(.secondary)
-        }
-        ForEach(order.visible, id: \.self) { group in
-          let members = projects.filter { $0.group == group }
-          if !members.isEmpty {
-            Section(group) {
-              ForEach(members) { project in
-                let selected = !client.automaticShareProject && project.id == client.shareProjectID
-                Button {
-                  choose(project)
-                } label: {
-                  HStack {
-                    Label(project.name, systemImage: "folder").foregroundStyle(.primary)
-                    Spacer()
-                    if selected { Image(systemName: "checkmark").fontWeight(.semibold) }
-                  }.contentShape(Rectangle())
-                }
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .accessibilityIdentifier("share-project-" + project.id)
-                .disabled(
-                  !client.online || (project.desktop == true && client.data.syncIssue != nil))
-              }
-            }
-          }
-        }
-      }
-      .searchable(text: $filter, prompt: "搜索项目或分组")
-      .navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("完成") { dismiss() } }
-      .alert(
-        "无法修改默认项目", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })
-      ) {
-        Button("好") { error = nil }
-      } message: {
-        Text(error ?? "")
-      }
-    }
-  }
-
-  private func choose(_ project: Project?, automatic: Bool = false) {
-    do { try client.chooseShareProject(project, automatic: automatic) } catch {
-      self.error = error.localizedDescription
-    }
-  }
-}
-
-struct Statistics: View {
-  @State private var showSettings = false
-  @EnvironmentObject var client: Client
-  let order: GroupOrder
-  let saveOrder: ([String]) -> Void
-
-  var body: some View {
-    let projects = Dictionary(grouping: client.data.projects, by: \.group)
-    let chatsByProject = client.data.chats.reduce(into: [String: Int]()) { counts, chat in
-      counts[chat.project, default: 0] += 1
-    }
-    let canMove = order.visible.count > 1
-    List {
-      Section {
-        if projects.isEmpty {
-          Text("暂无项目").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity)
-            .listRowBackground(Color.paper)
-        } else {
-          ForEach(order.visible, id: \.self) { name in
-            let members = projects[name, default: []]
-            let chats = members.reduce(0) { $0 + chatsByProject[$1.id, default: 0] }
-            distribution(name, count: members.count, chats: chats)
-              .listRowInsets(
-                EdgeInsets(
-                  top: name == order.visible.first ? 18 : 9, leading: 18,
-                  bottom: name == order.visible.last ? 18 : 9, trailing: 18)
-              )
-              .listRowBackground(Color.paper)
-              .listRowSeparator(.hidden)
-              .moveDisabled(!canMove)
-          }
-          .onMove { offsets, destination in
-            let names = order.moving(from: offsets, to: destination)
-            if names != order.all { saveOrder(names) }
-          }
-        }
-      } header: {
-        HStack {
-          Text("项目分布").font(.headline).foregroundStyle(.primary)
-          Spacer()
-          if canMove {
-            Text("长按拖动排序").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
-          }
-        }.textCase(nil).listRowInsets(EdgeInsets())
-      }
-    }
-    .listStyle(.insetGrouped).listSectionSpacing(16)
-    .contentMargins(.top, 8, for: .scrollContent)
-    .safeAreaInset(edge: .top, spacing: 0) {
-      HStack {
-        Text("统计").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-        Spacer()
-        Menu {
-          Button {
-            showSettings = true
-          } label: {
-            Label("设置", systemImage: "gearshape")
-          }
-        } label: {
-          Image(systemName: "ellipsis.circle").font(.title2).frame(width: 44, height: 44)
-        }.accessibilityLabel("统计菜单")
-      }.padding(.leading, 20).padding(.trailing, 10).background(Color.canvas)
-    }
-    .sheet(isPresented: $showSettings) { ShareSettings(order: order) }
-    .scrollContentBackground(.hidden).frame(maxWidth: 720)
-    .refreshable { await client.refresh() }
-  }
-
-  private func distribution(_ name: String, count: Int, chats: Int) -> some View {
-    let totals = "\(count) 个项目 · \(chats) 个会话"
-    return VStack(spacing: 8) {
-      ViewThatFits(in: .horizontal) {
-        HStack {
-          Text(name).fontWeight(.medium).fixedSize()
-          Spacer(minLength: 12)
-          Text(totals).fixedSize().foregroundStyle(.secondary)
-        }
-        VStack(alignment: .leading, spacing: 4) {
-          Text(name).fontWeight(.medium)
-          Text(totals).foregroundStyle(.secondary)
-        }.frame(maxWidth: .infinity, alignment: .leading)
-      }.font(.subheadline).monospacedDigit()
-      ProgressView(value: Double(count), total: Double(client.data.projects.count))
-        .tint(Color.iris)
-    }
-    .contentShape(Rectangle())
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel(name).accessibilityValue(totals)
-    .accessibilityIdentifier("distribution-\(name)")
   }
 }
 

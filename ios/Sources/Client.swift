@@ -160,7 +160,8 @@ final class Client: ObservableObject {
   private var foreground = true
   private var discovering = Set<String>()
   @Published private(set) var shareProjectID: String?
-  @Published private(set) var automaticShareProject = false
+  // Missing preference follows recent projects. An empty value disables sharing.
+  @Published private(set) var sharePreference: String?
   private let sharing: Bool
 
   // A share has no live session until Send. Never read or update the app's
@@ -186,7 +187,7 @@ final class Client: ObservableObject {
     guard online else { throw Failure(issue ?? "暂时无法连接主机，请稍后重试") }
     guard let project = data.projects.first(where: { $0.id == target.project.id }),
       project.readOnly != true, try ShareDestination.read() == target
-    else { throw Failure("分享设置已更改或项目不可用，请在统计页的设置中确认默认项目后重新分享。") }
+    else { throw Failure("分享设置已更改或项目不可用，请在「设置」中确认默认项目后重新分享。") }
     if project.desktop == true, let issue = data.syncIssue { throw Failure(issue) }
     let result = try await create(project: project.id, prompt: prompt, id: id, files: files)
     guard result.queued else { throw Failure("主机未确认任务，请在应用中检查会话。") }
@@ -198,7 +199,7 @@ final class Client: ObservableObject {
     let preference = automatic ? nil : (project?.id ?? "")
     try publishShareProject(preference: preference, for: pair)
     UserDefaults.standard.set(preference, forKey: ShareDestination.preference(for: pair.pin))
-    automaticShareProject = automatic
+    sharePreference = preference
   }
 
   private func publishShareProject(preference: String?, for pair: Pair) throws {
@@ -220,15 +221,13 @@ final class Client: ObservableObject {
       project.desktop != true || data.syncIssue == nil
     else { return }
     UserDefaults.standard.set(id, forKey: ShareDestination.recent(for: pair.pin))
-    if automaticShareProject && shareProjectID != id { syncShareProject() }
+    if sharePreference == nil && shareProjectID != id { syncShareProject() }
   }
 
   private func syncShareProject() {
     guard !sharing, let pair else { return }
-    let preference = UserDefaults.standard.string(
-      forKey: ShareDestination.preference(for: pair.pin))
     do {
-      try publishShareProject(preference: preference, for: pair)
+      try publishShareProject(preference: sharePreference, for: pair)
     } catch { alert = error.localizedDescription }
   }
 
@@ -401,8 +400,7 @@ final class Client: ObservableObject {
     session = URLSession(configuration: cfg, delegate: Pinned(p.pin), delegateQueue: nil)
     guard !sharing else { return }
     completionHistory = CompletionHistory.load(p.pin)
-    automaticShareProject =
-      UserDefaults.standard.string(forKey: ShareDestination.preference(for: p.pin)) == nil
+    sharePreference = UserDefaults.standard.string(forKey: ShareDestination.preference(for: p.pin))
     discoverRoutes()
     watch()
   }

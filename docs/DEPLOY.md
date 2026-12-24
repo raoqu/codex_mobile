@@ -11,7 +11,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.22、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.23、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.23（iOS 构建号 25）把「项目分布」移到「会话」末尾，默认折叠，展开后仍可长按排序。第三个标签改为「设置」，点「默认项目」在浮层中选择。默认使用「自动选择最近项目」，保留已有固定项目或关闭分享的选择。沿用主机配对、协议和中继。
+
+模拟器测试 testAppearance、testGroupOrder、testTabsAndGroups 验证标签切换、折叠、拖动和重启后的排序。testDefaultProject 检查小列表、取消与恢复自动选择，testHostSwitch 使用有 11 个可写项目的隔离主机检查搜索与选择。testShareExtension 验证固定项目后的系统分享。
 
 1.22（iOS 构建号 24）给「当前任务」「排队任务」「最近完成」标题加上会话数，最近完成只计未读。空分组隐藏，仅有已读会话时保留最近 10 条入口并省略计数。沿用原有目录协议、配对和中继。
 

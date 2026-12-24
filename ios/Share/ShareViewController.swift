@@ -55,7 +55,7 @@ private struct ShareEntry: View {
       guard destination == nil else { return }
       do {
         guard let target = try ShareDestination.read() else {
-          throw Failure("请先在 Codex Mobile 连接主机，并检查「统计」中的分享设置。")
+          throw Failure("请先在 Codex Mobile 连接主机，并在「设置」中确认默认项目。")
         }
         client = Client(sharing: target.pair)
         destination = target
