@@ -9,6 +9,7 @@ if [[ "${1:-}" = check ]]; then
   go test -count=1 -timeout 75s -race ./...
   xcrun swift-format lint -s ios/Sources/*.swift ios/Share/*.swift ios/UITests/*.swift scripts/*.swift
   cat ios/Sources/History.swift scripts/history-check.swift | xcrun swift -
+  cat ios/Sources/MessageMarkdown.swift scripts/markdown-check.swift | xcrun swift -
   scripts/ios.sh Debug
   echo "Go, Codex 本地协议、TLS 中继和 iOS 模拟器构建检查通过"
   exit

@@ -68,6 +68,31 @@ for line in sys.stdin:
         if ephemeral:
             time.sleep(5)
             finish('{"title":"Phone title"}')
+        elif params["input"][0].get("text") == "Markdown example":
+            report = """## 四、当前版本需要哪些改造
+
+- 先检查**必要功能**
+- [查看说明](https://example.com)
+
+### P0 — 首次提审前完成
+
+| 改造 | 建议 |
+|---|---|
+| 产品更名 | 使用独立品牌 |
+| 英文本地化 | 增加英文支持，同时保留简体中文界面 |
+| 隐私清单 | 补充 `PrivacyInfo.xcprivacy` |
+| 审核环境 | 提供独立的测试主机和配对码 |"""
+            event("item/agentMessage/delta", itemId="end", delta=report)
+            extra = """
+
+```md
+## 保留代码标记
+```
+
+| 第一列 | 第二列 | 第三列 | 第四列 | 第五列 |
+|---|---|---|---|---|
+| 原文 | | 中间 | | 最后一格 |"""
+            threading.Timer(6, lambda: finish(report + extra)).start()
         elif params["input"][0].get("text") == "Long transcript":
             report = "\n\n".join(f"**记录 {i}** 本地测试会话，验证长回复中的文字和排版。" for i in range(80))
             event("item/agentMessage/delta", itemId="intro", delta=report)

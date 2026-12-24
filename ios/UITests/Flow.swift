@@ -753,6 +753,42 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testMarkdown() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
+    app.buttons["新建会话"].firstMatch.tap()
+    let composer = app.descendants(matching: .any)["composer"].firstMatch
+    XCTAssertTrue(composer.waitForExistence(timeout: 6))
+    composer.tap()
+    composer.typeText("Markdown example")
+    app.buttons["发送到任务队列"].tap()
+    let title = app.staticTexts["四、当前版本需要哪些改造"]
+    let item = app.staticTexts["产品更名"]
+    XCTAssertTrue(item.waitForExistence(timeout: 8))
+    capture("markdown-stream")
+    XCTAssertTrue(app.staticTexts["## 保留代码标记"].waitForExistence(timeout: 12))
+    XCTAssertTrue(title.exists)
+    XCTAssertTrue(app.staticTexts["P0 — 首次提审前完成"].exists)
+    XCTAssertTrue(app.staticTexts["先检查必要功能"].exists)
+    XCTAssertGreaterThan(title.frame.height, item.frame.height)
+    let suggestion = app.staticTexts["使用独立品牌"]
+    XCTAssertEqual(item.frame.minX, app.staticTexts["改造"].frame.minX, accuracy: 2)
+    XCTAssertGreaterThan(suggestion.frame.minX, item.frame.maxX)
+    XCTAssertEqual(suggestion.frame.minY, item.frame.minY, accuracy: 2)
+    let wrapped = app.staticTexts["增加英文支持，同时保留简体中文界面"]
+    XCTAssertLessThanOrEqual(wrapped.frame.maxX, app.frame.maxX)
+    if app.frame.width <= 440 { XCTAssertGreaterThan(wrapped.frame.height, item.frame.height) }
+    capture("markdown-summary")
+    let last = app.staticTexts["最后一格"]
+    if app.frame.width <= 440 { XCTAssertFalse(last.isHittable) }
+    if !last.isHittable { app.staticTexts["第二列"].swipeLeft() }
+    XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    capture("markdown-wide")
+  }
+
+  @MainActor
   func testTranscriptEntry() throws {
     continueAfterFailure = false
     let app = XCUIApplication()
