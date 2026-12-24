@@ -13,6 +13,8 @@ picture.write_bytes((Path(__file__).resolve().parents[1] /
                      "ios/Sources/Assets.xcassets/Terminal.imageset/Terminal.png").read_bytes())
 note = project / f"编辑 提示词{home.parent.suffix}.txt"
 note.write_text("Offline file contents", encoding="utf-8")
+# Stable concurrent tasks for navigation tests, independent of model timing.
+active = {"busy-a": "First task", "busy-b": "Second task"}
 with sqlite3.connect(home / "state_5.sqlite") as db:
     db.executescript("""
       CREATE TABLE projects(id,name,position);
@@ -22,6 +24,9 @@ with sqlite3.connect(home / "state_5.sqlite") as db:
     """)
     db.execute("INSERT INTO project_roots VALUES('p',?,0)", (str(project),))
     db.execute("""INSERT INTO threads VALUES('desktop-test',?,'p','Desktop conversation','','',1700000000000,0,0,0,'vscode','Codex Desktop','user',0,NULL)""", (str(project),))
+    for thread, title in active.items():
+        db.execute("""INSERT INTO threads VALUES(?,?,'p',?,'','',1699999999000,0,0,0,
+                    'vscode','Codex Desktop','user',0,NULL)""", (thread, str(project), title))
 with sqlite3.connect(home / ".codex-global-state.sqlite") as db:
     db.execute("CREATE TABLE settings(scope,key,value)")
 with sqlite3.connect(home / "thread_history_1.sqlite") as db:
@@ -43,3 +48,9 @@ with sqlite3.connect(home / "thread_history_1.sqlite") as db:
               f"[查看编辑提示词](编辑%20提示词{home.parent.suffix}.txt)\n\n![示例](成品 图.png)"}
     for key, item in [("u", prompt), ("a", answer)]:
         db.execute("UPDATE thread_items SET item_json=? WHERE item_id=?", (json.dumps(item), key))
+    for thread, title in active.items():
+        db.execute("INSERT INTO thread_history_projection_state VALUES(?,'v1',1,100)", (thread,))
+        db.execute("INSERT INTO thread_turns VALUES(?,?,1,1699999999,'inProgress','u',NULL)", (thread, thread))
+        content = {"content": [{"type": "text", "text": "Running " + title}]}
+        db.execute("INSERT INTO thread_items VALUES(?,?,'u',1,'userMessage',?)",
+                   (thread, thread, json.dumps(content)))

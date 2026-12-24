@@ -92,7 +92,7 @@ private struct WorkspaceTabs: View {
     NavigationStack(path: $path) {
       TabView(selection: $tab) {
         projects.tag(0)
-        Statistics(order: order, saveOrder: saveOrder).tag(1)
+        Statistics(order: order, saveOrder: saveOrder, openChat: openChat).tag(1)
       }
       .tabViewStyle(.page(indexDisplayMode: .never))
       .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -152,6 +152,13 @@ private struct WorkspaceTabs: View {
         Text("将「\(p.name)」加入新分组。名称最多 32 个字符。")
       }
     }
+  }
+
+  // Both tabs open a single detail above the selected tab. Ignore extra
+  // taps during a push so Back can never reveal another conversation.
+  private func openChat(_ id: String) {
+    guard path.isEmpty else { return }
+    path = [.chat(id)]
   }
 
   func tabButton(_ index: Int, _ label: String, _ symbol: String) -> some View {
@@ -413,7 +420,7 @@ private struct WorkspaceTabs: View {
       if open {
         Divider().padding(.horizontal, 14)
         ForEach(visible) { c in
-          ChatRow(chat: c)
+          ChatRow(chat: c, openChat: openChat)
           if c.id != visible.last?.id { Divider().padding(.leading, 44) }
         }
         if chats.count > 3 && filter.isEmpty {
@@ -434,8 +441,11 @@ private struct WorkspaceTabs: View {
 
 struct ChatRow: View {
   let chat: Chat
+  let openChat: (String) -> Void
   var body: some View {
-    NavigationLink(value: Destination.chat(chat.id)) {
+    Button {
+      openChat(chat.id)
+    } label: {
       HStack(spacing: 9) {
         Image(
           systemName: chat.active
@@ -464,6 +474,7 @@ struct Statistics: View {
   @EnvironmentObject var client: Client
   let order: GroupOrder
   let saveOrder: ([String]) -> Void
+  let openChat: (String) -> Void
 
   var body: some View {
     let active = client.data.chats.filter { $0.active || $0.waiting > 0 }
@@ -474,20 +485,26 @@ struct Statistics: View {
     let canMove = order.visible.count > 1
     List {
       Section {
-        VStack(alignment: .leading, spacing: 12) {
-          Overview(groupCount: projects.count)
-          if !active.isEmpty {
-            Text("当前任务").font(.headline).padding(.top, 8)
-            VStack(spacing: 0) {
-              ForEach(active) { c in
-                ChatRow(chat: c)
-                if c.id != active.last?.id { Divider().padding(.leading, 44) }
+        Overview(groupCount: projects.count)
+          .listRowInsets(EdgeInsets())
+          .listRowBackground(Color.clear)
+      }
+      if !active.isEmpty {
+        Section {
+          // Each task owns its hit area, including when the active list changes.
+          ForEach(active) { chat in
+            ChatRow(chat: chat, openChat: openChat)
+              .listRowInsets(EdgeInsets())
+              .listRowBackground(Color.paper)
+              .listRowSeparator(.hidden)
+              .overlay(alignment: .bottom) {
+                if chat.id != active.last?.id { Divider().padding(.leading, 44) }
               }
-            }.background(Color.paper, in: .rect(cornerRadius: 17))
           }
+        } header: {
+          Text("当前任务").font(.headline).foregroundStyle(.primary)
+            .textCase(nil).listRowInsets(EdgeInsets())
         }
-        .listRowInsets(EdgeInsets())
-        .listRowBackground(Color.clear)
       }
       Section {
         if projects.isEmpty {

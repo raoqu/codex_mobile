@@ -11,7 +11,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.15、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.15.1、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.15.1（iOS 构建号 17）修复从「统计」的「当前任务」进入会话后返回到其他会话的问题。修复仅需升级 iOS，主机协议、配对和中继均不变。模拟器用 testTaskNavigation 在两条任务同时执行时验证标题、正文、返回按钮、侧滑返回和项目页入口。
 
 1.15（iOS 构建号 16）需同时更新 iOS 和提供文件的 Mac 主机，复用已有配对和中继。旧主机无法提供下载。升级后打开已有会话即可加载图片，无需重发或重新执行任务。主机对文件的读取受 Mac 目录权限限制。手机只在点「保存到相册」时请求添加照片权限。无需为下载功能调整任务沙箱。
 
