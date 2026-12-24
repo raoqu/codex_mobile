@@ -40,16 +40,35 @@ struct Snapshot: Decodable, Equatable {
 struct Pair: Codable, Identifiable, Equatable {
   let url, pin, token: String
   let name: String?
+  var relay: String?
   var id: String { pin }
   var label: String {
     if let name, !name.isEmpty { return name }
     return URL(string: url)?.host ?? url
+  }
+  static func validRelay(_ raw: String) -> Bool {
+    if let host = URLComponents(string: raw)?.host, !host.isEmpty,
+      raw == "wss://\(host)/v1/tunnel"
+    {
+      return true
+    }
+    guard let parts = URLComponents(string: raw), let host = parts.host,
+      let port = parts.port, (1...65535).contains(port), raw == "https://\(host):\(port)"
+    else { return false }
+    let octets = host.split(separator: ".").compactMap { UInt8($0) }
+    guard octets.count == 4, octets.map(String.init).joined(separator: ".") == host else {
+      return false
+    }
+    return octets[0] == 10 || octets[0] == 127
+      || (octets[0] == 172 && (16...31).contains(octets[1]))
+      || (octets[0] == 192 && octets[1] == 168)
   }
   var valid: Bool {
     guard let parts = URLComponents(string: url), parts.scheme == "https", parts.host != nil,
       parts.user == nil, parts.password == nil, parts.path.isEmpty,
       parts.query == nil, parts.fragment == nil
     else { return false }
+    if let relay, relay == url || !Self.validRelay(relay) { return false }
     return [pin, token].allSatisfy { $0.count == 64 && $0.allSatisfy(\.isHexDigit) }
   }
 }
@@ -153,14 +172,18 @@ final class Client: ObservableObject {
   var pair: Pair? { hosts.first }
   @Published private(set) var data = Snapshot()
   @Published private(set) var online = false
+  @Published private(set) var endpoint: String?
+  var viaRelay: Bool { online && endpoint != nil && endpoint == pair?.relay }
   @Published private(set) var issue: String?
   @Published var alert: String?
   @Published private(set) var loadingHistory = false
   private var stream: Task<Void, Never>?
   private var session: URLSession?
+  private var tunnel: Tunnel?
   private var selected = ""
   private var limit = 20
   private var foreground = true
+  private var discovering = Set<String>()
   init() {
     do {
       let saved = try Vault.read()
@@ -184,6 +207,47 @@ final class Client: ObservableObject {
       #endif
     } catch { alert = error.localizedDescription }
     connect()
+    if ProcessInfo.processInfo.arguments.contains("--verify-relays") {
+      Task { await verifyRelays() }
+    }
+  }
+
+  // A paired development Mac can request a read-only check after upgrading.
+  // Verify the saved identities over WSS even when the LAN is working.
+  private func verifyRelays() async {
+    let receipt = URL.cachesDirectory.appending(path: "codex-relay-check.json")
+    try? FileManager.default.removeItem(at: receipt)
+    guard let saved = try? Vault.read() else { return }
+    var passed = 0
+    for p in saved {
+      guard let route = p.relay, route.hasPrefix("wss://") else { continue }
+      do {
+        let tunnel = try Tunnel(route: route, token: p.token)
+        let test = URLSession(
+          configuration: .ephemeral, delegate: Pinned(p.pin), delegateQueue: nil)
+        defer {
+          test.invalidateAndCancel()
+          tunnel.stop()
+        }
+        let local = try await tunnel.start()
+        guard let url = URL(string: local + "/v1/stream?delta=1") else { continue }
+        var request = URLRequest(url: url, timeoutInterval: 12)
+        request.setValue("Bearer " + p.token, forHTTPHeaderField: "Authorization")
+        let (bytes, response) = try await test.bytes(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { continue }
+        for try await line in bytes.lines where line.hasPrefix("data: ") {
+          _ = try JSONDecoder().decode(Snapshot.self, from: Data(line.dropFirst(6).utf8))
+          passed += 1
+          break
+        }
+      } catch { continue }
+    }
+    let totals = [
+      "paired": saved.count,
+      "checked": saved.filter { $0.relay?.hasPrefix("wss://") == true }.count,
+      "passed": passed, "timestamp": Int(Date().timeIntervalSince1970),
+    ]
+    try? JSONEncoder().encode(totals).write(to: receipt, options: .atomic)
   }
   private func addHosts(_ added: [Pair]) throws {
     let pins = Set(added.map(\.pin))
@@ -208,10 +272,60 @@ final class Client: ObservableObject {
     hosts = list
     if changed || session == nil { connect() }
   }
+  // Update only the route of an existing pair. Keep its credentials,
+  // selection, any open conversation and the other hosts intact.
+  private func learnRoute(_ raw: String, for p: Pair) {
+    let route = raw.isEmpty ? nil : raw
+    guard
+      let index = hosts.firstIndex(where: {
+        $0.pin == p.pin && $0.token == p.token && $0.url == p.url
+      }),
+      hosts[index].relay != route
+    else { return }
+    var updated = hosts
+    updated[index].relay = route
+    guard updated[index].valid else { return }
+    do {
+      guard try Vault.read() == hosts else { return }
+      try Vault.replace(updated)
+      hosts = updated
+    } catch {
+      alert = error.localizedDescription
+    }
+  }
+  // A 1.5 installation may never open its second host while still on LAN.
+  // Bootstrap both without subscribing to inactive hosts' conversations.
+  private func discoverRoutes() {
+    for p in hosts where p.relay == nil && !discovering.contains(p.pin) {
+      guard let url = URL(string: p.url + "/v1/relay") else { continue }
+      discovering.insert(p.pin)
+      Task {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        let discovery = URLSession(
+          configuration: config, delegate: Pinned(p.pin), delegateQueue: nil)
+        defer {
+          discovery.invalidateAndCancel()
+          discovering.remove(p.pin)
+        }
+        var request = URLRequest(url: url, timeoutInterval: 5)
+        request.setValue("Bearer " + p.token, forHTTPHeaderField: "Authorization")
+        guard let (bytes, response) = try? await discovery.data(for: request),
+          (response as? HTTPURLResponse)?.statusCode == 200,
+          let value = try? JSONDecoder().decode([String: String].self, from: bytes),
+          let relay = value["relay"], !relay.isEmpty
+        else { return }
+        learnRoute(relay, for: p)
+      }
+    }
+  }
   private func connect() {
     stream?.cancel()
+    tunnel?.stop()
+    tunnel = nil
     session?.invalidateAndCancel()
     online = false
+    endpoint = nil
     issue = nil
     session = nil
     loadingHistory = false
@@ -224,11 +338,13 @@ final class Client: ObservableObject {
     cfg.timeoutIntervalForResource = 86400
     cfg.urlCache = nil
     session = URLSession(configuration: cfg, delegate: Pinned(p.pin), delegateQueue: nil)
+    discoverRoutes()
     watch()
   }
   func visible(_ value: Bool) {
     foreground = value
     if value {
+      discoverRoutes()
       watch()
     } else {
       stream?.cancel()
@@ -249,21 +365,47 @@ final class Client: ObservableObject {
     limit += 20
     watch()
   }
+  private func transport(_ route: String, token: String) async throws -> String {
+    guard route.hasPrefix("wss://") else { return route }
+    if let tunnel, tunnel.route == route, let local = tunnel.local { return local }
+    tunnel?.stop()
+    let connection = try Tunnel(route: route, token: token)
+    tunnel = connection
+    return try await connection.start()
+  }
+  private func reachable(_ base: String, session: URLSession) async -> Bool {
+    guard let url = URL(string: base + "/health") else { return false }
+    // Keep the short connect deadline separate from the long-lived SSE request.
+    let request = URLRequest(url: url, timeoutInterval: base == tunnel?.local ? 8 : 2.5)
+    guard let (_, response) = try? await session.data(for: request) else { return false }
+    return (response as? HTTPURLResponse)?.statusCode == 200
+  }
   func watch() {
     stream?.cancel()
-    guard let session, let pair, foreground else { return }
+    guard let session, foreground else { return }
     let key = selected
-    guard let url = URL(string: "\(pair.url)/v1/stream?chat=\(key)&limit=\(limit)&delta=1") else {
-      return
-    }
-    var req = URLRequest(url: url)
-    req.setValue("Bearer " + pair.token, forHTTPHeaderField: "Authorization")
+    let path = "/v1/stream?chat=\(key)&limit=\(limit)&delta=1"
     stream = Task {
-      while !Task.isCancelled {
+      var next = online ? endpoint : nil
+      var triedAlternate = false
+      while !Task.isCancelled, let pair, session === self.session {
+        let base = next ?? pair.url
         do {
+          let address = try await transport(base, token: pair.token)
+          guard !Task.isCancelled, let url = URL(string: address + path) else { return }
+          var req = URLRequest(url: url)
+          req.setValue("Bearer " + pair.token, forHTTPHeaderField: "Authorization")
+          if !online, pair.relay != nil, !(await reachable(address, session: session)) {
+            throw Failure("线路暂不可用")
+          }
+          try Task.checkCancellation()
           let (bytes, resp) = try await session.bytes(for: req)
-          guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
+          try Task.checkCancellation()
+          guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
             throw Failure("主机拒绝连接，请检查配对信息")
+          }
+          if let route = http.value(forHTTPHeaderField: "X-Codex-Mobile-Relay") {
+            learnRoute(route, for: pair)
           }
           var jobs = [String: Job]()
           for try await line in bytes.lines where line.hasPrefix("data: ") {
@@ -286,6 +428,8 @@ final class Client: ObservableObject {
             }
             if loadingHistory { loadingHistory = false }
             if !online {
+              endpoint = base
+              triedAlternate = false
               online = true
               issue = nil
             }
@@ -293,9 +437,21 @@ final class Client: ObservableObject {
           }
           throw Failure("主机断开，正在重连")
         } catch {
-          if Task.isCancelled { return }
+          if Task.isCancelled || session !== self.session { return }
           online = false
-          issue = error.localizedDescription
+          endpoint = nil
+          if base == tunnel?.route {
+            tunnel?.stop()
+            tunnel = nil
+          }
+          if !triedAlternate, let relay = self.pair?.relay {
+            next = base == relay ? pair.url : relay
+            triedAlternate = true
+            continue
+          }
+          next = nil
+          triedAlternate = false
+          issue = pair.relay == nil ? error.localizedDescription : "直连和中继均不可用，请检查网络或主机状态"
           try? await Task.sleep(for: .seconds(3))
         }
       }
@@ -306,8 +462,12 @@ final class Client: ObservableObject {
     _ op: String, project: String = "", chat: String = "", job: String = "", text: String = "",
     id: String = ""
   ) async throws -> String {
-    guard let pair, let session, let url = URL(string: pair.url + "/v1/action") else {
-      throw Failure("请先连接主机")
+    // Never retry a POST on a second path. The first may already have arrived.
+    guard online, let endpoint, let pair, let session,
+      let address = endpoint.hasPrefix("wss://") ? tunnel?.local : endpoint,
+      let url = URL(string: address + "/v1/action")
+    else {
+      throw Failure("正在连接主机，请稍后重试")
     }
     var r = URLRequest(url: url, timeoutInterval: 22)
     r.httpMethod = "POST"

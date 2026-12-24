@@ -181,6 +181,37 @@ func TestInbox(t *testing.T) {
 	}
 }
 
+func TestRelayConfiguration(t *testing.T) {
+	const route = "https://10.6.0.1:8766"
+	for _, raw := range []string{"https://8.8.8.8:8766", "http://10.6.0.1:8766", "https://user@10.6.0.1:88", "https://10.6.0.1:99/path", "https://0.0.0.0:8766", "https://10.6.0.1:65536"} {
+		if validRelay(raw) {
+			t.Fatalf("accepted invalid route %s", raw)
+		}
+	}
+	dir := t.TempDir()
+	b, _ := json.Marshal(Pair{Pin: "a", Relay: route})
+	if err := atomicWrite(filepath.Join(dir, "pair.json"), b); err != nil {
+		t.Fatal(err)
+	}
+	if savedRelay(dir, "a") != route || savedRelay(dir, "b") != "" {
+		t.Fatal("relay must stay bound to the original identity")
+	}
+	s := &Store{relay: route}
+	for _, auth := range []bool{false, true} {
+		r := httptest.NewRequest(http.MethodGet, "/v1/relay", nil)
+		r.RemoteAddr = "127.0.0.1:1234"
+		if auth {
+			r.Header.Set("Authorization", "Bearer fixture")
+		}
+		w := httptest.NewRecorder()
+		s.api("fixture").ServeHTTP(w, r)
+		if auth && (w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"relay":"`+route+`"}`) ||
+			!auth && (w.Code != 401 || strings.Contains(w.Body.String(), route)) {
+			t.Fatal("unexpected relay response", w.Code, w.Body.String())
+		}
+	}
+}
+
 func TestTLSProbe(t *testing.T) {
 	dir := t.TempDir()
 	c, e := identity(dir)

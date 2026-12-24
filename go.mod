@@ -2,7 +2,10 @@ module codex-mobile
 
 go 1.24.4
 
-require modernc.org/sqlite v1.45.0
+require (
+	github.com/coder/websocket v1.8.15
+	modernc.org/sqlite v1.45.0
+)
 
 require (
 	github.com/dustin/go-humanize v1.0.1 // indirect

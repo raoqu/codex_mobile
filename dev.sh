@@ -16,6 +16,7 @@ group=本地开发
 if [[ "${1:-}" = ui ]]; then
   group="UI 验证"
   export MOBILE_HOST_NAME="Studio"
+  export MOBILE_RELAY=https://127.0.0.1:18761
   export MOBILE_HOME="$(mktemp -d "$PWD/.local/uitest.XXXXXX")"
   export CODEX_BIN="$PWD/scripts/fixture.py"
   export DEV_PORT=18763
@@ -47,12 +48,21 @@ pair="$MOBILE_HOME/pair.json"
 if [[ "${1:-}" = ui ]]; then
   second="$MOBILE_HOME/second"
   MOBILE_HOME="$second" .local/codex-mobile-host add "独立主机" sample "$second"
-  MOBILE_HOME="$second" MOBILE_HOST_NAME=Notebook .local/codex-mobile-host pair https://127.0.0.1:18762
+  # Simulate a different LAN with the wrong certificate at the direct address.
+  MOBILE_HOME="$second" MOBILE_HOST_NAME=Notebook MOBILE_RELAY=https://127.0.0.1:18762 \
+    .local/codex-mobile-host pair https://127.0.0.1:18763
   MOBILE_HOME="$second" MOBILE_LISTEN=127.0.0.1:18762 MOBILE_DESKTOP=0 .local/codex-mobile-host &
   pids+=("$!")
   pair="$MOBILE_HOME/hosts.json"
   umask 077
-  printf '[%s,%s]' "$(cat "$MOBILE_HOME/pair.json")" "$(cat "$second/pair.json")" > "$pair"
+  # Studio starts as a legacy pairing, with no route in the keychain.
+  python3 - "$MOBILE_HOME" <<'PY' > "$pair"
+import json, pathlib, sys
+d=pathlib.Path(sys.argv[1])
+studio=json.loads((d/'pair.json').read_text())
+studio.pop('relay')
+print(json.dumps([studio,json.loads((d/'second'/'pair.json').read_text())]))
+PY
 fi
 sleep 0.4
 for child in "${pids[@]}"; do kill -0 "$child"; done

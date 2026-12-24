@@ -79,12 +79,27 @@ final class Flow: XCTestCase {
     let settings = app.buttons["连接设置"]
     settings.tap()
     XCTAssertTrue(app.buttons["连接 Studio"].waitForExistence(timeout: 5))
+    XCTAssertEqual(app.buttons["连接 Studio"].value as? String, "支持中继")
+    XCTAssertTrue(app.staticTexts["当前通过局域网直连"].exists)
     app.buttons["连接 Notebook"].tap()
     XCTAssertTrue(second.waitForExistence(timeout: 8))
     XCTAssertFalse(first.exists)
+    XCTAssertEqual(settings.value as? String, "Notebook 中继已连接")
+    // Exercise a write through the same authenticated fallback as the stream.
+    app.buttons["新建会话"].firstMatch.tap()
+    let dialog = app.alerts.firstMatch
+    dialog.textFields.firstMatch.tap()
+    dialog.textFields.firstMatch.typeText("Relay draft")
+    dialog.buttons["创建"].tap()
+    XCTAssertTrue(
+      app.descendants(matching: .any)["composer"].firstMatch.waitForExistence(timeout: 8))
     app.terminate()
     app.launch()
     XCTAssertTrue(second.waitForExistence(timeout: 8))
+    XCTAssertEqual(settings.value as? String, "Notebook 中继已连接")
+    XCTAssertTrue(
+      app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Relay draft")).firstMatch
+        .waitForExistence(timeout: 5))
     settings.tap()
     app.buttons["连接 Studio"].tap()
     XCTAssertTrue(first.waitForExistence(timeout: 8))

@@ -188,13 +188,18 @@ struct Workspace: View {
           } label: {
             HStack(spacing: 6) {
               Circle().fill(client.online ? .green : .orange).frame(width: 7, height: 7)
+              if client.viaRelay {
+                Image(systemName: "arrow.triangle.swap")
+              }
               Text(client.pair?.label ?? "连接").lineLimit(1).truncationMode(.tail).frame(
                 maxWidth: 108)
               Image(systemName: "chevron.down").font(.caption2)
             }.font(.caption.weight(.medium)).padding(.horizontal, 12)
               .frame(minHeight: 42).background(Color.paper, in: Capsule())
           }.buttonStyle(.plain).accessibilityLabel("连接设置")
-            .accessibilityValue((client.pair?.label ?? "") + (client.online ? " 已连接" : " 重连中"))
+            .accessibilityValue(
+              (client.pair?.label ?? "")
+                + (client.viaRelay ? " 中继已连接" : client.online ? " 直连已连接" : " 重连中"))
         }.padding(.top, 8)
         if let issue = client.issue {
           Button {

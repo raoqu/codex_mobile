@@ -25,6 +25,9 @@ func forward(client net.Conn, target string) {
 	if !private(client.RemoteAddr().String()) {
 		return
 	}
+	pipe(client, target)
+}
+func pipe(client net.Conn, target string) {
 	upstream, err := net.DialTimeout("tcp", target, 5*time.Second)
 	if err != nil {
 		return
@@ -43,10 +46,14 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:8766", "private IP:port")
 	target := flag.String("target", "127.0.0.1:8765", "private host IP:port")
 	version := flag.Bool("version", false, "show revision")
+	routes := flag.String("routes", "", "enable WebSocket relay behind a loopback HTTPS proxy")
 	flag.Parse()
 	if *version {
 		fmt.Println(revision)
 		return
+	}
+	if *routes != "" {
+		log.Fatal(serveTunnel(*listen, *routes))
 	}
 	if !private(*listen) || !private(*target) || *listen == *target {
 		log.Fatal("use distinct private IP:port addresses")

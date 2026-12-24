@@ -97,6 +97,7 @@ type run struct {
 }
 type engine func(context.Context, *Store, *run) error
 type Store struct {
+	relay     string
 	started   bool
 	desktop   *desktop
 	syncIssue string

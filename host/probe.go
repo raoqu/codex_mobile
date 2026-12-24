@@ -2,6 +2,9 @@ package main
 
 import (
 	"bufio"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -14,12 +17,37 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/coder/websocket"
 )
+
+func relayKey(token, endpoint string) string {
+	mac := hmac.New(sha256.New, []byte(token))
+	mac.Write([]byte("codex-mobile-relay/v1 " + endpoint))
+	return fmt.Sprintf("%x", mac.Sum(nil))
+}
+
+func printVerifier(dir, endpoint string) error {
+	if !validRelay(endpoint) || !strings.HasPrefix(endpoint, "wss://") {
+		return errors.New("invalid WSS endpoint")
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "identity.json"))
+	if err != nil {
+		return err
+	}
+	var c Credentials
+	if json.Unmarshal(b, &c) != nil || len(c.Token) != 64 {
+		return errors.New("missing host identity")
+	}
+	fmt.Printf("%x\n", sha256.Sum256([]byte(relayKey(c.Token, endpoint))))
+	return nil
+}
 
 // Use the installed TLS identity as a trust anchor, independent of the OS's
 // Python TLS stack. Never send the bearer token before host verification.
 func probe(dir, address, expected string) error {
-	if _, _, e := net.SplitHostPort(address); e != nil || strings.ContainsAny(address, "/@?#") {
+	public := strings.HasPrefix(address, "wss://") && validRelay(address)
+	if _, _, e := net.SplitHostPort(address); !public && (e != nil || strings.ContainsAny(address, "/@?#")) {
 		return errors.New("invalid probe address")
 	}
 	b, e := os.ReadFile(filepath.Join(dir, "identity.json"))
@@ -47,10 +75,23 @@ func probe(dir, address, expected string) error {
 	defer transport.CloseIdleConnections()
 	client := http.Client{Transport: transport, Timeout: 4 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
 	base := "https://" + address
+	if public {
+		base = "https://codex-mobile.local"
+		client.Timeout = 10 * time.Second
+		transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			outer := &http.Client{CheckRedirect: client.CheckRedirect}
+			header := http.Header{"Authorization": {"Bearer " + relayKey(c.Token, address)}}
+			ws, _, err := websocket.Dial(ctx, address, &websocket.DialOptions{HTTPHeader: header, HTTPClient: outer})
+			if err != nil {
+				return nil, err
+			}
+			return websocket.NetConn(context.Background(), ws, websocket.MessageBinary), nil
+		}
+	}
 	var res *http.Response
 	for n := 0; n < 12; n++ {
 		res, e = client.Get(base + "/health")
-		if e == nil {
+		if e == nil || public {
 			break
 		}
 		time.Sleep(350 * time.Millisecond)

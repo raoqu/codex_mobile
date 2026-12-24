@@ -31,6 +31,10 @@ struct Pairing: View {
                           Text(host.label).font(.headline).lineLimit(1)
                           Text(host.url).font(.caption.monospaced()).foregroundStyle(.secondary)
                             .lineLimit(1).minimumScaleFactor(0.7)
+                          if let relay = host.relay {
+                            Text("中继  " + relay).font(.caption2.monospaced())
+                              .foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+                          }
                         }
                         Spacer()
                         if client.pair?.id == host.id {
@@ -39,6 +43,7 @@ struct Pairing: View {
                         }
                       }.contentShape(Rectangle()).frame(minHeight: 68)
                     }.buttonStyle(.plain).accessibilityLabel("连接 \(host.label)")
+                      .accessibilityValue(host.relay == nil ? "仅直连" : "支持中继")
                       .accessibilityAddTraits(client.pair?.id == host.id ? .isSelected : [])
                     Button {
                       removing = host
@@ -50,13 +55,21 @@ struct Pairing: View {
                   if host.id != client.hosts.last?.id { Divider() }
                 }
               }.padding(.leading, 14).background(Color.paper, in: .rect(cornerRadius: 16))
+              if client.hosts.contains(where: { $0.relay != nil }) {
+                Label(
+                  client.online ? (client.viaRelay ? "当前通过中继连接" : "当前通过局域网直连") : "正在连接主机",
+                  systemImage: client.viaRelay ? "arrow.triangle.swap" : "network"
+                ).font(.subheadline).foregroundStyle(Color.iris)
+                Text("优先直连，离开局域网后自动尝试中继。")
+                  .font(.footnote).foregroundStyle(.secondary)
+              }
               Text("切换主机后，原主机的任务会继续运行。").font(.footnote).foregroundStyle(.secondary)
             }
           }
           AppearancePicker(appearance: $appearance)
           VStack(spacing: 8) {
             if !client.hosts.isEmpty { Text("添加主机").font(.headline) }
-            Text("在 Mac 上打开配对码，用手机扫码连接。\n两台设备需要在同一局域网或 VPN 内。")
+            Text("在 Mac 上打开配对码，用手机扫码连接。\n未启用中继时，请连接同一局域网。")
               .foregroundStyle(.secondary).font(.subheadline).multilineTextAlignment(.center)
               .lineSpacing(4)
           }

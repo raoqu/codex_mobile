@@ -60,7 +60,10 @@ else
   fi
   openssl dgst -sha256 -verify scripts/release.pub -signature dist/SHA256SUMS.sig dist/SHA256SUMS
   (cd dist && shasum -a 256 -c SHA256SUMS >/dev/null)
-  if [[ "$mode" = relay ]]; then exec scripts/relay.sh; fi
+  if [[ "$mode" = relay ]]; then
+    if [[ -n "${RELAY_URL:-}" ]]; then exec scripts/public-relay.sh; fi
+    exec scripts/relay.sh
+  fi
   [[ "$mode" = local ]] || exit 2
   scripts/sign.sh device dist/iphoneos/CodexMobile.app
   scripts/sign.sh device dist/iphonesimulator/CodexMobile.app

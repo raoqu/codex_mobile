@@ -11,7 +11,7 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.5、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.6、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
 
 Apple Development 团队 4KWT6HL672，叶证书 SHA-1 为 F819C0842C0FAC385565783C2CE60FB902D8F241。主机标识 cc.raoqu.codex-mobile.host，iOS 标识 cc.raoqu.codex-mobile。主机和模拟器包通过 scripts/sign.sh 使用钥匙串固定签名，真机包由 Xcode 开发签名后校验同一证书。预期要求在 scripts/host.req 与 scripts/sign.sh。证书更换需要同步更新、重新验证固定安装位置和权限。未验证所有系统权限在升级后的延续性。
 
@@ -108,9 +108,26 @@ ls "$D/releases"
 
 常规升级重复验证、提交、构建和部署。主机健康检查会核实配对指纹、提交、认证与 SSE。切换或探测失败时恢复上一个版本及服务定义。首次安装失败时没有旧版。回滚不重写任务数据。手机回滚需要将之前留存的已签名 .app 通过 `xcrun devicectl device install app --device <ID> <旧版.app>` 安装。分发后也可独立运行 host，先执行 `host add 分组 名称 /绝对项目目录`，然后用 `MOBILE_LISTEN=0.0.0.0:8765 host` 启动，使用分发包里的 qr.swift 生成二维码。
 
-## 可选中继
+## 公网中继
 
-本次采用直连。只有手机可访问中继、且中继能连接 Mac 时，以下流程才有必要。SSH 目标默认 root@10.6.0.1，可通过 DEPLOY_HOST、DEPLOY_ROOT、RELAY_IP、DEPLOY_PORT 和 RELAY_TARGET 覆盖。需要预先验证 SSH 主机密钥及批处理登录，Linux x86_64 或 aarch64、systemd、OpenSSL、ss 和 coreutils。保持端口位于可信私网。中继不存储密钥、不终止 TLS。
+手机只需普通网络。服务器需要能够访问各台 Mac 的私网地址，公网域名指向该服务器，现有 Caddy 在 443 端口提供 HTTPS。脚本集成默认 CADDY_DIR=/www/server 下的 caddy、Caddyfile 和 conf/*.caddy，要求管理接口在 127.0.0.1:2019。使用支持 LoadCredential 的 systemd 和 Python 3。使用已核实密钥的 SSH 连接。以下域名和主机地址为示例。
+
+```bash
+export MOBILE_RELAY=wss://codex-mobile.example.com/v1/tunnel
+IOS_DEVICE_ID=<设备ID> ./deploy.sh
+# 安装另一台 Mac 时，在目标机 ./deploy.sh host 前也设置同一个 MOBILE_RELAY。
+RELAY_URL="$MOBILE_RELAY" RELAY_ROUTES="local=10.6.0.10:8765 notebook=10.6.0.22:8765" ./deploy.sh relay
+```
+
+local 指发布机，其他名称为 SSH 别名。RELAY_ROUTES 每次传完整列表。发布机分别在目标 Mac 上运行 host relay-verifier，仅向服务端传递验证摘要和私网地址。服务端验签后切换 /opt/codex-mobile/current，启动 codex-mobile-relay.service，监听 127.0.0.1:8766。Caddy 脚本仅管理 conf/codex-mobile.caddy，检查运行配置与磁盘配置一致，确认除该站点之外的路由保持一致。首次等待证书签发后检查公开入口对未授权访问返回 401，再由每台 Mac 经 WSS 校验原始指纹、提交和 SSE。探测失败时恢复原版本，首次部署失败则撤销新服务和新增站点。私网直连仍可用。
+
+升级 Mac 时缺省沿用同一身份原有的中继地址。显式传入空的 MOBILE_RELAY 可取消该配置。手机升级后在局域网内启动一次，旧条目会自动学习地址。无需更换钥匙串条目或重新导入配对。新配对码同时提供直连和中继地址。用 devicectl 启动应用时可附加 --verify-relays，强制只读检查已保存在钥匙串的公网线路。应用在 Library/Caches/codex-relay-check.json 中只记录时间、配对数、检查数与成功数。
+
+手动回滚服务可按下节切换旧版。需要完全下线时，先关闭主机上的中继配置，再用 systemctl disable --now codex-mobile-relay 停止服务，在 CADDY_DIR 中执行 `python3 /opt/codex-mobile/current/relay-site.py codex-mobile.example.com disable` 移除对应站点。公网模式与下述旧式内网中继默认使用相同的服务名和安装目录，不能同时部署。
+
+## 可选的私网 TCP 中继
+
+仅用于手机可访问私网中继的场景。保留 RELAY_URL 为空。SSH 目标默认 root@10.6.0.1，可通过 DEPLOY_HOST、DEPLOY_ROOT、RELAY_IP、DEPLOY_PORT 和 RELAY_TARGET 覆盖。需要预先验证 SSH 主机密钥及批处理登录，Linux x86_64 或 aarch64、systemd、OpenSSL、ss 和 coreutils。保持端口位于可信私网。中继不存储密钥、不终止 TLS。
 
 ```bash
 RELAY_TARGET=10.6.0.14:8765 ./deploy.sh relay
