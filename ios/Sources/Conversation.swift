@@ -471,7 +471,7 @@ struct TurnView: View {
         Spacer(minLength: 30)
         VStack(alignment: .leading, spacing: 6) {
           SentAttachments(job: job, files: job.attachments)
-          PromptText(job: job, text: job.prompt)
+          PromptText(job: job)
         }.padding(.horizontal, 15).padding(.vertical, 11)
           .background(Color.prompt, in: .rect(cornerRadius: 18))
       }
@@ -599,7 +599,7 @@ struct Output: View {
     case "steer":
       SentAttachments(job: job, files: item.attachments)
       Label {
-        PromptText(job: job, text: item.text, prefix: "引导 · ")
+        PromptText(job: job, steer: item)
       } icon: {
         Image(systemName: "arrow.turn.down.right")
       }.font(.callout).foregroundStyle(Color.iris)
@@ -641,7 +641,7 @@ private struct CachedReplay: View {
             LazyVStack(alignment: .leading, spacing: 16) {
               VStack(alignment: .leading, spacing: 6) {
                 SentAttachments(job: job, files: job.attachments)
-                PromptText(job: job, text: job.prompt)
+                PromptText(job: job)
               }.padding(14).background(Color.prompt, in: .rect(cornerRadius: 18))
               ForEach(OutputGroup.split(items.prefix(step))) { group in
                 GroupedOutput(job: job, group: group)

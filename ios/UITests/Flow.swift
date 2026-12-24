@@ -251,7 +251,20 @@ final class Flow: XCTestCase {
       .firstMatch
     XCTAssertTrue(row.waitForExistence(timeout: 8))
     row.tap()
-    XCTAssertTrue(app.staticTexts["Earlier question"].waitForExistence(timeout: 8))
+    func checkImagePrompt() {
+      XCTAssertTrue(app.staticTexts["Earlier question"].firstMatch.waitForExistence(timeout: 8))
+      for name in ["成品 图.png", "参考图.PNG"] {
+        XCTAssertTrue(app.buttons["查看 " + name].firstMatch.exists)
+        XCTAssertFalse(app.staticTexts[name].firstMatch.exists)
+      }
+      XCTAssertFalse(
+        app.staticTexts.matching(
+          NSPredicate(
+            format: "label CONTAINS 'Image attachment:' OR label CONTAINS 'Files mentioned'")
+        ).firstMatch.exists)
+    }
+    checkImagePrompt()
+    capture("desktop-image-prompt")
     XCTAssertTrue(app.staticTexts["Earlier answer"].waitForExistence(timeout: 8))
     XCTAssertFalse(app.staticTexts["Earlier progress"].exists)
     app.buttons["回放缓存"].firstMatch.tap()
@@ -259,6 +272,7 @@ final class Flow: XCTestCase {
     XCTAssertTrue(playback.waitForExistence(timeout: 5))
     app.buttons["暂停"].firstMatch.tap()
     XCTAssertTrue(app.buttons["继续播放"].waitForExistence(timeout: 4))
+    checkImagePrompt()
     app.buttons["继续播放"].tap()
     XCTAssertTrue(app.staticTexts["Earlier progress"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["重播"].waitForExistence(timeout: 12))

@@ -90,11 +90,15 @@ struct SentAttachments: View {
 // from a real attachment or a file link in the assistant's response.
 struct PromptText: View {
   let job: Job
-  let text: String
-  var prefix = ""
+  var steer: Item?
 
   var body: some View {
-    if job.id.hasPrefix("desktop-"), let prompt = DesktopPrompt(text) {
+    let text = steer?.text ?? job.prompt
+    let prefix = steer == nil ? "" : "引导 · "
+    let attachments = steer == nil ? job.attachments : steer?.attachments
+    if job.id.hasPrefix("desktop-"),
+      let prompt = DesktopPrompt(text, imageCount: attachments?.filter(\.image).count ?? 0)
+    {
       VStack(alignment: .leading, spacing: 8) {
         ForEach(prompt.files.indices, id: \.self) { index in
           let path = prompt.files[index]

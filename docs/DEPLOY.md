@@ -11,7 +11,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.28、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.28.1、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.28.1（iOS 构建号 31）修复桌面图片附件的文件路径和英文说明混入请求正文的问题。用 `./deploy.sh ios` 更新客户端，重开已有会话即可，无需重发、重新配对或更新主机和中继。
+
+`./dev.sh check` 中的 scripts/markdown-check.swift 检查多图、混合附件、缺失图片、异常标记和正文保留。模拟器 testDesktopHistory 使用两张合成图片检查会话和回放，testInlineCitations 检查普通文件标签和引用。
 
 1.28（iOS 构建号 30）识别 Codex 文件引用、桌面提问中的附件模板和简单公式上下标。先用 `./deploy.sh ios` 更新客户端，重开旧会话即可查看排版。等任务和队列清空后用 `./deploy.sh host` 更新 Mac，文件引用的预览和下载需要主机同步升级。无需迁移历史、重新配对或更新中继。
 
