@@ -38,18 +38,52 @@ start_agent(){
   echo "$result" >&2
   return 1
 }
+check_host_target(){
+  if [[ -L "$root/host" || ( -e "$root/host" && ! -f "$root/host" ) ]]; then
+    echo "主机安装路径已被占用" >&2
+    return 1
+  fi
+  if [[ -e "$root/host" ]]; then
+    codesign --verify --strict -R scripts/host.req "$root/host" || return 1
+  fi
+  [[ -f "$root/state.json" ]] || return 0
+  python3 - "$root/state.json" <<'PY'
+import json,sys
+if any(j['status'] in ('running','queued','steering') for j in json.load(open(sys.argv[1])).get('jobs') or []):raise SystemExit('主机仍有任务，请等待队列结束后再升级')
+PY
+}
+# macOS attributes folder consent to the resolved executable path. Keep
+# release archives immutable and replace a verified copy at one real path.
+activate_release(){
+  local source="$root/$1" staging
+  staging=$(mktemp "$root/.host.XXXXXX") || return 1
+  if ! install -m 755 "$source/host" "$staging" ||
+     ! codesign --verify --strict -R scripts/host.req "$staging" ||
+     ! cmp -s "$source/host" "$staging" ||
+     ! mv -f "$staging" "$root/host"; then
+    rm -f "$staging"
+    return 1
+  fi
+  ln -sfn "$1" "$root/current" || return 1
+  cp "$source/service.plist" "$plist" || return 1
+}
+probe_agent(){
+  local address bind
+  address=$(plutil -extract EnvironmentVariables.MOBILE_LISTEN raw -o - "$plist") || return 1
+  bind="${address%:*}"
+  if [[ "$bind" = 0.0.0.0 ]]; then bind=127.0.0.1; fi
+  MOBILE_HOME="$root" "$root/host" probe "$bind:${address##*:}" "$1" || return 1
+  launchctl print "$domain/$label" | grep 'state = running'
+}
 if [[ "$mode" = rollback ]]; then
   old="${2:?请指定 release ID}"
   [[ "$old" =~ ^[a-f0-9]{40}-[0-9]+$ && -f "$root/releases/$old/host" ]] || exit 2
   codesign --verify --strict -R scripts/host.req "$root/releases/$old/host"
+  check_host_target
   stop_agent
-  ln -sfn "releases/$old" "$root/current"
-  cp "$root/current/service.plist" "$plist"
+  activate_release "releases/$old"
   start_agent
-  address=$(plutil -extract EnvironmentVariables.MOBILE_LISTEN raw -o - "$plist")
-  bind="${address%:*}"
-  if [[ "$bind" = 0.0.0.0 ]]; then bind=127.0.0.1; fi
-  MOBILE_HOME="$root" dist/macos-arm64/host probe "$bind:${address##*:}" "${old%-*}"
+  probe_agent "${old%-*}"
   exit
 fi
 if [[ "$mode" = host ]]; then
@@ -113,6 +147,7 @@ HOST_NODE=/usr/bin
 if [[ -n "$node" ]]; then HOST_NODE=$(dirname "$(realpath "$node")"); fi
 export HOST_CODEX HOST_NODE
 if [[ "$mode" = local ]]; then export MOBILE_BOOTSTRAP_ROOT="$(pwd -P)"; fi
+check_host_target
 releaseID="$commit-$(date +%s)"
 release="$root/releases/$releaseID"
 mkdir -p "$release" "$HOME/Library/LaunchAgents"
@@ -137,17 +172,12 @@ env["MOBILE_SANDBOX"]=sandbox
 print("移动任务权限",sandbox)
 for key in ("MOBILE_INBOX","MOBILE_DESKTOP_BIN","CODEX_HOME","MOBILE_BOOTSTRAP_ROOT"):
     if os.getenv(key): env[key]=os.environ[key]
-with open(dest,'wb') as f:plistlib.dump(dict(Label=label,ProgramArguments=[root+"/current/host"],RunAtLoad=True,KeepAlive=True,EnvironmentVariables=env,StandardErrorPath=root+"/host.log",ThrottleInterval=10),f)
+with open(dest,'wb') as f:plistlib.dump(dict(Label=label,ProgramArguments=[root+"/host"],RunAtLoad=True,KeepAlive=True,EnvironmentVariables=env,StandardErrorPath=root+"/host.log",ThrottleInterval=10),f)
 PY
 plutil -lint "$release/service.plist"
 export MOBILE_HOME="$root"
 previous=$(readlink "$root/current" || true)
-if [[ -f "$root/state.json" ]];then
-  python3 - "$root/state.json" <<'PY'
-import json,sys
-if any(j['status'] in ('running','queued') for j in json.load(open(sys.argv[1])).get('jobs') or []):raise SystemExit('主机仍有任务，请等待队列结束后再升级')
-PY
-elif [[ "$mode" = local && "${MOBILE_DESKTOP:-1}" != 1 ]]; then
+if [[ ! -f "$root/state.json" && "$mode" = local && "${MOBILE_DESKTOP:-1}" != 1 ]]; then
   "$release/host" add 移动应用 codex-mobile "$PWD"
 fi
 "$release/host" pair "https://$pairAddress:$port"
@@ -156,23 +186,22 @@ restore(){
   trap - ERR
   stop_agent
   if [[ -n "$previous" ]];then
-    ln -sfn "$previous" "$root/current"
-    cp "$root/current/service.plist" "$plist"
+    activate_release "$previous"
     start_agent
-    echo "已切回 ${previous}，请复核旧版健康状态" >&2
+    probe_agent "$(cat "$root/current/COMMIT")"
+    echo "已切回 ${previous}，旧版健康检查通过" >&2
   else
     rm -f "$plist" "$root/current"
     echo "首次发布失败，无旧版可恢复" >&2
   fi
   exit 1
 }
+check_host_target
 trap restore ERR
 stop_agent
-ln -sfn "releases/$releaseID" "$root/current"
-cp "$release/service.plist" "$plist"
+activate_release "releases/$releaseID"
 start_agent
-"$root/current/host" probe "$bind:$port" "$commit"
-launchctl print "$domain/$label" | grep 'state = running'
+probe_agent "$commit"
 trap - ERR
 echo "主机 $releaseID 已启动。私密配对码 $root/pair.png"
 if [[ "$mode" = host ]]; then exit 0; fi

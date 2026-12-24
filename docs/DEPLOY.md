@@ -11,7 +11,13 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.29、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.30、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.30（iOS 构建号 33）同时更新 Mac 主机和 iOS。仅升级 iOS 无法让 1.28 之前的主机提供 Codex 文件引用。部署后可直接重开历史消息，无需重跑原任务或更新中继。新版主机将「下载」「文稿」「桌面」的目录访问等待与 Codex 启动分开计时。手机提示等待时，请在 Mac 上核对 host 的访问请求。允许后任务继续，点「停止」可取消等待。文件接收失败时授权后点「重试」。
+
+升级时登录服务改为运行安装根目录下的实际文件 `host`。旧版的 `current/host` 经符号链接解析后每次升级都对应不同路径。首次切换或回滚到旧版本时 macOS 可能再次询问权限。若曾拒绝，可在「系统设置」→「隐私与安全性」→「文件与文件夹」中检查 host 的对应目录。部署脚本不修改系统隐私授权。
+
+`./dev.sh check` 中 TestFolderAccess、TestFolderConsentBeforeStartup 覆盖等待、拒绝、停止和授权后只提交一次，TestDesktopPDFCitation 检查旧桌面消息、中文路径和权限错误。模拟器 testInlineCitations 使用合成 PDF 检查下载、预览和导出入口。
 
 1.29（iOS 构建号 32）重开时恢复上次选择的主机和项目组，切回其他主机时也恢复该主机的筛选。升级后沿用已保存的主机，项目组从首次选择起记忆。只需用 `./deploy.sh ios` 更新客户端，无需重新配对或更新主机和中继。模拟器 testHostSwitch 检查两台主机的筛选、重启和改回「全部」，testTabsAndGroups 检查空组的恢复。
 
@@ -128,7 +134,7 @@ IOS_DEVICE_ID=<已配对的设备ID> ./deploy.sh
 open "$HOME/Library/Application Support/codex-mobile/pair.png"
 ```
 
-Mac 安装根目录为 ~/Library/Application Support/codex-mobile，版本目录 releases/提交-时间戳，固定入口 current/host。以当前用户通过 ~/Library/LaunchAgents/cc.raoqu.codex-mobile.host.plist 启动。部署会记录 codex 与 node 的实际位置，升级 Node 后可重新部署。主机默认监听 0.0.0.0:8765，仅接受私网及回环。MOBILE_LISTEN 可指定固定 IPv4 地址和端口。开启桌面同步时直接展示桌面项目。旧版部署自动注册的「移动应用 / codex-mobile」在匹配原安装目录、没有会话且未自定义分组时隐藏，保留原记录。工作区搬迁后，已隐藏的空记录保持隐藏。首次以 MOBILE_DESKTOP=0 独立运行时仍注册当前工程。首次访问受 macOS 保护的项目目录时系统可能询问权限。日志为 host.log，数据为 state.json，认证为 identity.json。MOBILE_INBOX 默认未开启。
+Mac 安装根目录为 ~/Library/Application Support/codex-mobile，版本目录 releases/提交-时间戳，current 指向当前版本目录。部署时把签名主机复制到同一文件系统的临时文件，验签并与版本目录中的文件逐字节比较后，原子替换固定启动文件 host。回滚时同步恢复该文件、版本指针及相应的服务定义。以当前用户通过 ~/Library/LaunchAgents/cc.raoqu.codex-mobile.host.plist 启动。部署会记录 codex 与 node 的实际位置，升级 Node 后可重新部署。主机默认监听 0.0.0.0:8765，仅接受私网及回环。MOBILE_LISTEN 可指定固定 IPv4 地址和端口。开启桌面同步时直接展示桌面项目。旧版部署自动注册的「移动应用 / codex-mobile」在匹配原安装目录、没有会话且未自定义分组时隐藏，保留原记录。工作区搬迁后，已隐藏的空记录保持隐藏。首次以 MOBILE_DESKTOP=0 独立运行时仍注册当前工程。首次访问受 macOS 保护的项目目录时系统可能询问权限。日志为 host.log，数据为 state.json，认证为 identity.json。MOBILE_INBOX 默认未开启。
 
 手机打开 Codex Mobile，允许局域网和相机，扫描 Mac 上的 pair.png。也可将同目录的 pair.json 仅通过可信通道粘贴进手机。模拟器自动使用回环地址。配对地址优先使用 PAIR_ADDRESS，默认取 IPv4 默认路由的网卡地址，再回退到 en0。MOBILE_HOST_NAME 默认取 LocalHostName。地址变动或改用 VPN 时用以下命令重新生成配对码。不会更换原有身份。
 
@@ -193,6 +199,8 @@ launchctl bootout "gui/$(id -u)/$L"
 "$D/current/host" add 工作 订单系统 "$HOME/Projects/orders"
 launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/$L.plist"
 launchctl print "gui/$(id -u)/$L"
+codesign --verify --strict -R scripts/host.req "$D/host"
+cmp "$D/host" "$D/current/host"
 "$D/current/host" probe 127.0.0.1:8765 "$("$D/current/host" version)"
 ls "$D/releases"
 ./deploy.sh rollback <旧的版本目录名>

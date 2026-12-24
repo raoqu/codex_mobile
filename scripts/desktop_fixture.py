@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import zipfile
 
 home = Path(os.environ["MOBILE_HOME"]) / "desktop"
@@ -93,6 +94,9 @@ with sqlite3.connect(home / "thread_history_1.sqlite") as db:
     db.execute("UPDATE thread_turns SET rollout_ordinal=2 WHERE thread_id='busy-b'")
     db.execute("UPDATE thread_history_projection_state SET next_rollout_ordinal=3 WHERE thread_id='busy-b'")
     db.execute("INSERT INTO thread_turns VALUES('busy-b','inline',1,1699999997,'completed','u','a',1699999998)")
+    pdf = project / "output/pdf/课程-中文译本.pdf"
+    pdf.parent.mkdir(parents=True)
+    subprocess.run(["sips", "-s", "format", "pdf", picture, "--out", pdf], check=True)
     translated = project / "示例-中文译本.txt"
     translated.write_text("这是译本的正文。")
     notes = project / "校对 记录#1.txt"
@@ -103,6 +107,7 @@ with sqlite3.connect(home / "thread_history_1.sqlite") as db:
                "## My request:\n请将这份 PDF 翻译成中文。"}]}
     message = {"phase": "final_answer", "text":
                "已完成中文翻译，共 **14 讲**。\n\n"
+               f':codex-file-citation{{path="{pdf}" purpose="output"}}\n\n'
                f':codex-file-citation{{path="{translated}" purpose="output"}}\n\n'
                f'另见 :codex-file-citation{{path="{notes}" purpose="output"}}。\n\n'
                "- 保留原文章节结构和插图。\n- 公式 \\(W_i=1\\) 已核对。"}

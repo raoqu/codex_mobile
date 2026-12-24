@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 
 struct ChatFile: Identifiable, Equatable {
   let chat, job, ref, name: String
+  let hasCitation: Bool
   var id: String { ref }
   var type: UTType { UTType(filenameExtension: (name as NSString).pathExtension) ?? .data }
   var symbol: String { Self.symbol(for: name) }
@@ -28,6 +29,7 @@ struct ChatFile: Identifiable, Equatable {
     chat = job.chat
     ref = key
     name = attachment.name
+    hasCitation = false
   }
 
   init?(job: Job, url: URL) {
@@ -39,6 +41,7 @@ struct ChatFile: Identifiable, Equatable {
     self.job = job.id
     chat = job.chat
     let path = url.path(percentEncoded: false)
+    hasCitation = url.fragment == "codex-file-citation"
     ref = SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined()
     name = url.lastPathComponent.replacingOccurrences(
       of: #":[0-9]+(:[0-9]+)?$"#, with: "", options: .regularExpression)
@@ -142,6 +145,7 @@ struct FileViewer: View {
   @State private var received: ReceivedFile?
   @State private var failure: String?
   @State private var attempt = 0
+  @State private var showPermissionHint = false
   @State private var exporting = false
   @State private var saving = false
   @State private var saved = false
@@ -187,7 +191,18 @@ struct FileViewer: View {
             Button("重试") { attempt += 1 }
           }
         } else {
-          ProgressView("正在从 Mac 接收文件…")
+          VStack(spacing: 12) {
+            ProgressView("正在从 Mac 接收文件…")
+            if showPermissionHint {
+              Text("如果 Mac 弹出文件夹访问请求，请在 Mac 上允许 host 读取该文件夹。")
+                .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
+          }.padding()
+            .task {
+              showPermissionHint = false
+              try? await Task.sleep(for: .seconds(3))
+              if !Task.isCancelled { showPermissionHint = true }
+            }
         }
       }
       .navigationTitle(received?.url.lastPathComponent ?? file.name)

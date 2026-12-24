@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"html"
 	"image"
@@ -265,7 +266,10 @@ func openUnder(root, rel string, projectOutput bool) (*os.File, error) {
 		}
 		part = filepath.Join(part, component)
 		info, err := dir.Lstat(part)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
 			return nil, os.ErrPermission
 		}
 		// Old replies link to the iPhone app bundle. Only offer its packaged
@@ -390,6 +394,7 @@ func thumbnail(w http.ResponseWriter, r *http.Request, src io.ReadSeeker, size i
 func (s *Store) download(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Codex-Mobile-File-Citations", "1")
 	q := r.URL.Query()
 	ref := q.Get("ref")
 	if ref == "" || len(ref) > 80 || q.Get("job") == "" || q.Get("chat") == "" {
@@ -406,6 +411,13 @@ func (s *Store) download(w http.ResponseWriter, r *http.Request) {
 		}
 	} else if f.path != "" {
 		file, n, err := s.openFile(f, root)
+		// Report actual filesystem denials, never policy rejections or
+		// references that failed membership checks.
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) && errors.Is(pathErr, os.ErrPermission) {
+			http.Error(w, "Mac 未允许读取文件", http.StatusForbidden)
+			return
+		}
 		if err == nil {
 			defer file.Close()
 			f.name = filepath.Base(file.Name())

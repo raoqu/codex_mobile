@@ -80,7 +80,9 @@ enum InlineSyntax {
     else { return nil }
     let name = (plain as NSString).lastPathComponent
     let label = name.map { "[]*_~<>|&".contains($0) ? "\\" + String($0) : String($0) }.joined()
-    return "[\(label)](<\(destination)>)"
+    // A local-only fragment distinguishes citations on older hosts.
+    // ChatFile hashes only the path, including any escaped literal "#".
+    return "[\(label)](<\(destination)#codex-file-citation>)"
   }
 
   private static let subscriptMap = Dictionary(

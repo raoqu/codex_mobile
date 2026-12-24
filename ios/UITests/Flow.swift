@@ -223,6 +223,20 @@ final class Flow: XCTestCase {
         NSPredicate(
           format: "label CONTAINS 'codex-file-citation' OR label CONTAINS 'Files mentioned'")
       ).firstMatch.exists)
+    let pdf = app.buttons["课程-中文译本.pdf"].firstMatch
+    XCTAssertTrue(pdf.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    pdf.tap()
+    XCTAssertTrue(app.buttons["存储到文件"].firstMatch.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.navigationBars["课程-中文译本.pdf"].exists)
+    XCTAssertTrue(app.buttons["分享或用其他应用打开"].firstMatch.exists)
+    XCTAssertFalse(app.staticTexts["已接收文件"].firstMatch.exists)
+    // Wait for the actual Quick Look page, not just the download controls.
+    let page = app.buttons.matching(
+      NSPredicate(format: "value CONTAINS '1/1' OR value CONTAINS '1 of 1'")
+    ).firstMatch
+    XCTAssertTrue(page.waitForExistence(timeout: 8))
+    capture("citation-pdf")
+    app.buttons["完成"].firstMatch.tap()
     file.tap()
     XCTAssertTrue(app.staticTexts["这是译本的正文。"].waitForExistence(timeout: 8))
     XCTAssertTrue(app.buttons["存储到文件"].firstMatch.exists)

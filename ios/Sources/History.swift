@@ -209,6 +209,7 @@ struct Job: Codable, Identifiable, Equatable {
   let created: Double
   let turn, error: String?
   var summary: String?
+  var waitingForFolder: String?
   let writerRetries: Int?
   var items: [Item]?
   let attachments: [Attachment]?

@@ -49,7 +49,7 @@ type event struct {
 func input(text string) []object { return []object{{"type": "text", "text": text}} }
 
 func initializeParams(experimental bool) object {
-	params := object{"clientInfo": object{"name": "codex_mobile", "title": "Codex Mobile", "version": "1.28.0"}}
+	params := object{"clientInfo": object{"name": "codex_mobile", "title": "Codex Mobile", "version": "1.30.0"}}
 	if experimental {
 		params["capabilities"] = object{"experimentalApi": true}
 	}
@@ -85,6 +85,12 @@ func writerConflict(thread, message string) bool {
 
 // Each job owns its transport. Durable context lives in Codex's thread store.
 func codex(ctx context.Context, s *Store, r *run) error {
+	if folder := protectedFolder(r.path); folder != "" {
+		if err := s.awaitFolder(ctx, r, folder, time.Second, 15*time.Minute); err != nil {
+			return err
+		}
+	}
+	// Recheck the desktop writer after any wait for macOS permission.
 	bin := cliPath()
 	if r.desktop != nil {
 		bin = r.desktop.bin
@@ -153,7 +159,10 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 	if s.fullAccess {
 		mode, expected = "danger-full-access", "dangerFullAccess"
 	}
-	timer := time.NewTimer(90 * time.Second)
+	const startupTimeout = 90 * time.Second
+	timer := time.NewTimer(startupTimeout)
+	stage := "初始化"
+	submitted := false
 	defer timer.Stop()
 	pending := map[string]control{}
 	requests := inputRequests{}
@@ -163,7 +172,10 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-timer.C:
-			return errors.New("Codex 未在 90 秒内开始任务，请检查主机登录和配置")
+			if submitted {
+				return errors.New("Codex 在 90 秒内未确认任务。消息可能已送达，请先核对会话，避免重复执行。")
+			}
+			return fmt.Errorf("Codex %s超时（90 秒），任务未发送。请检查 Mac 上的权限提示和 Codex 状态。", stage)
 		case c := <-r.commands:
 			if c.op == "answer" {
 				if err := requests.answer(s, j, c, enc); err != nil {
@@ -295,7 +307,9 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 				}
 				p := object{"cwd": r.path, "approvalPolicy": "never", "sandbox": mode,
 					"config": object{"features.default_mode_request_user_input": true}}
+				timer.Reset(startupTimeout)
 				if thread == "" {
+					stage = "创建会话"
 					if r.projectID != "" {
 						p["projectId"] = r.projectID
 						p["threadSource"] = "user"
@@ -308,6 +322,7 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 					if r.desktop != nil {
 						p["excludeTurns"] = true
 					}
+					stage = "恢复会话"
 					resuming = true
 					e = send(2, "thread/resume", p)
 				}
@@ -325,6 +340,8 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 				}
 				thread = native.ID
 				if r.thread == "" && r.projectID != "" && !j.StartsChat {
+					stage = "设置会话标题"
+					timer.Reset(startupTimeout)
 					// Only legacy drafts have an explicit user-supplied title.
 					if e = send(4, "thread/name/set", object{"threadId": thread, "name": r.title}); e != nil {
 						return e
@@ -337,6 +354,8 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 				s.chat(j.Chat).Thread = thread
 				s.commit()
 				s.Unlock()
+				submitted = true
+				timer.Reset(startupTimeout)
 				p := object{"threadId": thread}
 				if j.Compact {
 					e = send(3, "thread/compact/start", p)

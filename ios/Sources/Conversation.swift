@@ -331,6 +331,11 @@ struct Conversation: View {
             } label: {
               Label("待回复", systemImage: "questionmark.bubble.fill").font(.footnote.bold())
             }
+          } else if let folder = r.waitingForFolder {
+            Label(
+              "请在 Mac 上允许 host 访问「\(folder)」文件夹，授权后自动继续", systemImage: "folder.badge.questionmark"
+            )
+            .font(.footnote).fixedSize(horizontal: false, vertical: true)
           } else {
             ProgressView().controlSize(.small)
             Text(r.compact ? "压缩中" : (r.turn == nil ? "恢复会话中" : "执行中")).font(
@@ -341,7 +346,7 @@ struct Conversation: View {
             client.act("stop", chat: chat.id, job: r.id)
           } label: {
             Label("停止", systemImage: "stop.fill").font(.caption.bold())
-          }.disabled(!current || r.turn == nil).tint(Color.errorText)
+          }.disabled(!current || (r.turn == nil && r.waitingForFolder == nil)).tint(Color.errorText)
         }.padding(.horizontal, 6)
       }
       if !waiting.isEmpty {

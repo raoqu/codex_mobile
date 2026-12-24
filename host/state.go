@@ -65,6 +65,7 @@ type Item struct {
 }
 type Job struct {
 	Attachments   []Attachment `json:"attachments,omitempty"`
+	FolderWait    string       `json:"waitingForFolder,omitempty"`
 	WriterRetries int          `json:"writerRetries,omitempty"`
 	retryAt       time.Time
 	signature     string
@@ -123,16 +124,18 @@ type run struct {
 	job              *Job
 	path, thread     string
 	projectID, title string
+	stopWaiting      context.CancelCauseFunc
 	commands         chan control
 	done             chan struct{}
 }
 type engine func(context.Context, *Store, *run) error
 type Store struct {
-	relay      string
-	fullAccess bool // launch-time Mac policy, never accepted from the mobile API
-	started    bool
-	desktop    *desktop
-	syncIssue  string
+	folderChecks sync.Map // project directory -> *folderCheck
+	relay        string
+	fullAccess   bool // launch-time Mac policy, never accepted from the mobile API
+	started      bool
+	desktop      *desktop
+	syncIssue    string
 	sync.Mutex
 	State
 	file    string
@@ -186,6 +189,7 @@ func load(ctx context.Context, path string, exec engine) (*Store, error) {
 		}
 		if j.Status == "running" {
 			j.expireQuestions()
+			j.FolderWait = ""
 			j.Status = "interrupted"
 			j.Error = "主机重启，未重放任务。请核对改动后再继续。"
 		}
@@ -506,7 +510,15 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 			}
 		case "steer", "steerQueued", "stop", "answer":
 			r := s.active[a.Chat]
-			if r == nil || r.job.ID != a.Job || r.job.Turn == "" || (a.Op != "stop" && r.job.Compact) {
+			if r == nil || r.job.ID != a.Job {
+				return "", invalid
+			}
+			if a.Op == "stop" && r.stopWaiting != nil {
+				r.stopWaiting(errStopped)
+				r.stopWaiting = nil
+				return "", nil
+			}
+			if r.job.Turn == "" || (a.Op != "stop" && r.job.Compact) {
 				return "", invalid
 			}
 			cmd := control{op: a.Op, text: a.Text, reply: make(chan error, 1)}

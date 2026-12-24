@@ -91,6 +91,7 @@ precondition(
   String(button.characters) == fileName && button.link?.path(percentEncoded: false) == path)
 precondition(reply[2].marker == "•")
 precondition(String(formula.characters) == "公式 Wᵢ=1、(Wᵢ=1) 与 xⁿ⁺¹=z₀，代码 (W_i=1)。")
+precondition(button.link?.fragment == "codex-file-citation")
 precondition(docs.rows[1].cells[0]?.link?.path(percentEncoded: false) == path)
 precondition(docs.rows[1].cells[1]?.link?.host == "example.org")
 

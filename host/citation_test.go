@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -58,5 +59,45 @@ func TestFileCitations(t *testing.T) {
 	for _, invalid := range []string{".secret", "alias", "folder/../" + name, "https://example.org" + path, "//example.org" + path} {
 		job.Summary = `:codex-file-citation{path="` + invalid + `"}`
 		check(invalid, 404)
+	}
+}
+
+func TestDesktopPDFCitation(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	root := filepath.Join(home, "Downloads")
+	path := filepath.Join(root, "output", "pdf", "课程-中文译本.pdf")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const body = "%PDF-1.5\nsynthetic transfer\n"
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := load(context.Background(), filepath.Join(t.TempDir(), "state"), nil)
+	s.Projects = []*Project{{ID: "p", Path: root}}
+	s.Chats = []*Chat{{ID: "c", Project: "p", Thread: "thread", Desktop: true}}
+	h := testDB(t, t.TempDir(), "history")
+	s.desktop = &desktop{history: h}
+	sqlExec(t, h, "CREATE TABLE thread_items(thread_id,turn_id,item_id,rollout_ordinal,item_type,item_json)")
+	sqlExec(t, h, `INSERT INTO thread_items VALUES('thread','t','a',1,'agentMessage',?)`,
+		`{"phase":"final_answer","text":"译本已完成。\n\n:codex-file-citation{path=\"`+path+`\" purpose=\"output\"}\n\n- 说明"}`)
+	get := func() *httptest.ResponseRecorder {
+		return getFile(s, "c", "desktop-t", fileHash(path), false)
+	}
+	if w := get(); w.Code != 200 || w.Header().Get("X-Codex-Mobile-File-Citations") != "1" || w.Body.String() != body {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if os.Geteuid() != 0 && get().Code != 403 {
+		t.Fatal("expected a filesystem permission error")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if get().Code != 404 {
+		t.Fatal("missing files must remain distinct from filesystem permission errors")
 	}
 }
