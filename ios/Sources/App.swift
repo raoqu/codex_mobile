@@ -22,7 +22,7 @@ struct SerialIndicator: View {
   var body: some Scene {
     WindowGroup {
       Group {
-        if client.pair == nil { Pairing() } else { Workspace().id(client.pair?.pin) }
+        if let pin = client.pair?.pin { Workspace(host: pin).id(pin) } else { Pairing() }
       }
       .environmentObject(client).tint(.iris)
       .preferredColorScheme(appearance.scheme)
@@ -51,6 +51,28 @@ enum Destination: Hashable {
 
 struct Workspace: View {
   @EnvironmentObject var client: Client
+  @State private var preferredGroups: [String]
+  private let orderKey: String
+
+  init(host: String) {
+    orderKey = "groupOrder.\(host)"
+    _preferredGroups = State(
+      initialValue: UserDefaults.standard.stringArray(forKey: orderKey) ?? [])
+  }
+
+  var body: some View {
+    let order = GroupOrder(
+      groups: client.data.groups, projectGroups: client.data.projects.map(\.group),
+      preferred: preferredGroups)
+    WorkspaceTabs(order: order) { names in
+      preferredGroups = names
+      UserDefaults.standard.set(names, forKey: orderKey)
+    }
+  }
+}
+
+private struct WorkspaceTabs: View {
+  @EnvironmentObject var client: Client
   @State private var path = [Destination]()
   @State private var tab = 0
   @State private var settings = false
@@ -62,19 +84,15 @@ struct Workspace: View {
   @State private var searchExpanded = false
   @State private var filter = ""
   @FocusState private var searching: Bool
-
-  var groups: [String] {
-    var seen = Set<String>()
-    let names = client.data.groups ?? client.data.projects.map(\.group)
-    let ordered = names.contains("置顶项目") ? ["置顶项目"] + names : names
-    return ordered.filter { seen.insert($0).inserted }
-  }
+  let order: GroupOrder
+  let saveOrder: ([String]) -> Void
+  private var groups: [String] { order.all }
 
   var body: some View {
     NavigationStack(path: $path) {
       TabView(selection: $tab) {
         projects.tag(0)
-        Statistics(groups: groups).tag(1)
+        Statistics(order: order, saveOrder: saveOrder).tag(1)
       }
       .tabViewStyle(.page(indexDisplayMode: .never))
       .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -202,7 +220,9 @@ struct Workspace: View {
       .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
       .contentShape(Rectangle())
     }
+    .menuOrder(.fixed)
     .buttonStyle(.plain).accessibilityLabel("项目组筛选").accessibilityValue(groupLabel(selectedGroup))
+    .id(groups)
   }
 
   private var projectSearch: some View {
@@ -347,6 +367,7 @@ struct Workspace: View {
         }
       }.frame(width: 44, height: 46).contentShape(Rectangle())
     }.accessibilityLabel("\(p.name) 项目菜单").accessibilityValue(p.group)
+      .menuOrder(.fixed)
       .id(groups)
   }
 
@@ -436,58 +457,89 @@ struct ChatRow: View {
 
 struct Statistics: View {
   @EnvironmentObject var client: Client
-  let groups: [String]
+  let order: GroupOrder
+  let saveOrder: ([String]) -> Void
+
   var body: some View {
     let active = client.data.chats.filter { $0.active || $0.waiting > 0 }
     let projects = Dictionary(grouping: client.data.projects, by: \.group)
     let chatsByProject = client.data.chats.reduce(into: [String: Int]()) { counts, chat in
       counts[chat.project, default: 0] += 1
     }
-    ScrollView {
-      LazyVStack(alignment: .leading, spacing: 12) {
-        Overview(groupCount: projects.count)
-        if !active.isEmpty {
-          Text("当前任务").font(.headline).padding(.top, 8)
-          VStack(spacing: 0) {
-            ForEach(active) { c in
-              ChatRow(chat: c)
-              if c.id != active.last?.id { Divider().padding(.leading, 44) }
-            }
-          }.background(Color.paper, in: .rect(cornerRadius: 17))
-        }
-        Text("项目分布").font(.headline).padding(.top, 8)
-        VStack(spacing: 18) {
-          if projects.isEmpty {
-            Text("暂无项目").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity)
-          }
-          ForEach(groups, id: \.self) { name in
-            if let members = projects[name] {
-              let count = members.count
-              let chats = members.reduce(0) { $0 + chatsByProject[$1.id, default: 0] }
-              let totals = "\(count) 个项目 · \(chats) 个会话"
-              VStack(spacing: 8) {
-                ViewThatFits(in: .horizontal) {
-                  HStack {
-                    Text(name).fontWeight(.medium).fixedSize()
-                    Spacer(minLength: 12)
-                    Text(totals).fixedSize().foregroundStyle(.secondary)
-                  }
-                  VStack(alignment: .leading, spacing: 4) {
-                    Text(name).fontWeight(.medium)
-                    Text(totals).foregroundStyle(.secondary)
-                  }.frame(maxWidth: .infinity, alignment: .leading)
-                }.font(.subheadline).monospacedDigit()
-                ProgressView(value: Double(count), total: Double(client.data.projects.count))
-                  .tint(Color.iris)
+    let canMove = order.visible.count > 1
+    List {
+      Section {
+        VStack(alignment: .leading, spacing: 12) {
+          Overview(groupCount: projects.count)
+          if !active.isEmpty {
+            Text("当前任务").font(.headline).padding(.top, 8)
+            VStack(spacing: 0) {
+              ForEach(active) { c in
+                ChatRow(chat: c)
+                if c.id != active.last?.id { Divider().padding(.leading, 44) }
               }
-              .accessibilityElement(children: .ignore)
-              .accessibilityLabel(name).accessibilityValue(totals)
-              .accessibilityIdentifier("distribution-\(name)")
-            }
+            }.background(Color.paper, in: .rect(cornerRadius: 17))
           }
-        }.padding(18).background(Color.paper, in: .rect(cornerRadius: 17))
-      }.padding(16).frame(maxWidth: 720)
-    }.refreshable { await client.refresh() }
+        }
+        .environment(\.editMode, .constant(.inactive))
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.clear)
+      }
+      Section {
+        if projects.isEmpty {
+          Text("暂无项目").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+            .listRowBackground(Color.paper)
+        } else {
+          ForEach(order.visible, id: \.self) { name in
+            let members = projects[name, default: []]
+            let chats = members.reduce(0) { $0 + chatsByProject[$1.id, default: 0] }
+            distribution(name, count: members.count, chats: chats)
+              .listRowBackground(Color.paper)
+              .listRowSeparator(.hidden)
+          }
+          .onMove { offsets, destination in
+            let names = order.moving(from: offsets, to: destination)
+            if names != order.all { saveOrder(names) }
+          }
+        }
+      } header: {
+        HStack {
+          Text("项目分布").font(.headline).foregroundStyle(.primary)
+          Spacer()
+          if canMove {
+            Text("拖动排序").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+          }
+        }.textCase(nil).listRowInsets(EdgeInsets())
+      }
+    }
+    .listStyle(.insetGrouped).listSectionSpacing(16)
+    .contentMargins(.top, 16, for: .scrollContent)
+    .scrollContentBackground(.hidden).frame(maxWidth: 720)
+    .environment(\.editMode, .constant(canMove ? .active : .inactive))
+    .refreshable { await client.refresh() }
+  }
+
+  private func distribution(_ name: String, count: Int, chats: Int) -> some View {
+    let totals = "\(count) 个项目 · \(chats) 个会话"
+    return VStack(spacing: 8) {
+      ViewThatFits(in: .horizontal) {
+        HStack {
+          Text(name).fontWeight(.medium).fixedSize()
+          Spacer(minLength: 12)
+          Text(totals).fixedSize().foregroundStyle(.secondary)
+        }
+        VStack(alignment: .leading, spacing: 4) {
+          Text(name).fontWeight(.medium)
+          Text(totals).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+      }.font(.subheadline).monospacedDigit()
+      ProgressView(value: Double(count), total: Double(client.data.projects.count))
+        .tint(Color.iris)
+    }
+    .padding(.vertical, 4)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(name).accessibilityValue(totals)
+    .accessibilityIdentifier("distribution-\(name)")
   }
 }
 
