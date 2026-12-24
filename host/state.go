@@ -18,6 +18,7 @@ import (
 )
 
 type Project struct {
+	nativeID    string // resolved on desktop refresh, including registered path aliases
 	SourceGroup string `json:"sourceGroup,omitempty"` // set on the wire only when a mobile choice overrides the source
 	Desktop     bool   `json:"desktop,omitempty"`
 	ReadOnly    bool   `json:"readOnly,omitempty"`
@@ -28,6 +29,9 @@ type Project struct {
 	Path        string `json:"path,omitempty"`
 	Mode        string `json:"mode"`
 }
+
+func (p *Project) linked() bool { return p.Desktop || p.nativeID != "" }
+
 type Chat struct {
 	Desktop     bool  `json:"desktop,omitempty"`
 	ReadOnly    bool  `json:"readOnly,omitempty"`
@@ -84,11 +88,12 @@ type control struct {
 	reply    chan error
 }
 type run struct {
-	desktop      *desktop
-	job          *Job
-	path, thread string
-	commands     chan control
-	done         chan struct{}
+	desktop          *desktop
+	job              *Job
+	path, thread     string
+	projectID, title string
+	commands         chan control
+	done             chan struct{}
 }
 type engine func(context.Context, *Store, *run) error
 type Store struct {
@@ -235,7 +240,7 @@ func (s *Store) schedule() {
 			s.commit()
 			continue
 		}
-		if (c.Desktop || p.Desktop) && (s.desktop == nil || s.syncIssue != "") {
+		if (c.Desktop || p.linked()) && (s.desktop == nil || s.syncIssue != "") {
 			blocked = append(blocked, c)
 			continue
 		}
@@ -258,8 +263,9 @@ func (s *Store) schedule() {
 		}
 		j.Status = "running"
 		r := &run{job: j, path: p.Path, thread: c.Thread, commands: make(chan control), done: make(chan struct{})}
-		if c.Desktop || p.Desktop {
+		if c.Desktop || p.linked() {
 			r.desktop = s.desktop
+			r.projectID, r.title = p.nativeID, c.Title
 		}
 		s.active[c.ID] = r
 		s.commit()
@@ -319,7 +325,7 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 	var id string
 	switch a.Op {
 	case "new":
-		if p != nil && (p.ReadOnly || p.Hidden || p.Desktop && (s.desktop == nil || s.syncIssue != "")) {
+		if p != nil && (p.ReadOnly || p.Hidden || p.linked() && (s.desktop == nil || s.syncIssue != "")) {
 			return "", errors.New("桌面项目不可用")
 		}
 		if p == nil || a.Text == "" || len(a.Text) > 256 {
@@ -351,7 +357,7 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 			c.Mode = a.Text
 		case "enqueue", "compact":
 			project := s.project(c.Project)
-			if c.ReadOnly || project == nil || project.ReadOnly || project.Hidden || (c.Desktop || project.Desktop) && (s.desktop == nil || s.syncIssue != "") {
+			if c.ReadOnly || project == nil || project.ReadOnly || project.Hidden || (c.Desktop || project.linked()) && (s.desktop == nil || s.syncIssue != "") {
 				return "", errors.New("桌面会话当前仅供查看")
 			}
 			if c.Desktop && c.Busy && s.active[c.ID] == nil {

@@ -18,7 +18,7 @@ type message struct {
 	Method string
 	Params json.RawMessage
 	Result struct {
-		Thread struct{ ID string }
+		Thread struct{ ID, ProjectID string }
 		Turn   turn
 		TurnID string
 	}
@@ -113,7 +113,11 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 	}
 	messages := make(chan message, 64)
 	go readRPC(ctx, out, messages)
-	if e = send(1, "initialize", object{"clientInfo": object{"name": "codex_mobile", "title": "Codex Mobile", "version": "1.0.0"}}); e != nil {
+	initParams := object{"clientInfo": object{"name": "codex_mobile", "title": "Codex Mobile", "version": "1.5.0"}}
+	if r.projectID != "" {
+		initParams["capabilities"] = object{"experimentalApi": true}
+	}
+	if e = send(1, "initialize", initParams); e != nil {
 		return e
 	}
 	j := r.job
@@ -121,7 +125,7 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 	timer := time.NewTimer(90 * time.Second)
 	defer timer.Stop()
 	pending := map[string]control{}
-	seq := 3
+	seq := 4
 	for {
 		select {
 		case <-ctx.Done():
@@ -210,6 +214,12 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 				}
 				p := object{"cwd": r.path, "approvalPolicy": "never", "sandbox": "workspace-write"}
 				if thread == "" {
+					if r.projectID != "" {
+						p["projectId"] = r.projectID
+						p["threadSource"] = "user"
+						p["historyMode"] = "paginated"
+						p["ephemeral"] = false
+					}
 					e = send(2, "thread/start", p)
 				} else {
 					p["threadId"] = thread
@@ -222,7 +232,21 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 				if m.Result.Thread.ID == "" || (thread != "" && thread != m.Result.Thread.ID) {
 					return errors.New("Codex 返回的会话 ID 不匹配")
 				}
-				thread = m.Result.Thread.ID
+				native := m.Result.Thread
+				if r.projectID != "" && (thread == "" || native.ProjectID != "") && native.ProjectID != r.projectID {
+					return errors.New("Codex 项目归属已变化，请刷新后再发送")
+				}
+				thread = native.ID
+				if r.thread == "" && r.projectID != "" {
+					// The name RPC must succeed before the first user turn. Never
+					// submit the phone title as a prompt or create a placeholder turn.
+					if e = send(4, "thread/name/set", object{"threadId": thread, "name": r.title}); e != nil {
+						return e
+					}
+					continue
+				}
+				fallthrough
+			case "4":
 				s.Lock()
 				s.chat(j.Chat).Thread = thread
 				s.commit()

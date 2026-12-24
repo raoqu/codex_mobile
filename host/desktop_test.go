@@ -129,3 +129,80 @@ func TestDesktopSync(t *testing.T) {
 		t.Fatal("archive still visible")
 	}
 }
+
+func TestBootstrapAndDesktopProject(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name                                  string
+		manual, hasChat, customized, disabled bool
+	}{
+		{name: "unused"}, {name: "different path", manual: true}, {name: "with history", hasChat: true},
+		{name: "custom group", customized: true}, {name: "standalone", disabled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := load(ctx, filepath.Join(t.TempDir(), "state"), nil)
+			if !tc.disabled {
+				s.desktop = &desktop{bootstrapRoot: dir}
+			}
+			local := &Project{ID: "old", Path: dir, Group: "移动应用", Name: "codex-mobile", Mode: "serial"}
+			if tc.manual {
+				local.Path = t.TempDir()
+			}
+			s.Projects = []*Project{local}
+			if tc.hasChat {
+				s.Chats = []*Chat{{ID: "draft", Project: local.ID, Mode: "inherit"}}
+			}
+			if tc.customized {
+				s.GroupChoices = map[string]string{"old": "custom"}
+				s.CustomGroups = []string{"custom"}
+			}
+			native := &Project{ID: "mac-p", nativeID: "p", Desktop: true, Path: dir, Group: "Codex 项目", Name: "codex-mobile", Mode: "serial"}
+			var index catalog
+			if !tc.disabled {
+				index.projects = []*Project{native}
+			}
+			s.merge(index)
+			hide := !tc.manual && !tc.hasChat && !tc.customized && !tc.disabled
+			if s.project("old") == nil || s.project("old").Hidden != hide {
+				t.Fatal("wrong legacy visibility")
+			}
+			if hide {
+				b, _ := s.view(ctx, "", 20, &streamState{known: map[string]string{}})
+				var v Snapshot
+				if err := json.Unmarshal(b, &v); err != nil || len(v.Projects) != 1 || v.Projects[0].ID != "mac-p" || len(v.Groups) != 1 || v.Groups[0] != "Codex 项目" {
+					t.Fatalf("legacy entry or shadowed native project: %s", b)
+				}
+				if _, err := s.act(ctx, Action{Op: "new", Project: "old", Text: "hidden"}); err == nil {
+					t.Fatal("hidden project accepted a new chat")
+				}
+			}
+			if tc.hasChat && (s.chat("draft") == nil || s.project("old").nativeID != "p") {
+				t.Fatal("registered project lost its draft or desktop mapping")
+			}
+		})
+	}
+}
+
+func TestPromoteActiveMobileChat(t *testing.T) {
+	ctx := context.Background()
+	s, _ := load(ctx, filepath.Join(t.TempDir(), "state"), nil)
+	s.desktop = &desktop{}
+	s.Projects = []*Project{{ID: "mac-p", Desktop: true, Mode: "serial"}}
+	s.Chats = []*Chat{{ID: "phone", Thread: "t", Project: "mac-p", Mode: "parallel", Title: "draft", Compactions: 1}}
+	j := &Job{ID: "task", Chat: "phone", Status: "running", Turn: "u"}
+	s.Jobs = []*Job{j}
+	s.active["phone"] = &run{job: j}
+	s.merge(catalog{projects: []*Project{{ID: "mac-p", Desktop: true}}, chats: []*Chat{{ID: "mac-t", Thread: "t", Project: "mac-p", Title: "renamed", Desktop: true, Busy: true}}})
+	c := s.chat("phone")
+	if c == nil || len(s.Chats) != 1 || !c.Desktop || !c.Busy || c.Mode != "parallel" || c.Compactions != 1 || c.Title != "renamed" {
+		t.Fatalf("promotion failed: %+v", c)
+	}
+	if _, err := s.act(ctx, Action{Op: "enqueue", Chat: "phone", Text: "follow up"}); err != nil || len(s.Jobs) != 2 || s.Jobs[1].Status != "queued" {
+		t.Fatal("queue not retained", err)
+	}
+	delete(s.active, "phone")
+	if _, err := s.act(ctx, Action{Op: "enqueue", Chat: "phone", Text: "conflict"}); err == nil {
+		t.Fatal("desktop execution was not protected")
+	}
+}

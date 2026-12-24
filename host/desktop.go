@@ -26,6 +26,7 @@ const looseProject = "desktop-inbox"
 type desktop struct {
 	meta, settings, history *sql.DB
 	home, bin               string
+	bootstrapRoot           string
 	cache                   *pageCache
 	refresh                 chan struct{}
 }
@@ -43,7 +44,7 @@ func openDesktop(home, dir, bin string) (*desktop, error) {
 	if !filepath.IsAbs(home) {
 		return nil, errors.New("Codex 数据目录应为绝对路径")
 	}
-	d := &desktop{home: home, bin: bin, refresh: make(chan struct{}, 1)}
+	d := &desktop{home: home, bin: bin, bootstrapRoot: os.Getenv("MOBILE_BOOTSTRAP_ROOT"), refresh: make(chan struct{}, 1)}
 	var err error
 	for db, name := range map[**sql.DB]string{&d.meta: "state_5.sqlite", &d.settings: ".codex-global-state.sqlite", &d.history: "thread_history_1.sqlite"} {
 		if *db, err = readDB(home, name); err != nil {
@@ -159,7 +160,7 @@ func (d *desktop) catalog(ctx context.Context) (catalog, error) {
 			if pins[id] > 0 {
 				group = "置顶项目"
 			}
-			p := &Project{ID: "mac-" + id, Name: name, Path: path, Group: group, Mode: "serial", Desktop: true, ReadOnly: binErr != nil || !usableRoot(path)}
+			p := &Project{nativeID: id, ID: "mac-" + id, Name: name, Path: path, Group: group, Mode: "serial", Desktop: true, ReadOnly: binErr != nil || !usableRoot(path)}
 			index.projects = append(index.projects, p)
 			byID[id] = p
 		}
@@ -178,16 +179,21 @@ func (d *desktop) catalog(ctx context.Context) (catalog, error) {
 		}
 		return i - j
 	})
-	// Filter out CLI runs, helper processes, spawned agents and archived threads.
+	// Empty phone threads stay drafts until the first turn reaches the native history.
 	rows, err = d.meta.QueryContext(ctx, `SELECT id, cwd, coalesce(project_id,''), substr(coalesce(nullif(name,''),nullif(title,''),preview,''),1,160),
-    coalesce(recency_at_ms,updated_at_ms,updated_at*1000,0),coalesce(is_pinned,0)
+    coalesce(recency_at_ms,updated_at_ms,updated_at*1000,0),coalesce(is_pinned,0),coalesce(originator,'')
     FROM threads WHERE archived=0 AND source='vscode' AND attached_thread_parent_id IS NULL
-    AND (originator='Codex Desktop' OR (originator IS NULL AND thread_source='user'))
+    AND (originator='Codex Desktop' OR (originator IS NULL AND thread_source='user')
+         OR (originator='codex_mobile' AND thread_source='user'))
     ORDER BY 6 DESC,5 DESC,id`)
 	if err != nil {
 		return index, err
 	}
 	defer rows.Close()
+	// Codex initializes the projection database lazily on the first thread.
+	if !rows.Next() {
+		return index, rows.Err()
+	}
 	type stamp struct{ version, status string }
 	stamps := map[string]stamp{}
 	versions, err := d.history.QueryContext(ctx, `SELECT s.thread_id, coalesce(items_revision,'')||':'||next_rollout_ordinal||':'||next_rollout_byte_offset,
@@ -210,11 +216,15 @@ func (d *desktop) catalog(ctx context.Context) (catalog, error) {
 	}
 	loose := &Project{ID: looseProject, Group: "其他会话", Name: "未归入项目", Mode: "serial", Desktop: true, ReadOnly: true}
 	hasLoose := false
-	for rows.Next() {
-		var cwd, pid string
+	for more := true; more; more = rows.Next() {
+		var cwd, pid, origin string
 		c := &Chat{Mode: "inherit", Desktop: true}
-		if err = rows.Scan(&c.Thread, &cwd, &pid, &c.Title, &c.Updated, &c.Pinned); err != nil {
+		if err = rows.Scan(&c.Thread, &cwd, &pid, &c.Title, &c.Updated, &c.Pinned, &origin); err != nil {
 			return index, err
+		}
+		st := stamps[c.Thread]
+		if origin == "codex_mobile" && st.status == "" {
+			continue
 		}
 		c.ID = "mac-" + c.Thread
 		c.Title = shortText(strings.Join(strings.Fields(c.Title), " "), 110)
@@ -235,7 +245,6 @@ func (d *desktop) catalog(ctx context.Context) (catalog, error) {
 			hasLoose = true
 		}
 		c.Project = p.ID
-		st := stamps[c.Thread]
 		c.version = fmt.Sprintf("%s:%s:%d", st.version, st.status, c.Updated)
 		c.Busy = st.status == "inProgress"
 		c.ReadOnly = p.ReadOnly || binErr != nil || filepath.Clean(cwd) != p.Path || st.version == ""
@@ -258,13 +267,24 @@ func (s *Store) merge(index catalog) {
 	byPath := map[string]*Project{}
 	for _, p := range s.Projects {
 		if !p.Desktop {
-			projects = append(projects, p)
-			byPath[p.Path] = p
+			// A hidden legacy installation record must not shadow a real project.
+			local := *p
+			local.nativeID = ""
+			local.Hidden = s.desktop != nil && s.desktop.bootstrapRoot != "" &&
+				p.Path == s.desktop.bootstrapRoot && p.Group == "移动应用" && p.Name == "codex-mobile" &&
+				s.GroupChoices[p.ID] == "" && !slices.ContainsFunc(s.Chats, func(c *Chat) bool { return c.Project == p.ID })
+			projects = append(projects, &local)
+			if !local.Hidden {
+				byPath[p.Path] = &local
+			}
 		}
 	}
 	aliases := map[string]string{}
 	for _, p := range index.projects {
 		if local := byPath[p.Path]; p.Path != "" && local != nil {
+			if local.nativeID == "" {
+				local.nativeID = p.nativeID
+			}
 			aliases[p.ID] = local.ID
 			continue
 		}
@@ -274,25 +294,30 @@ func (s *Store) merge(index catalog) {
 		projects = append(projects, p)
 		seen[p.ID] = true
 	}
-	owned := map[string]bool{}
+	// Link both timelines by native thread ID and retain the mobile chat ID.
+	previous := map[string]*Chat{}
+	present := map[string]bool{}
+	for _, c := range index.chats {
+		present[c.Thread] = true
+	}
 	keep := map[string]bool{}
 	for _, j := range s.Jobs {
 		keep[j.Chat] = true
 	}
 	for _, c := range s.Chats {
-		if !c.Desktop {
+		if c.Thread != "" {
+			previous[c.Thread] = c
+		}
+		if !c.Desktop && (c.Thread == "" || !present[c.Thread]) {
 			chats = append(chats, c)
-			owned[c.Thread] = true
 		}
 	}
 	for _, c := range index.chats {
-		if owned[c.Thread] {
-			continue
-		}
 		if pid := aliases[c.Project]; pid != "" {
 			c.Project = pid
 		}
-		if prev := s.chat(c.ID); prev != nil {
+		if prev := previous[c.Thread]; prev != nil {
+			c.ID = prev.ID
 			c.Mode, c.Compactions, c.Used, c.Window = prev.Mode, prev.Compactions, prev.Used, prev.Window
 		}
 		chats = append(chats, c)

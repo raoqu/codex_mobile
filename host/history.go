@@ -103,7 +103,7 @@ func (d *desktop) page(ctx context.Context, chat Chat, offset int) (*historyPage
 	cache := d.cache
 	key := fmt.Sprintf("%x-%d.page", sha256.Sum256([]byte(d.home+"\x00"+chat.Thread)), offset)
 	path := filepath.Join(cache.dir, key)
-	version := "1:" + chat.version
+	version := "2:" + chat.ID + ":" + chat.version
 	cache.Lock()
 	p := cache.pages[key]
 	if p != nil && p.Version == version {

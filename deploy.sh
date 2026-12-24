@@ -92,6 +92,7 @@ if [[ -z "$node" && -x "$HOME/.local/bin/node" ]]; then node="$HOME/.local/bin/n
 HOST_NODE=/usr/bin
 if [[ -n "$node" ]]; then HOST_NODE=$(dirname "$(realpath "$node")"); fi
 export HOST_CODEX HOST_NODE
+if [[ "$mode" = local ]]; then export MOBILE_BOOTSTRAP_ROOT="$(pwd -P)"; fi
 releaseID="$commit-$(date +%s)"
 release="$root/releases/$releaseID"
 mkdir -p "$release" "$HOME/Library/LaunchAgents"
@@ -104,7 +105,7 @@ root,label,dest=sys.argv[1:]
 env={"PATH":os.environ['HOST_NODE']+":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
      "CODEX_BIN":os.environ['HOST_CODEX'],"MOBILE_HOME":root,"MOBILE_LISTEN":os.environ['MOBILE_LISTEN']}
 env["MOBILE_DESKTOP"]=os.getenv("MOBILE_DESKTOP","1")
-for key in ("MOBILE_INBOX","MOBILE_DESKTOP_BIN","CODEX_HOME"):
+for key in ("MOBILE_INBOX","MOBILE_DESKTOP_BIN","CODEX_HOME","MOBILE_BOOTSTRAP_ROOT"):
     if os.getenv(key): env[key]=os.environ[key]
 with open(dest,'wb') as f:plistlib.dump(dict(Label=label,ProgramArguments=[root+"/current/host"],RunAtLoad=True,KeepAlive=True,EnvironmentVariables=env,StandardErrorPath=root+"/host.log",ThrottleInterval=10),f)
 PY
@@ -116,7 +117,7 @@ if [[ -f "$root/state.json" ]];then
 import json,sys
 if any(j['status'] in ('running','queued') for j in json.load(open(sys.argv[1])).get('jobs') or []):raise SystemExit('主机仍有任务，请等待队列结束后再升级')
 PY
-elif [[ "$mode" = local ]]; then
+elif [[ "$mode" = local && "${MOBILE_DESKTOP:-1}" != 1 ]]; then
   "$release/host" add 移动应用 codex-mobile "$PWD"
 fi
 "$release/host" pair "https://$pairAddress:$port"

@@ -78,7 +78,7 @@ struct Workspace: View {
       .onChange(of: tab) { _, _ in searching = false }
       .navigationDestination(for: String.self) { id in
         if let c = client.data.chats.first(where: { $0.id == id }) {
-          Conversation(chat: c).id(id)
+          Conversation(initialChat: c).id(id)
         } else if client.data.selected == id && !client.loadingHistory {
           ContentUnavailableView(
             "会话已移出列表", systemImage: "archivebox", description: Text("会话可能已在桌面端归档。"))
@@ -330,7 +330,7 @@ struct Workspace: View {
           } label: {
             Image(systemName: "plus").font(.headline).frame(width: 44, height: 46).contentShape(
               Rectangle())
-          }.accessibilityLabel("新建会话")
+          }.accessibilityLabel("新建会话").accessibilityIdentifier("new-chat-\(p.id)")
         }
         projectMenu(p)
       }.padding(.leading, 14).padding(.trailing, 2)

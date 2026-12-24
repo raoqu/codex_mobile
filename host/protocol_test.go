@@ -64,20 +64,7 @@ func testProtocol(t *testing.T, path string, native bool) {
 				return
 			}
 		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		write := func(kind string, data object) {
-			data["type"] = kind
-			b, _ := json.Marshal(data)
-			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", kind, b)
-			w.(http.Flusher).Flush()
-		}
-		item := object{"id": fmt.Sprint("msg_", n), "type": "message", "role": "assistant", "phase": "final_answer", "content": []object{}}
-		write("response.created", object{"response": object{"id": "resp_1", "status": "in_progress"}})
-		write("response.output_item.added", object{"output_index": 0, "item": item})
-		write("response.output_text.delta", object{"item_id": item["id"], "output_index": 0, "content_index": 0, "delta": "fixture"})
-		item["content"] = []object{{"type": "output_text", "text": "fixture answer"}}
-		write("response.output_item.done", object{"output_index": 0, "item": item})
-		write("response.completed", object{"response": object{"id": "resp_1", "status": "completed", "output": []object{item}, "usage": object{"input_tokens": 50, "output_tokens": 2, "total_tokens": 52}}})
+		fixtureAnswer(w, n)
 	}))
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
@@ -91,9 +78,7 @@ func testProtocol(t *testing.T, path string, native bool) {
 		if native {
 			r.desktop = &desktop{home: home, bin: bin}
 		}
-		cmd := exec.CommandContext(ctx, bin, "-c", `model="gpt-5.4"`, "-c", `model_provider="fixture"`, "-c", `model_providers.fixture.name="Fixture"`, "-c", `model_providers.fixture.base_url="`+srv.URL+`/v1"`, "-c", `model_providers.fixture.wire_api="responses"`, "app-server", "--listen", "stdio://")
-		cmd.Env = []string{"CODEX_HOME=" + home, "HOME=" + home, "PATH=" + os.Getenv("PATH"), "RUST_LOG=error", "NO_PROXY=127.0.0.1,localhost", "HTTP_PROXY=http://127.0.0.1:1", "HTTPS_PROXY=http://127.0.0.1:1"}
-		cmd.Stderr = os.Stderr
+		cmd := fixtureServer(ctx, bin, home, srv.URL)
 		if text == "first-pine" {
 			result := make(chan error, 1)
 			go func() { result <- session(ctx, s, r, cmd) }()
@@ -141,4 +126,29 @@ func testProtocol(t *testing.T, path string, native bool) {
 	if calls.Load() < 3 || !remembered.Load() || c.Compactions != 1 {
 		t.Fatalf("calls=%v context=%v compactions=%d", calls.Load(), remembered.Load(), c.Compactions)
 	}
+}
+
+func fixtureAnswer(w http.ResponseWriter, n int64) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	write := func(kind string, data object) {
+		data["type"] = kind
+		b, _ := json.Marshal(data)
+		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", kind, b)
+		w.(http.Flusher).Flush()
+	}
+	item := object{"id": fmt.Sprint("msg_", n), "type": "message", "role": "assistant", "phase": "final_answer", "content": []object{}}
+	write("response.created", object{"response": object{"id": "resp_1", "status": "in_progress"}})
+	write("response.output_item.added", object{"output_index": 0, "item": item})
+	write("response.output_text.delta", object{"item_id": item["id"], "output_index": 0, "content_index": 0, "delta": "fixture"})
+	item["content"] = []object{{"type": "output_text", "text": "fixture answer"}}
+	write("response.output_item.done", object{"output_index": 0, "item": item})
+	write("response.completed", object{"response": object{"id": "resp_1", "status": "completed", "output": []object{item}, "usage": object{"input_tokens": 50, "output_tokens": 2, "total_tokens": 52}}})
+}
+
+func fixtureServer(ctx context.Context, bin, home, endpoint string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, bin, "-c", `model="gpt-5.4"`, "-c", `model_provider="fixture"`, "-c", `model_providers.fixture.name="Fixture"`, "-c", `model_providers.fixture.base_url="`+endpoint+`/v1"`, "-c", `model_providers.fixture.wire_api="responses"`, "app-server", "--listen", "stdio://")
+	cmd.Env = []string{"CODEX_HOME=" + home, "HOME=" + home, "PATH=" + os.Getenv("PATH"), "RUST_LOG=error", "NO_PROXY=127.0.0.1,localhost", "HTTP_PROXY=http://127.0.0.1:1", "HTTPS_PROXY=http://127.0.0.1:1"}
+	cmd.Stderr = os.Stderr
+	cmd.Dir = home
+	return cmd
 }

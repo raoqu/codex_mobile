@@ -99,6 +99,22 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testMobileDesktopDraft() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
+    app.buttons["new-chat-mac-p"].tap()
+    let alert = app.alerts.firstMatch
+    alert.textFields.firstMatch.tap()
+    alert.textFields.firstMatch.typeText("Phone draft")
+    alert.buttons["创建"].tap()
+    XCTAssertTrue(app.staticTexts["发送首条消息后，会话将同步到 Mac 上的 Codex App。"].waitForExistence(timeout: 8))
+    app.buttons["会话菜单"].tap()
+    XCTAssertTrue(app.descendants(matching: .any)["待首次发送"].firstMatch.waitForExistence(timeout: 5))
+  }
+
+  @MainActor
   func testQueueAndHistory() throws {
     continueAfterFailure = false
     let app = XCUIApplication()

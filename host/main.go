@@ -152,6 +152,7 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 			continue
 		}
 		x := *p
+		x.Desktop = p.linked()
 		x.Path = ""
 		if group := s.GroupChoices[p.ID]; group != "" {
 			x.SourceGroup = x.Group
@@ -168,7 +169,14 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 		m[c.ID] = x
 		v.Chats = append(v.Chats, x)
 	}
-	mobileTurns := map[string]bool{}
+	// The native timeline defines the order even when several turns share
+	// one timestamp. Substitute the live mobile result in its native slot.
+	positions := make(map[string]int, len(prior))
+	for i, j := range prior {
+		if j.Turn != "" {
+			positions[j.Turn] = i
+		}
+	}
 	for _, j := range s.Jobs {
 		c := m[j.Chat]
 		if c == nil {
@@ -182,18 +190,17 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 			c.Waiting++
 		}
 		if j.Chat == selected {
-			if j.Turn != "" {
-				mobileTurns[j.Turn] = true
+			if i, ok := positions[j.Turn]; ok {
+				copy := *j
+				copy.Created = prior[i].Created
+				prior[i] = &copy
+			} else {
+				v.Jobs = append(v.Jobs, j)
 			}
-			v.Jobs = append(v.Jobs, j)
-		}
-	}
-	for _, j := range prior {
-		if !mobileTurns[j.Turn] {
-			v.Jobs = append(v.Jobs, j)
 		}
 	}
 	if len(prior) > 0 {
+		v.Jobs = append(v.Jobs, prior...)
 		slices.SortStableFunc(v.Jobs, func(a, b *Job) int {
 			// Keep the explicit queue order, independent of enqueue time.
 			rank := func(j *Job) int {
@@ -399,7 +406,7 @@ func main() {
 	} else {
 		s.merge(catalog{})
 	}
-	if len(s.Projects) == 0 {
+	if len(s.Projects) == 0 && s.desktop == nil {
 		log.Fatal("先运行 host add GROUP NAME DIRECTORY 注册项目")
 	}
 	c, e := identity(dir)

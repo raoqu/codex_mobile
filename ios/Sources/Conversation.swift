@@ -1,7 +1,8 @@
 import SwiftUI
 
 struct Conversation: View {
-  let chat: Chat
+  let initialChat: Chat
+  var chat: Chat { client.data.chats.first { $0.id == initialChat.id } ?? initialChat }
   @EnvironmentObject var client: Client
   @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
   @State private var draft = ""
@@ -16,9 +17,14 @@ struct Conversation: View {
   var running: Job? { jobs.first { $0.status == "running" } }
   var waiting: [Job] { jobs.filter { $0.status == "queued" } }
   var project: Project? { client.data.projects.first { $0.id == chat.project } }
+  var emptyDescription: String {
+    if chat.desktop == true { return "主机会自动同步桌面端的新消息。" }
+    if project?.desktop == true { return "发送首条消息后，会话将同步到 Mac 上的 Codex App。" }
+    return "发送第一个任务，后续消息会沿用本次会话的上下文。"
+  }
   var unavailable: Bool {
     chat.readOnly == true || project?.readOnly == true
-      || (chat.desktop == true && client.data.syncIssue != nil)
+      || ((chat.desktop == true || project?.desktop == true) && client.data.syncIssue != nil)
   }
   var onDesktop: Bool { chat.busy == true && !chat.running }
   var canSend: Bool {
@@ -59,6 +65,12 @@ struct Conversation: View {
       }
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
+          if chat.desktop == true {
+            Label("已关联 Codex 桌面会话", systemImage: "desktopcomputer")
+          } else if project?.desktop == true {
+            Label(
+              chat.thread == nil ? "待首次发送" : "正在同步到桌面", systemImage: "arrow.triangle.2.circlepath")
+          }
           Section("同项目调度") {
             ForEach(["inherit", "serial", "parallel"], id: \.self) { mode in
               Button {
@@ -149,8 +161,7 @@ struct Conversation: View {
           if jobs.isEmpty && client.data.selected == chat.id && !client.loadingHistory {
             ContentUnavailableView(
               chat.desktop == true ? "暂无可见历史" : "新会话", systemImage: "text.bubble",
-              description: Text(
-                chat.desktop == true ? "主机会自动同步桌面端的新消息。" : "发送第一个任务，后续消息会沿用本次会话的上下文。")
+              description: Text(emptyDescription)
             ).padding(.top, 68)
           }
           ForEach(jobs.filter { $0.status != "queued" }) { j in
