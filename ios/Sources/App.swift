@@ -49,6 +49,8 @@ struct Workspace: View {
   @State private var collapsed = Set<String>()
   @State private var showAll = Set<String>()
   @State private var title = ""
+  @State private var selectedGroup: String?
+  @State private var searchExpanded = false
   @State private var filter = ""
   @FocusState private var searching: Bool
 
@@ -75,6 +77,9 @@ struct Workspace: View {
       }
       .background(Color.canvas).toolbar(.hidden, for: .navigationBar)
       .onChange(of: tab) { _, _ in searching = false }
+      .onChange(of: groups) { _, names in
+        if let selectedGroup, !names.contains(selectedGroup) { self.selectedGroup = nil }
+      }
       .navigationDestination(for: String.self) { id in
         if let c = client.data.chats.first(where: { $0.id == id }) {
           Conversation(initialChat: c).id(id)
@@ -145,7 +150,7 @@ struct Workspace: View {
     let chats = Dictionary(grouping: client.data.chats, by: \.project)
     let projects = Dictionary(grouping: client.data.projects, by: \.group)
     var rows = [ProjectRow]()
-    for group in groups {
+    for group in groups where selectedGroup == nil || selectedGroup == group {
       var visible = [(Project, [Chat])]()
       for project in projects[group] ?? [] {
         let all = chats[project.id] ?? []
@@ -165,40 +170,92 @@ struct Workspace: View {
     return rows
   }
 
+  private func groupLabel(_ name: String?) -> String {
+    guard let name else { return "全部" }
+    return name == "全部" ? "全部（项目组）" : name
+  }
+
+  private var groupFilter: some View {
+    Menu {
+      Picker("项目组", selection: $selectedGroup) {
+        Text("全部").tag(nil as String?)
+        ForEach(groups, id: \.self) { name in
+          Text(groupLabel(name)).tag(Optional(name))
+        }
+      }
+    } label: {
+      HStack(spacing: 7) {
+        Image(systemName: "square.stack.3d.up").foregroundStyle(Color.iris)
+        Text(groupLabel(selectedGroup)).fontWeight(.medium).lineLimit(1)
+        Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
+      }
+      .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain).accessibilityLabel("项目组筛选").accessibilityValue(groupLabel(selectedGroup))
+  }
+
+  private var projectSearch: some View {
+    HStack(spacing: 0) {
+      if searchExpanded {
+        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+          .padding(.leading, 12).padding(.trailing, 8)
+        TextField("搜索项目或会话", text: $filter)
+          .focused($searching).submitLabel(.search)
+          .textInputAutocapitalization(.never).autocorrectionDisabled()
+          .frame(maxWidth: .infinity, minHeight: 44).padding(.trailing, 4)
+        if !filter.isEmpty {
+          Button {
+            filter = ""
+            searching = true
+          } label: {
+            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+              .frame(width: 40, height: 44).contentShape(Rectangle())
+          }.accessibilityLabel("清空搜索")
+        }
+      } else {
+        groupFilter
+      }
+      Divider().frame(height: 18)
+      Button {
+        if searchExpanded { filter = "" }
+        withAnimation(.snappy(duration: 0.2)) { searchExpanded.toggle() }
+        searching = searchExpanded
+      } label: {
+        Image(systemName: searchExpanded ? "chevron.left.2" : "magnifyingglass")
+          .font(searchExpanded ? .caption.bold() : .body.weight(.medium))
+          .frame(width: 44, height: 44).contentShape(Rectangle())
+      }.accessibilityLabel(searchExpanded ? "收起搜索" : "展开搜索")
+    }.font(.subheadline).background(Color.paper, in: Capsule())
+  }
+
+  private var hostButton: some View {
+    Button {
+      settings = true
+    } label: {
+      HStack(spacing: 6) {
+        Circle().fill(client.online ? .green : .orange).frame(width: 7, height: 7)
+        if client.viaRelay {
+          Image(systemName: "arrow.triangle.swap")
+        }
+        Text(client.pair?.label ?? "连接").lineLimit(1).truncationMode(.tail)
+          .frame(maxWidth: 96).fixedSize(horizontal: true, vertical: false)
+        Image(systemName: "chevron.down").font(.caption2)
+      }.font(.caption.weight(.medium)).padding(.horizontal, 12)
+        .frame(minHeight: 44).background(Color.paper, in: Capsule())
+    }.buttonStyle(.plain).accessibilityLabel("连接设置")
+      .accessibilityValue(
+        (client.pair?.label ?? "")
+          + (client.viaRelay ? " 中继已连接" : client.online ? " 直连已连接" : " 重连中"))
+  }
+
   var projects: some View {
     let rows = projectRows
     return ScrollView {
       LazyVStack(alignment: .leading, spacing: 10) {
         HStack(spacing: 10) {
-          HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("搜索项目或会话", text: $filter).focused($searching).submitLabel(.search)
-            if !filter.isEmpty {
-              Button {
-                filter = ""
-              } label: {
-                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-              }.accessibilityLabel("清空搜索")
-            }
-          }.font(.subheadline).padding(.horizontal, 12).frame(minHeight: 42)
-            .background(Color.paper, in: .rect(cornerRadius: 14))
-          Button {
-            settings = true
-          } label: {
-            HStack(spacing: 6) {
-              Circle().fill(client.online ? .green : .orange).frame(width: 7, height: 7)
-              if client.viaRelay {
-                Image(systemName: "arrow.triangle.swap")
-              }
-              Text(client.pair?.label ?? "连接").lineLimit(1).truncationMode(.tail).frame(
-                maxWidth: 108)
-              Image(systemName: "chevron.down").font(.caption2)
-            }.font(.caption.weight(.medium)).padding(.horizontal, 12)
-              .frame(minHeight: 42).background(Color.paper, in: Capsule())
-          }.buttonStyle(.plain).accessibilityLabel("连接设置")
-            .accessibilityValue(
-              (client.pair?.label ?? "")
-                + (client.viaRelay ? " 中继已连接" : client.online ? " 直连已连接" : " 重连中"))
+          projectSearch
+          hostButton
         }.padding(.top, 8)
         if let issue = client.issue {
           Button {
@@ -225,9 +282,6 @@ struct Workspace: View {
             block(row.project, chats: row.chats)
           }
         }
-        if !filter.isEmpty && rows.isEmpty {
-          ContentUnavailableView.search(text: filter)
-        }
         if client.data.projects.isEmpty {
           if client.online {
             ContentUnavailableView(
@@ -235,6 +289,10 @@ struct Workspace: View {
           } else {
             ProgressView("正在连接主机").frame(maxWidth: .infinity).padding(.top, 64)
           }
+        } else if rows.isEmpty && !filter.isEmpty {
+          ContentUnavailableView.search(text: filter)
+        } else if rows.isEmpty {
+          ContentUnavailableView("该项目组暂无项目", systemImage: "folder")
         }
       }.padding(.horizontal, 16).padding(.bottom, 16).frame(maxWidth: 720)
     }.scrollDismissesKeyboard(.interactively).refreshable { client.watch() }

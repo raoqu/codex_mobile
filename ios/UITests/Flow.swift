@@ -2,19 +2,20 @@ import XCTest
 
 final class Flow: XCTestCase {
   @MainActor
+  private func capture(_ name: String) {
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = name
+    shot.lifetime = .keepAlways
+    add(shot)
+  }
+
+  @MainActor
   func testAppearance() throws {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launch()
     let projects = app.staticTexts["UI 验证"]
     let settings = app.buttons["连接设置"]
-    let screen = XCUIScreen.main
-    func capture(_ name: String) {
-      let shot = XCTAttachment(screenshot: screen.screenshot())
-      shot.name = name
-      shot.lifetime = .keepAlways
-      add(shot)
-    }
 
     XCTAssertTrue(projects.waitForExistence(timeout: 10))
     XCTAssertFalse(app.buttons["开始第一个会话"].exists)
@@ -83,6 +84,65 @@ final class Flow: XCTestCase {
     app.buttons["全过程"].firstMatch.tap()
     XCTAssertTrue(app.staticTexts["Earlier progress"].waitForExistence(timeout: 4))
   }
+
+  @MainActor
+  func testGroupSearch() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    let group = app.buttons["项目组筛选"]
+    let expand = app.buttons["展开搜索"]
+    let collapse = app.buttons["收起搜索"]
+    let field = app.textFields["搜索项目或会话"]
+    let local = app.buttons["codex-mobile"]
+    let desktop = app.buttons["Desktop example"]
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
+    XCTAssertEqual(group.value as? String, "全部")
+    XCTAssertLessThan(group.frame.midX, expand.frame.midX)
+    XCTAssertFalse(field.exists)
+    XCTAssertTrue(local.exists && desktop.exists)
+    group.tap()
+    app.buttons["Codex 项目"].firstMatch.tap()
+    XCTAssertTrue(local.waitForNonExistence(timeout: 4))
+    XCTAssertEqual(group.value as? String, "Codex 项目")
+    XCTAssertTrue(desktop.exists)
+    capture("filter-active")
+    app.buttons["统计"].tap()
+    XCTAssertTrue(app.staticTexts["项目分布"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertEqual(app.descendants(matching: .any)["overview-项目"].firstMatch.value as? String, "2")
+    app.buttons["项目"].tap()
+    XCTAssertTrue(expand.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    expand.tap()
+    XCTAssertTrue(field.waitForExistence(timeout: 4))
+    XCTAssertFalse(group.exists)
+    XCTAssertGreaterThan(collapse.frame.midX, field.frame.midX)
+    field.typeText("codex-mobile")
+    XCTAssertTrue(desktop.waitForNonExistence(timeout: 4))
+    XCTAssertFalse(local.exists)
+    app.buttons["清空搜索"].tap()
+    XCTAssertTrue(desktop.waitForExistence(timeout: 4))
+    field.typeText("conversation")
+    XCTAssertTrue(desktop.exists)
+    capture("group-search")
+    collapse.tap()
+    XCTAssertTrue(field.waitForNonExistence(timeout: 4))
+    XCTAssertEqual(group.value as? String, "Codex 项目")
+    XCTAssertTrue(desktop.exists)
+    XCTAssertFalse(local.exists)
+    group.tap()
+    app.buttons["全部"].firstMatch.tap()
+    XCTAssertTrue(local.waitForExistence(timeout: 4))
+    XCTAssertTrue(desktop.exists)
+    expand.tap()
+    XCTAssertTrue(field.waitForExistence(timeout: 4))
+    XCTAssertFalse(app.buttons["清空搜索"].exists)
+    field.typeText("CODEX")
+    XCTAssertTrue(desktop.waitForNonExistence(timeout: 4))
+    XCTAssertTrue(local.exists)
+    collapse.tap()
+    XCTAssertTrue(desktop.waitForExistence(timeout: 4))
+  }
+
   @MainActor
   func testHostSwitch() throws {
     continueAfterFailure = false
@@ -91,6 +151,9 @@ final class Flow: XCTestCase {
     let first = app.staticTexts["UI 验证"]
     let second = app.staticTexts["独立主机"]
     XCTAssertTrue(first.waitForExistence(timeout: 10))
+    app.buttons["项目组筛选"].tap()
+    app.buttons["UI 验证"].firstMatch.tap()
+    XCTAssertEqual(app.buttons["项目组筛选"].value as? String, "UI 验证")
     let settings = app.buttons["连接设置"]
     settings.tap()
     XCTAssertTrue(app.buttons["连接 Studio"].waitForExistence(timeout: 5))
@@ -99,6 +162,7 @@ final class Flow: XCTestCase {
     app.buttons["连接 Notebook"].tap()
     XCTAssertTrue(second.waitForExistence(timeout: 8))
     XCTAssertFalse(first.exists)
+    XCTAssertEqual(app.buttons["项目组筛选"].value as? String, "全部")
     XCTAssertEqual(settings.value as? String, "Notebook 中继已连接")
     // Exercise a write through the same authenticated fallback as the stream.
     app.buttons["新建会话"].firstMatch.tap()
@@ -180,10 +244,7 @@ final class Flow: XCTestCase {
     queue.tap()
     let steer = app.buttons["steer-queued-1"]
     XCTAssertTrue(steer.wait(for: \.isHittable, toEqual: true, timeout: 5))
-    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-    shot.name = "queued-steering"
-    shot.lifetime = .keepAlways
-    add(shot)
+    capture("queued-steering")
     steer.tap()
     XCTAssertTrue(app.staticTexts["Priority"].waitForNonExistence(timeout: 5))
     XCTAssertTrue(app.staticTexts["Next"].exists)
@@ -223,10 +284,7 @@ final class Flow: XCTestCase {
     menu.tap()
     app.buttons["切换为串行"].tap()
     XCTAssertEqual(project.value as? String, "串行")
-    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-    shot.name = "serial-project"
-    shot.lifetime = .keepAlways
-    add(shot)
+    capture("serial-project")
     menu.tap()
     app.buttons["切换为并行"].tap()
     XCTAssertEqual(project.value as? String, "并行")
@@ -247,10 +305,20 @@ final class Flow: XCTestCase {
     app.buttons["Mobile"].firstMatch.tap()
     XCTAssertTrue(custom.waitForExistence(timeout: 5))
     XCTAssertEqual(menu.value as? String, "Mobile")
+    let group = app.buttons["项目组筛选"]
+    group.tap()
+    app.buttons["Mobile"].firstMatch.tap()
+    XCTAssertEqual(group.value as? String, "Mobile")
+    XCTAssertFalse(app.buttons["Desktop example"].exists)
     menu.tap()
     app.buttons["添加到项目分组"].firstMatch.tap()
     app.buttons["Codex 项目"].firstMatch.tap()
-    XCTAssertTrue(custom.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["该项目组暂无项目"].waitForExistence(timeout: 5))
+    XCTAssertFalse(project.exists)
+    group.tap()
+    app.buttons["全部"].firstMatch.tap()
+    XCTAssertTrue(project.waitForExistence(timeout: 5))
+    XCTAssertFalse(custom.exists)
     app.buttons["统计"].tap()
     XCTAssertTrue(stats.wait(for: \.isHittable, toEqual: true, timeout: 5))
     let items = app.descendants(matching: .any)
