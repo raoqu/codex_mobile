@@ -95,6 +95,7 @@ type ChatView struct {
 	Last    string `json:"last"`
 }
 type Snapshot struct {
+	Groups    []string    `json:"groups,omitempty"`
 	Reuse     bool        `json:"reuseIndex,omitempty"`
 	SyncIssue string      `json:"syncIssue,omitempty"`
 	Projects  []Project   `json:"projects"`
@@ -141,7 +142,7 @@ func (s *Store) view(ctx context.Context, selected string, limit int, client *st
 	}
 }
 func (s *Store) snapshot(selected string, limit int, client *streamState, prior []*Job, older bool, historyErr error) []byte {
-	v := Snapshot{Projects: []Project{}, Chats: []*ChatView{}, Jobs: []*Job{}, Selected: selected, Older: older, SyncIssue: s.syncIssue}
+	v := Snapshot{Groups: s.groupNames(), Projects: []Project{}, Chats: []*ChatView{}, Jobs: []*Job{}, Selected: selected, Older: older, SyncIssue: s.syncIssue}
 	if historyErr != nil {
 		v.SyncIssue = "无法读取桌面会话，正在重试"
 	}
@@ -151,6 +152,10 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 		}
 		x := *p
 		x.Path = ""
+		if group := s.GroupChoices[p.ID]; group != "" {
+			x.SourceGroup = x.Group
+			x.Group = group
+		}
 		v.Projects = append(v.Projects, x)
 	}
 	m := map[string]*ChatView{}
@@ -237,10 +242,11 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 		client.known = next
 	}
 	if client.delta {
-		catalog, _ := json.Marshal([]any{v.Projects, v.Chats})
+		catalog, _ := json.Marshal([]any{v.Projects, v.Chats, v.Groups})
 		digest := sha256.Sum256(catalog)
 		if digest == client.index {
 			v.Reuse = true
+			v.Groups = nil
 			v.Projects = []Project{}
 			v.Chats = []*ChatView{}
 		}

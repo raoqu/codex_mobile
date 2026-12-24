@@ -264,7 +264,7 @@ func (s *Store) merge(index catalog) {
 	}
 	aliases := map[string]string{}
 	for _, p := range index.projects {
-		if local := byPath[p.Path]; local != nil {
+		if local := byPath[p.Path]; p.Path != "" && local != nil {
 			aliases[p.ID] = local.ID
 			continue
 		}

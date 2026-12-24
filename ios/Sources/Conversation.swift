@@ -50,8 +50,10 @@ struct Conversation: View {
       ToolbarItem(placement: .principal) {
         VStack(spacing: 1) {
           Text(chat.title).font(.headline).lineLimit(1)
-          Text((project?.name ?? "") + " · " + modeName(chat.mode)).font(.caption2).foregroundStyle(
-            .secondary)
+          HStack(spacing: 5) {
+            Text(project?.name ?? "").lineLimit(1)
+            ScheduleGlyph(mode: chat.mode == "inherit" ? project?.mode ?? "serial" : chat.mode)
+          }.font(.caption2).foregroundStyle(.secondary)
         }
       }
       ToolbarItem(placement: .topBarTrailing) {

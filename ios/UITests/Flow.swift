@@ -55,4 +55,52 @@ final class Flow: XCTestCase {
     app.buttons["全过程"].firstMatch.tap()
     XCTAssertTrue(app.buttons["仅总结"].waitForExistence(timeout: 4))
   }
+
+  @MainActor
+  func testTabsAndGroups() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    let original = app.staticTexts["UI 验证"]
+    XCTAssertTrue(original.waitForExistence(timeout: 10))
+    XCTAssertFalse(app.staticTexts["Codex Mobile"].exists)
+    XCTAssertFalse(app.staticTexts["研发工作台"].exists)
+    let stats = app.staticTexts["项目分布"]
+    XCTAssertTrue(original.isHittable)
+    app.swipeLeft()
+    XCTAssertTrue(stats.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    app.swipeRight()
+    XCTAssertTrue(original.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    app.buttons["统计"].tap()
+    XCTAssertTrue(stats.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    app.buttons["项目"].tap()
+    XCTAssertTrue(original.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    let mode = app.buttons["项目调度"].firstMatch
+    mode.tap()
+    app.buttons["默认并行"].firstMatch.tap()
+    XCTAssertEqual(mode.value as? String, "并行")
+    mode.tap()
+    app.buttons["默认串行"].firstMatch.tap()
+    let menu = app.buttons["codex-mobile 项目菜单"].firstMatch
+    menu.tap()
+    app.buttons["新建项目分组"].firstMatch.tap()
+    let dialog = app.alerts.firstMatch
+    dialog.textFields.firstMatch.tap()
+    dialog.textFields.firstMatch.typeText("Mobile")
+    dialog.buttons["新建并加入"].tap()
+    let custom = app.staticTexts["Mobile"]
+    XCTAssertTrue(custom.waitForExistence(timeout: 5))
+    XCTAssertEqual(menu.value as? String, "Mobile")
+    menu.tap()
+    app.buttons["恢复默认分组"].firstMatch.tap()
+    XCTAssertTrue(original.waitForExistence(timeout: 5))
+    menu.tap()
+    app.buttons["添加到项目分组"].firstMatch.tap()
+    app.buttons["Mobile"].firstMatch.tap()
+    XCTAssertTrue(custom.waitForExistence(timeout: 5))
+    XCTAssertEqual(menu.value as? String, "Mobile")
+    menu.tap()
+    app.buttons["恢复默认分组"].firstMatch.tap()
+    XCTAssertTrue(original.waitForExistence(timeout: 5))
+  }
 }

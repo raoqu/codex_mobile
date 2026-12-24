@@ -18,14 +18,15 @@ import (
 )
 
 type Project struct {
-	Desktop  bool   `json:"desktop,omitempty"`
-	ReadOnly bool   `json:"readOnly,omitempty"`
-	Hidden   bool   `json:"hidden,omitempty"`
-	ID       string `json:"id"`
-	Group    string `json:"group"`
-	Name     string `json:"name"`
-	Path     string `json:"path,omitempty"`
-	Mode     string `json:"mode"`
+	SourceGroup string `json:"sourceGroup,omitempty"` // set on the wire only when a mobile choice overrides the source
+	Desktop     bool   `json:"desktop,omitempty"`
+	ReadOnly    bool   `json:"readOnly,omitempty"`
+	Hidden      bool   `json:"hidden,omitempty"`
+	ID          string `json:"id"`
+	Group       string `json:"group"`
+	Name        string `json:"name"`
+	Path        string `json:"path,omitempty"`
+	Mode        string `json:"mode"`
 }
 type Chat struct {
 	Desktop     bool  `json:"desktop,omitempty"`
@@ -64,9 +65,11 @@ type Job struct {
 	Items     []Item `json:"items,omitempty"`
 }
 type State struct {
-	Projects []*Project `json:"projects"`
-	Chats    []*Chat    `json:"chats"`
-	Jobs     []*Job     `json:"jobs"`
+	CustomGroups []string          `json:"customGroups,omitempty"`
+	GroupChoices map[string]string `json:"groupChoices,omitempty"`
+	Projects     []*Project        `json:"projects"`
+	Chats        []*Chat           `json:"chats"`
+	Jobs         []*Job            `json:"jobs"`
 }
 type Action struct {
 	Op      string `json:"op"`
@@ -324,6 +327,13 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 		}
 		id = uid()
 		s.Chats = append(s.Chats, &Chat{ID: id, Title: a.Text, Project: p.ID, Mode: "inherit"})
+	case "createGroup", "assignGroup":
+		if p == nil || p.Hidden {
+			return "", invalid
+		}
+		if err := s.groupProject(p, a.Op == "createGroup", a.Text); err != nil {
+			return "", err
+		}
 	case "projectMode":
 		if p == nil || (a.Text != "parallel" && a.Text != "serial") {
 			return "", invalid

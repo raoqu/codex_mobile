@@ -3,7 +3,7 @@
 ## 组件
 
 - `host/` 使用 Go 1.24.4 和纯 Go SQLite 驱动 modernc.org/sqlite v1.45.0。入口 `main.go` 管理 HTTPS、认证、命令与 SSE。`state.go` 负责调度和持久化，`codex.go` 实现 Codex App Server 的 stdio 协议，`inbox.go` 提供可选的文件数据源。
-- `ios/` 是 SwiftUI 应用，最低 iOS 17。本次使用 Xcode 27.1、Swift 6.4 编译器的 Swift 5 模式。XcodeGen 2.44.1 的定义和生成的 Xcode 工程一起提交。修改 project.yml 后在 ios 目录执行 `xcodegen generate`。App.swift 展示项目和会话，Conversation.swift 显示队列和任务，Client.swift 管理连接、重连和钥匙串，Pairing.swift 扫描二维码或接收粘贴内容。
+- `ios/` 是 SwiftUI 应用，最低 iOS 17。本次使用 Xcode 27.1、Swift 6.4 编译器的 Swift 5 模式。XcodeGen 2.44.1 的定义和生成的 Xcode 工程一起提交。修改 project.yml 后在 ios 目录执行 `xcodegen generate`。App.swift 默认展示项目和紧凑会话列表，底部标签与左右滑动共用分页状态，统计页复用同一份索引，Conversation.swift 显示队列和任务，Client.swift 管理连接、重连和钥匙串，Pairing.swift 扫描二维码或接收粘贴内容。
 - `server/` 是可选的内网 TCP 转发器。手机与 Mac 直接建立 TLS 1.3 会话。中继只转发字节，限制为私网地址和 64 个并发连接。两端已互通时无需部署中继。它不提供离线推送或 NAT 穿透。
 - `scripts/` 放置构建、验签、配对、健康探测和模拟器测试工具，Swift 不引入外部依赖。终端 Codex CLI 实测版本 0.132.0，桌面内置程序实测 0.179.0-alpha.5.1，升级时应先执行本地协议测试。
 
@@ -24,6 +24,7 @@ Codex 在任务执行期间按原生策略自动压缩。用户也可将 thread/
 - desktop.go 从 state_5.sqlite 的 projects、project_roots 和 threads 读取名称、目录、顺序和未归档的桌面用户会话。用 .codex-global-state.sqlite 的 settings 还原项目 ID 映射、置顶顺序、会话分配和未归组标记。保留移动端自建项目和调度设置。匹配已有目录时复用原项目，匹配原线程时去重。归档或删除会话后移出手机列表，有本机任务的记录留在主机供审计。
 - 使用 thread_history_1.sqlite 的 thread_history_projection_state 和最新轮次状态判定更新。history.go 按 thread_turns 的顺序读取 thread_items，每页 20 轮，默认预热最近 4 个已结束会话的首页。只展示用户文字、助手可见消息、计划和简化的活动标记，图片显示占位，跳过系统信息、推理、原始工具输出和命令参数。单条用户文字最多 32,000 字符，助手消息最多 64,000 字符。桌面端仍保留原文。
 - 索引缓存在主机 state.json。最近访问的页面放入内存 LRU，按序列化数据计量，最多 16 MiB 或 64 页。已结束会话单页不超过 4 MiB 时原子写入 desktop-pages 目录，权限 0600。启动和写入时清理超过 7 天或超出 96 MiB 的旧页。版本不匹配时重建。历史页与队列独立，按原始 turn ID 消除同一移动任务的两份记录。
+- groups.go 将移动端分组名称列表 customGroups 和项目 ID 对应的分组选择 groupChoices 保存在主机 state.json 中。移动端每个项目只归属一个分组，同一主机上的设备共享设置，原始分组随来源更新。SSE 快照的 groups 包含可选分组，包括已经建好但暂时为空的分组。项目的 group 为当前展示值，覆盖时 sourceGroup 为来源值。分组、项目、会话一起参与增量索引比较。
 - iOS 首屏只请求目录和状态，每项目默认展示 3 个会话，可展开或搜索。打开会话时才拉正文，载入更早内容每次扩大 20 轮，连接期间只推送变化的任务，切换会话时释放上一会话正文。使用临时 URLSession，不把消息存入本地数据库。手机连接断开后主机仍可独立更新。
 - 归属明确且目录可用的空闲桌面会话可以提交新任务，使用桌面内置 Codex 的 thread/resume 和 excludeTurns。源数据的读取和主动续写分开，主动任务会由 Codex 自己写入原会话。桌面执行中的会话禁止从另一进程引导或打断，手机任务仍按原规则排队和引导。未分组、目录缺失、工作目录与项目不匹配的会话仅查看。两个独立进程没有分布式锁，同一会话或目录应避免在两端同时发起写任务。手机自建项目和分组不会反向写入桌面侧栏。
 
@@ -35,7 +36,7 @@ Codex 在任务执行期间按原生策略自动压缩。用户也可将 thread/
 
 - GET /health 返回构建提交。
 - GET /v1/stream?chat=会话ID&limit=20 返回 SSE。首次含项目、会话和选中会话最近一页任务，后续传送顺序和有变化的任务，约 140 ms 合并一次。新客户端加 delta=1，若目录未变化，reuseIndex 为 true，沿用同一连接已收到的索引。历史窗口上限 500 轮。空闲 15 秒保活。断线重订阅时重建快照，iOS 在后台暂停订阅，Mac 上的任务继续运行。
-- POST /v1/action 接收 JSON。操作 op 可为 new、projectMode、mode、enqueue、up、cancel、steer、stop、compact。project / chat / job 为各实体 ID，text 是标题、模式或输入。enqueue 和 compact 的 id 为客户端生成的幂等键。最多 128 KiB。不提供任意路径注册和远程 shell 接口。
+- POST /v1/action 接收 JSON。操作 op 可为 new、createGroup、assignGroup、projectMode、mode、enqueue、up、cancel、steer、stop、compact。project / chat / job 为各实体 ID，text 是标题、分组名、模式或输入。createGroup 会新建分组并加入指定项目，分组名去除首尾空白后需为 1 至 32 个字符，不含控制字符，不能与已有名称重名。assignGroup 按名称选择已有分组，空字符串恢复来源分组。enqueue 和 compact 的 id 为客户端生成的幂等键。最多 128 KiB。不提供任意路径注册和远程 shell 接口。
 
 ## 外部数据源
 

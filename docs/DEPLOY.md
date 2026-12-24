@@ -7,11 +7,11 @@
 - `./dev.sh check` 检查格式、脚本语法、go vet、竞态、单元测试、TLS 中继、真实 Codex 程序对本地 Responses 测试接口的恢复、引导和压缩，最后编译模拟器应用。不使用线上模型。
 - `./dev.sh` 启动签名开发主机和 iOS 模拟器。回环端口 DEV_PORT 默认 18764，状态在 .local/dev。发送任务会调用真实模型并有权修改本项目。Ctrl+C 停止主机。
 - `SIMULATOR_ID=<模拟器UDID> ./dev.sh ui` 在隔离目录和 18763 端口上使用 Python 测试替身跑 XCUITest。用 `xcrun simctl list devices available` 查找 UDID。开发和测试会更换所选模拟器的配对，重新运行部署可切回正式主机。
-- 直接开发 Swift 可打开 ios/CodexMobile.xcodeproj。修改工程定义后在 ios 下运行 `xcodegen generate`。脚本的模拟器目标为 arm64。
+- 直接开发 Swift 可打开 ios/CodexMobile.xcodeproj。修改工程定义后在 ios 下运行 `xcodegen generate`。脚本的模拟器目标为 arm64。仓库根目录运行 `xcrun swift scripts/icon.swift` 可重新生成桌面图标和应用内标记。
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.1、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.2、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
 
 Apple Development 团队 4KWT6HL672，叶证书 SHA-1 为 F819C0842C0FAC385565783C2CE60FB902D8F241。主机标识 cc.raoqu.codex-mobile.host，iOS 标识 cc.raoqu.codex-mobile。主机和模拟器包通过 scripts/sign.sh 使用钥匙串固定签名，真机包由 Xcode 开发签名后校验同一证书。预期要求在 scripts/host.req 与 scripts/sign.sh。证书更换需要同步更新、重新验证固定安装位置和权限。未验证所有系统权限在升级后的延续性。
 

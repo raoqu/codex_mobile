@@ -4,13 +4,13 @@ import SwiftUI
 
 struct Project: Codable, Identifiable, Equatable {
   let id, group, name, mode: String
+  let sourceGroup: String?
   let desktop, readOnly: Bool?
 }
 struct Chat: Codable, Identifiable, Equatable {
   let id, project, title, mode, last: String
   let thread: String?
   let desktop, readOnly, busy, pinned: Bool?
-  let updated: Int64?
   var active: Bool { running || busy == true }
   let running: Bool
   let waiting, compactions, used, window: Int
@@ -28,6 +28,7 @@ struct Job: Codable, Identifiable, Equatable {
 }
 struct Snapshot: Decodable, Equatable {
   var projects: [Project] = []
+  var groups: [String]?
   var chats: [Chat] = []
   var jobs: [Job] = []
   var selected = ""
@@ -219,6 +220,7 @@ final class Client: ObservableObject {
             guard key == selected else { return }
             if snapshot.reuseIndex == true {
               snapshot.projects = data.projects
+              snapshot.groups = data.groups
               snapshot.chats = data.chats
             }
             snapshot.reuseIndex = nil
