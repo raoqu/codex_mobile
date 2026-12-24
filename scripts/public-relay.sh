@@ -106,7 +106,7 @@ REMOTE
   exit 1
 }
 trap rollback ERR
-server "$fingerprint" "$arch" "$routes" "$site" <<'REMOTE'
+if ! server "$fingerprint" "$arch" "$routes" "$site" <<'REMOTE'
 set -euo pipefail
 umask 022
 rel="$1/releases/$2"
@@ -125,7 +125,7 @@ Description=Codex Mobile authenticated WSS relay
 After=network-online.target
 [Service]
 LoadCredential=routes:$1/current/routes.json
-ExecStart=$1/current/relay -listen 127.0.0.1:8766 -routes %d/routes
+ExecStart=$1/current/relay -listen 127.0.0.1:8766 -routes \${CREDENTIALS_DIRECTORY}/routes
 Restart=on-failure
 DynamicUser=yes
 NoNewPrivileges=yes
@@ -152,6 +152,9 @@ if [[ "$site" = new ]];then
   touch site-added
 fi
 REMOTE
+then
+  rollback
+fi
 # Probe through the public DNS name with OS trust, then use each Mac's own
 # pinned host probe, including a real, read-only authenticated SSE request.
 ready=0
@@ -163,7 +166,7 @@ for _ in {1..32}; do
 done
 test "$ready" = 1
 for entry in "${hosts[@]}"; do
-  run_mac "${entry%%=*}" probe "$commit"
+  run_mac "${entry%%=*}" probe "$commit" || rollback
 done
 trap - ERR
 echo "WSS relay verified: $url (${#hosts[@]} hosts) $commit"
