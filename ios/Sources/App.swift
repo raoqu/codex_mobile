@@ -408,10 +408,13 @@ struct Statistics: View {
   let groups: [String]
   var body: some View {
     let active = client.data.chats.filter { $0.active || $0.waiting > 0 }
-    let counts = Dictionary(grouping: client.data.projects, by: \.group).mapValues(\.count)
+    let projects = Dictionary(grouping: client.data.projects, by: \.group)
+    let chatsByProject = client.data.chats.reduce(into: [String: Int]()) { counts, chat in
+      counts[chat.project, default: 0] += 1
+    }
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 12) {
-        Overview()
+        Overview(groupCount: projects.count)
         if !active.isEmpty {
           Text("当前任务").font(.headline).padding(.top, 8)
           VStack(spacing: 0) {
@@ -421,25 +424,34 @@ struct Statistics: View {
             }
           }.background(Color.paper, in: .rect(cornerRadius: 17))
         }
-        HStack {
-          Text("项目分布").font(.headline)
-          Spacer()
-          Text("\(client.data.projects.count) 个项目").font(.subheadline).foregroundStyle(.secondary)
-        }.padding(.top, 8)
+        Text("项目分布").font(.headline).padding(.top, 8)
         VStack(spacing: 18) {
-          if counts.isEmpty {
+          if projects.isEmpty {
             Text("暂无项目").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity)
           }
           ForEach(groups, id: \.self) { name in
-            if let count = counts[name] {
+            if let members = projects[name] {
+              let count = members.count
+              let chats = members.reduce(0) { $0 + chatsByProject[$1.id, default: 0] }
+              let totals = "\(count) 个项目 · \(chats) 个会话"
               VStack(spacing: 8) {
-                HStack {
-                  Text(name)
-                  Spacer()
-                  Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
-                }.font(.subheadline)
+                ViewThatFits(in: .horizontal) {
+                  HStack {
+                    Text(name).fontWeight(.medium).fixedSize()
+                    Spacer(minLength: 12)
+                    Text(totals).fixedSize().foregroundStyle(.secondary)
+                  }
+                  VStack(alignment: .leading, spacing: 4) {
+                    Text(name).fontWeight(.medium)
+                    Text(totals).foregroundStyle(.secondary)
+                  }.frame(maxWidth: .infinity, alignment: .leading)
+                }.font(.subheadline).monospacedDigit()
                 ProgressView(value: Double(count), total: Double(client.data.projects.count))
+                  .tint(Color.iris)
               }
+              .accessibilityElement(children: .ignore)
+              .accessibilityLabel(name).accessibilityValue(totals)
+              .accessibilityIdentifier("distribution-\(name)")
             }
           }
         }.padding(18).background(Color.paper, in: .rect(cornerRadius: 17))
@@ -450,13 +462,21 @@ struct Statistics: View {
 
 struct Overview: View {
   @EnvironmentObject var client: Client
+  @Environment(\.dynamicTypeSize) private var typeSize
+  let groupCount: Int
   var body: some View {
-    HStack(spacing: 25) {
+    let layout =
+      typeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 0))
+    layout {
+      number("项目组", groupCount)
+      number("项目", client.data.projects.count)
       number("会话", client.data.chats.count)
       number("执行中", client.data.chats.filter(\.active).count)
       number("排队中", client.data.chats.reduce(0) { $0 + $1.waiting })
     }
-    .frame(maxWidth: .infinity, alignment: .leading).padding(22).foregroundStyle(.white)
+    .padding(.vertical, 22).padding(.horizontal, typeSize.isAccessibilitySize ? 20 : 10)
+    .foregroundStyle(.white)
     .background(alignment: .trailing) {
       Canvas { c, size in
         let w = size.width
@@ -479,7 +499,7 @@ struct Overview: View {
             Path(ellipseIn: .init(x: w - 146, y: y - 3, width: 6, height: 6)),
             with: .color(Color(red: 0.57, green: 1, blue: 0.92)))
         }
-      }.allowsHitTesting(false)
+      }.offset(x: 58, y: 16).opacity(0.25).allowsHitTesting(false)
     }
     .background(
       LinearGradient(
@@ -490,9 +510,18 @@ struct Overview: View {
     .clipShape(.rect(cornerRadius: 24))
   }
   func number(_ label: String, _ value: Int) -> some View {
-    VStack(alignment: .leading, spacing: 5) {
-      Text("\(value)").font(.system(.title, design: .rounded, weight: .semibold)).monospacedDigit()
-      Text(label).font(.caption).opacity(0.8)
+    let layout =
+      typeSize.isAccessibilitySize
+      ? AnyLayout(HStackLayout()) : AnyLayout(VStackLayout(spacing: 5))
+    return layout {
+      Text("\(value)").font(.system(.title, design: .rounded, weight: .semibold))
+        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
+      if typeSize.isAccessibilitySize { Spacer() }
+      Text(label).font(.caption).opacity(0.9).lineLimit(1).minimumScaleFactor(0.75)
     }
+    .frame(minWidth: 0, maxWidth: .infinity)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(label).accessibilityValue("\(value)")
+    .accessibilityIdentifier("overview-\(label)")
   }
 }
