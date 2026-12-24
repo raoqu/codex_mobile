@@ -107,20 +107,26 @@ enum Vault {
     return pairs
   }
   static func read() throws -> [Pair] {
+    guard let data = try readValue(query) else { return [] }
+    return try decode(data)
+  }
+  static func readValue(_ query: [String: Any]) throws -> Data? {
     var q = query
     q[kSecReturnData as String] = true
     var value: CFTypeRef?
     let status = SecItemCopyMatching(q as CFDictionary, &value)
-    if status == errSecItemNotFound { return [] }
+    if status == errSecItemNotFound { return nil }
     guard status == errSecSuccess, let data = value as? Data else {
       throw Failure("无法读取钥匙串，请解锁设备后重试")
     }
-    return try decode(data)
+    return data
   }
   static func replace(_ pairs: [Pair]) throws {
-    if !pairs.isEmpty {
+    try writeValue(pairs.isEmpty ? nil : try JSONEncoder().encode(pairs), for: query)
+  }
+  static func writeValue(_ data: Data?, for query: [String: Any]) throws {
+    if let data {
       var q = query
-      let data = try JSONEncoder().encode(pairs)
       q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
       q[kSecValueData as String] = data
       var status = SecItemAdd(q as CFDictionary, nil)
@@ -195,7 +201,62 @@ final class Client: ObservableObject {
   private var limit = 20
   private var foreground = true
   private var discovering = Set<String>()
+  @Published private(set) var shareProjectID: String?
+  private let sharing: Bool
+
+  // A share has no live session until Send. Never read or update the app's
+  // private pairing list from the extension.
+  private init(sharing pair: Pair) {
+    sharing = true
+    hosts = [pair]
+    connect()
+  }
+
+  static func sendShare(
+    to target: ShareDestination, prompt: String, id: String, files: [DraftFile]
+  ) async throws {
+    guard try ShareDestination.read() == target else {
+      throw Failure("分享设置已更改，请重新分享。")
+    }
+    let client = Client(sharing: target.pair)
+    defer {
+      client.stream?.cancel()
+      client.tunnel?.stop()
+      client.session?.invalidateAndCancel()
+    }
+    await client.refresh()
+    guard client.online else { throw Failure(client.issue ?? "暂时无法连接主机，请稍后重试") }
+    guard let project = client.data.projects.first(where: { $0.id == target.project.id }),
+      project.readOnly != true, try ShareDestination.read() == target
+    else { throw Failure("分享设置已更改或项目不可用，请在统计页的设置中确认默认项目后重新分享。") }
+    if project.desktop == true, let issue = client.data.syncIssue { throw Failure(issue) }
+    let result = try await client.create(project: project.id, prompt: prompt, id: id, files: files)
+    guard result.queued else { throw Failure("主机未确认任务，请在应用中检查会话。") }
+  }
+
+  func chooseShareProject(_ project: Project?) throws {
+    guard let pair else { throw Failure("请先连接主机") }
+    try ShareDestination.save(project.map { ShareDestination(pair: pair, project: $0) })
+    UserDefaults.standard.set(project?.id, forKey: ShareDestination.preference(for: pair.pin))
+    shareProjectID = project?.id
+  }
+
+  private func syncShareProject() {
+    guard !sharing, let id = shareProjectID else { return }
+    let project = data.projects.first { $0.id == id && $0.readOnly != true }
+    if project == nil && data.syncIssue != nil { return }
+    do {
+      if let pair, let project,
+        try ShareDestination.read() == ShareDestination(pair: pair, project: project)
+      {
+        return
+      }
+      try chooseShareProject(project)
+    } catch { alert = error.localizedDescription }
+  }
+
   init() {
+    sharing = false
     do {
       let saved = try Vault.read()
       hosts = saved
@@ -278,14 +339,19 @@ final class Client: ObservableObject {
   private func switchTo(_ list: [Pair]) throws {
     // Never overwrite a vault that could not be read at launch.
     guard try Vault.read() == hosts else { throw Failure("主机列表有变化，请重新打开应用") }
-    try Vault.replace(list)
     let changed = list.first != pair
+    if changed { try ShareDestination.save(nil) }
+    try Vault.replace(list)
+    for host in hosts where !list.contains(where: { $0.pin == host.pin }) {
+      UserDefaults.standard.removeObject(forKey: ShareDestination.preference(for: host.pin))
+    }
     hosts = list
     if changed || session == nil { connect() }
   }
   // Update only the route of an existing pair. Keep its credentials,
   // selection, any open conversation and the other hosts intact.
   private func learnRoute(_ raw: String, for p: Pair) {
+    guard !sharing else { return }
     let route = raw.isEmpty ? nil : raw
     guard
       let index = hosts.firstIndex(where: {
@@ -300,6 +366,7 @@ final class Client: ObservableObject {
       guard try Vault.read() == hosts else { return }
       try Vault.replace(updated)
       hosts = updated
+      if online && pair?.pin == p.pin { syncShareProject() }
     } catch {
       alert = error.localizedDescription
     }
@@ -343,12 +410,15 @@ final class Client: ObservableObject {
     data = Snapshot()
     selected = ""
     limit = 20
+    shareProjectID = nil
     guard let p = pair, p.valid else { return }
     let cfg = URLSessionConfiguration.ephemeral
     cfg.timeoutIntervalForRequest = 45
     cfg.timeoutIntervalForResource = 86400
     cfg.urlCache = nil
     session = URLSession(configuration: cfg, delegate: Pinned(p.pin), delegateQueue: nil)
+    guard !sharing else { return }
+    shareProjectID = UserDefaults.standard.string(forKey: ShareDestination.preference(for: p.pin))
     discoverRoutes()
     watch()
   }
@@ -448,6 +518,9 @@ final class Client: ObservableObject {
               jobs = jobs.filter { retained.contains($0.key) }
             }
             if loadingHistory { loadingHistory = false }
+            let refreshProject =
+              !online || data.projects != snapshot.projects
+              || data.syncIssue != snapshot.syncIssue
             if !online {
               endpoint = base
               triedAlternate = false
@@ -455,8 +528,10 @@ final class Client: ObservableObject {
               issue = nil
             }
             if data != snapshot { data = snapshot }
+            if refreshProject { syncShareProject() }
             finish?()
             finish = nil
+            if sharing { return }
           }
           throw Failure("主机断开，正在重连")
         } catch {

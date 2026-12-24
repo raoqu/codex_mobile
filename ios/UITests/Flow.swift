@@ -555,4 +555,115 @@ final class Flow: XCTestCase {
     XCTAssertTrue(projects.wait(for: \.isHittable, toEqual: true, timeout: 6))
     XCTAssertTrue(app.buttons["项目"].isSelected)
   }
+
+  @MainActor
+  func testShareExtension() throws {
+    #if !targetEnvironment(simulator)
+      throw XCTSkip("仅使用隔离的模拟器分享内容")
+    #endif
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
+    app.buttons["统计"].tap()
+    let menu = app.buttons["统计菜单"]
+    XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    let count = app.descendants(matching: .any)["overview-会话"].firstMatch
+    let initial = try XCTUnwrap(Int(count.value as? String ?? ""))
+    menu.tap()
+    app.buttons["设置"].firstMatch.tap()
+    let destination = app.buttons["share-project-mac-p"].firstMatch
+    XCTAssertTrue(destination.waitForExistence(timeout: 6))
+    destination.tap()
+    XCTAssertTrue(destination.wait(for: \.isSelected, toEqual: true, timeout: 5))
+    capture("share-settings")
+    app.buttons["完成"].firstMatch.tap()
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
+
+    // Exercise the actual iOS share sheet and embedded extension, using only
+    // files served by the isolated host and its synthetic desktop project.
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Desktop conversation"))
+      .firstMatch
+    let editor = app.descendants(matching: .any)["share-composer"].firstMatch
+    let send = app.buttons["share-send"].firstMatch
+    func openShare(_ label: String) {
+      let link = app.buttons[label].firstMatch
+      XCTAssertTrue(link.wait(for: \.isHittable, toEqual: true, timeout: 8))
+      link.tap()
+      let share = app.buttons["分享或用其他应用打开"].firstMatch
+      XCTAssertTrue(share.wait(for: \.isHittable, toEqual: true, timeout: 6))
+      share.tap()
+      let action = app.cells.matching(NSPredicate(format: "label == 'Codex Mobile'")).firstMatch
+      XCTAssertTrue(action.wait(for: \.isHittable, toEqual: true, timeout: 8))
+      action.tap()
+      XCTAssertTrue(editor.waitForExistence(timeout: 12))
+      XCTAssertTrue(app.staticTexts["Desktop example"].firstMatch.exists)
+      XCTAssertTrue(app.buttons["remove-attachment"].firstMatch.exists)
+      XCTAssertTrue(send.isEnabled)
+    }
+    func closePreview() {
+      XCTAssertTrue(editor.waitForNonExistence(timeout: 12))
+      // Cancel returns to the system share sheet. Tap its backdrop to dismiss.
+      if app.cells.matching(NSPredicate(format: "label == 'Codex Mobile'")).firstMatch.exists {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).tap()
+      }
+      let done = app.buttons["完成"].firstMatch
+      XCTAssertTrue(done.wait(for: \.isHittable, toEqual: true, timeout: 6))
+      done.tap()
+    }
+    func checkCount(_ expected: Int) {
+      app.navigationBars.buttons.firstMatch.tap()
+      XCTAssertTrue(app.buttons["项目组筛选"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+      app.buttons["统计"].tap()
+      XCTAssertTrue(count.wait(for: \.isHittable, toEqual: true, timeout: 6))
+      XCTAssertEqual(count.value as? String, String(expected))
+      app.buttons["项目"].tap()
+      XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    }
+    XCTAssertTrue(row.waitForExistence(timeout: 8))
+    row.tap()
+    openShare("下载高清成品")
+    XCTAssertTrue(
+      app.buttons.matching(NSPredicate(format: "label BEGINSWITH '预览 '")).firstMatch.exists)
+    capture("share-photo")
+    app.buttons["remove-attachment"].firstMatch.tap()
+    XCTAssertFalse(send.isEnabled)
+    app.buttons["取消"].firstMatch.tap()
+    closePreview()
+    openShare("视频")
+    XCTAssertTrue(app.staticTexts["短片.mp4"].firstMatch.exists)
+    capture("share-video")
+    app.buttons["取消"].firstMatch.tap()
+    closePreview()
+    checkCount(initial)
+    row.tap()
+    openShare("查看编辑提示词")
+    editor.tap()
+    editor.typeText("Shared file")
+    capture("share-draft")
+    send.tap()
+    closePreview()
+    checkCount(initial + 1)
+    let created = app.buttons.matching(
+      NSPredicate(format: "label CONTAINS 'Shared file' OR label CONTAINS 'Phone title'")
+    ).firstMatch
+    XCTAssertTrue(created.waitForExistence(timeout: 8))
+    created.tap()
+    XCTAssertTrue(app.staticTexts["Shared file"].firstMatch.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["Fixture complete"].firstMatch.waitForExistence(timeout: 12))
+
+    // Restore the three-row desktop fixture so subsequent navigation tests
+    // see all of their tasks without expanding the project.
+    app.buttons["会话菜单"].tap()
+    let archive = app.buttons["归档会话"].firstMatch
+    XCTAssertTrue(archive.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+    archive.tap()
+    app.alerts.firstMatch.buttons["归档"].tap()
+    XCTAssertTrue(app.buttons["项目组筛选"].wait(for: \.isHittable, toEqual: true, timeout: 8))
+    app.buttons["统计"].tap()
+    XCTAssertTrue(count.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    XCTAssertEqual(count.value as? String, String(initial))
+  }
 }

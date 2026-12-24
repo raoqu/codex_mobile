@@ -36,8 +36,8 @@ struct DraftFile: Identifiable {
   }
 
   // Downsample camera images before encoding. Do not upload the photo's location metadata.
-  static func photo(_ source: CGImageSource) throws -> DraftFile {
-    let image = try thumbnail(source, limit: 4096)
+  static func photo(_ source: CGImageSource, limit: Int = 4096) throws -> DraftFile {
+    let image = try thumbnail(source, limit: limit)
     guard let data = image.jpegData(compressionQuality: 0.9), data.count <= maximumSize else {
       throw Failure("图片过大，请选择较小的照片")
     }
@@ -46,14 +46,14 @@ struct DraftFile: Identifiable {
       thumbnail: try thumbnail(source, limit: 144), fromPhotos: true)
   }
 
-  static func document(_ url: URL) throws -> DraftFile {
+  static func document(_ url: URL, named: String? = nil) throws -> DraftFile {
     let scoped = url.startAccessingSecurityScopedResource()
     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
     var error: NSError?
     var result: Result<DraftFile, Error>?
     NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &error) { local in
       result = Result {
-        let name = url.lastPathComponent
+        let name = named ?? url.lastPathComponent
         let values = try local.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
         guard values.isRegularFile == true else { throw Failure("请选择普通文件") }
         guard (values.fileSize ?? 0) <= maximumSize else {
@@ -83,7 +83,7 @@ struct DraftFile: Identifiable {
   {
     var meta: [String: Any] = fields
     meta["files"] = files.map { ["name": $0.name, "image": $0.thumbnail != nil] as [String: Any] }
-    var data = Data()
+    var data = Data(capacity: files.reduce(8192) { $0 + $1.data.count })
     func part(_ name: String, _ bytes: Data) {
       data.append(
         Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n".utf8))
@@ -204,7 +204,9 @@ struct DraftAttachments: View {
                     .clipShape(.rect(cornerRadius: 9))
                 }.accessibilityLabel("预览 " + file.name)
               } else {
-                Image(systemName: "doc.fill").font(.title2).foregroundStyle(Color.iris).frame(
+                Image(systemName: ChatFile.symbol(for: file.name)).font(.title2).foregroundStyle(
+                  Color.iris
+                ).frame(
                   width: 32)
               }
               VStack(alignment: .leading, spacing: 3) {

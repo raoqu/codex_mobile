@@ -7,7 +7,7 @@ if [[ "${1:-}" = check ]]; then
   for f in *.sh scripts/*.sh; do bash -n "$f"; done
   go vet ./...
   go test -count=1 -timeout 75s -race ./...
-  xcrun swift-format lint -s ios/Sources/*.swift ios/UITests/*.swift scripts/*.swift
+  xcrun swift-format lint -s ios/Sources/*.swift ios/Share/*.swift ios/UITests/*.swift scripts/*.swift
   scripts/ios.sh Debug
   echo "Go, Codex 本地协议、TLS 中继和 iOS 模拟器构建检查通过"
   exit

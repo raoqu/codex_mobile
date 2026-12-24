@@ -11,7 +11,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.15.1、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.16、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.16（iOS 构建号 18）包含系统分享扩展，主机沿用 1.14 起的附件协议，无需重新配对或更新中继。安装后在「统计」→「…」→「设置」选择默认项目。从其他应用分享文件到 Codex Mobile 时先检查项目名和附件，再发送。模拟器 UI 测试通过系统分享面板调用内嵌扩展，使用隔离的桌面项目和本地测试替身。
 
 1.15.1（iOS 构建号 17）修复从「统计」的「当前任务」进入会话后返回到其他会话的问题。修复仅需升级 iOS，主机协议、配对和中继均不变。模拟器用 testTaskNavigation 在两条任务同时执行时验证标题、正文、返回按钮、侧滑返回和项目页入口。
 
@@ -29,7 +31,7 @@
 
 1.10 的空白会话入口、首条消息与会话一起保存、桌面短标题和项目移除同步需升级 Go 主机及 iOS，沿用已有配对和中继。新版手机连接旧主机时仍可在首次发送时分两次创建和入队，标题使用首条消息。旧手机连接新主机仍只创建标题草稿。
 
-Apple Development 团队 4KWT6HL672，叶证书 SHA-1 为 F819C0842C0FAC385565783C2CE60FB902D8F241。主机标识 cc.raoqu.codex-mobile.host，iOS 标识 cc.raoqu.codex-mobile。主机和模拟器包通过 scripts/sign.sh 使用钥匙串固定签名，真机包由 Xcode 开发签名后校验同一证书。预期要求在 scripts/host.req 与 scripts/sign.sh。证书更换需要同步更新、重新验证固定安装位置和权限。未验证所有系统权限在升级后的延续性。
+Apple Development 团队 4KWT6HL672，叶证书 SHA-1 为 F819C0842C0FAC385565783C2CE60FB902D8F241。主机标识 cc.raoqu.codex-mobile.host，iOS 标识 cc.raoqu.codex-mobile，内嵌扩展 PlugIns/Share.appex 标识 cc.raoqu.codex-mobile.Share。两者使用同团队的钥匙串访问组 `$(AppIdentifierPrefix)cc.raoqu.codex-mobile.sharing`，主应用保留原私有组作为第一组。扩展和主应用分别验签。主机和模拟器包通过 scripts/sign.sh 使用钥匙串固定签名，真机包由 Xcode 开发签名后校验同一证书。预期要求在 scripts/host.req 与 scripts/sign.sh。证书更换需要同步更新、重新验证固定安装位置和权限。未验证所有系统权限在升级后的延续性。
 
 发布清单使用仓库外的 P-256 私钥 SIGNING_KEY_FILE，默认 ~/.config/codex-mobile/release.key。固定公钥文件 scripts/release.pub 的 SHA-256 为 2f88ec81588050dc85c4527cce3d0e6f376b1f8a5aefa0ebae2c1167b45e8c98。私钥首次独立配置，目录 0700，文件 0600，由维护者备份。构建不会补建私钥。更换身份前单独审核公钥和已知指纹。
 

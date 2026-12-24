@@ -470,7 +470,82 @@ struct ChatRow: View {
   }
 }
 
+private struct ShareSettings: View {
+  @EnvironmentObject private var client: Client
+  @Environment(\.dismiss) private var dismiss
+  @State private var filter = ""
+  @State private var error: String?
+  let order: GroupOrder
+
+  var body: some View {
+    let projects = client.data.projects.filter {
+      $0.readOnly != true
+        && (filter.isEmpty || $0.name.localizedCaseInsensitiveContains(filter)
+          || $0.group.localizedCaseInsensitiveContains(filter))
+    }
+    let current = projects.first { $0.id == client.shareProjectID }
+    NavigationStack {
+      List {
+        if filter.isEmpty {
+          Section {
+            LabeledContent("主机", value: client.pair?.label ?? "")
+            LabeledContent("默认项目", value: current?.name ?? "未设置")
+            if client.shareProjectID != nil {
+              Button("清除默认项目") { choose(nil) }
+            }
+          } header: {
+            Text("接收分享")
+          } footer: {
+            Text("从其他应用分享照片、视频或文件时，会在下方选中的项目中打开新会话。点「发送」后才会上传附件并创建会话。")
+          }
+        }
+        if projects.isEmpty {
+          Text(filter.isEmpty ? "暂无可用项目" : "未找到匹配的项目").foregroundStyle(.secondary)
+        }
+        ForEach(order.visible, id: \.self) { group in
+          let members = projects.filter { $0.group == group }
+          if !members.isEmpty {
+            Section(group) {
+              ForEach(members) { project in
+                let selected = project.id == client.shareProjectID
+                Button {
+                  choose(project)
+                } label: {
+                  HStack {
+                    Label(project.name, systemImage: "folder").foregroundStyle(.primary)
+                    Spacer()
+                    if selected { Image(systemName: "checkmark").fontWeight(.semibold) }
+                  }.contentShape(Rectangle())
+                }
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("share-project-" + project.id)
+                .disabled(
+                  !client.online || (project.desktop == true && client.data.syncIssue != nil))
+              }
+            }
+          }
+        }
+      }
+      .searchable(text: $filter, prompt: "搜索项目或分组")
+      .navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
+      .toolbar { Button("完成") { dismiss() } }
+      .alert(
+        "无法修改默认项目", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })
+      ) {
+        Button("好") { error = nil }
+      } message: {
+        Text(error ?? "")
+      }
+    }
+  }
+
+  private func choose(_ project: Project?) {
+    do { try client.chooseShareProject(project) } catch { self.error = error.localizedDescription }
+  }
+}
+
 struct Statistics: View {
+  @State private var showSettings = false
   @EnvironmentObject var client: Client
   let order: GroupOrder
   let saveOrder: ([String]) -> Void
@@ -540,7 +615,23 @@ struct Statistics: View {
       }
     }
     .listStyle(.insetGrouped).listSectionSpacing(16)
-    .contentMargins(.top, 16, for: .scrollContent)
+    .contentMargins(.top, 8, for: .scrollContent)
+    .safeAreaInset(edge: .top, spacing: 0) {
+      HStack {
+        Text("统计").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+        Spacer()
+        Menu {
+          Button {
+            showSettings = true
+          } label: {
+            Label("设置", systemImage: "gearshape")
+          }
+        } label: {
+          Image(systemName: "ellipsis.circle").font(.title2).frame(width: 44, height: 44)
+        }.accessibilityLabel("统计菜单")
+      }.padding(.leading, 20).padding(.trailing, 10).background(Color.canvas)
+    }
+    .sheet(isPresented: $showSettings) { ShareSettings(order: order) }
     .scrollContentBackground(.hidden).frame(maxWidth: 720)
     .refreshable { await client.refresh() }
   }

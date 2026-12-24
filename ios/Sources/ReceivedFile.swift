@@ -9,7 +9,9 @@ struct ChatFile: Identifiable, Equatable {
   let chat, job, ref, name: String
   var id: String { ref }
   var type: UTType { UTType(filenameExtension: (name as NSString).pathExtension) ?? .data }
-  var symbol: String {
+  var symbol: String { Self.symbol(for: name) }
+  static func symbol(for name: String) -> String {
+    let type = UTType(filenameExtension: (name as NSString).pathExtension) ?? .data
     if type.conforms(to: .image) { return "photo" }
     if type.conforms(to: .pdf) { return "doc.richtext" }
     if type.conforms(to: .archive) { return "doc.zipper" }

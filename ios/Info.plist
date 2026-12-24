@@ -25,5 +25,7 @@
 	</dict>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>将你选中的会话图片保存到相册</string>
+	<key>ShareAccessGroup</key>
+	<string>$(AppIdentifierPrefix)cc.raoqu.codex-mobile.sharing</string>
 </dict>
 </plist>
