@@ -10,12 +10,14 @@ struct Conversation: View {
   @State private var sending = false
   @State private var history = false
   @State private var queue = false
+  @State private var steering: String?
+  @State private var queueError: String?
   @State private var confirm = false
   @State private var following = true
   @FocusState private var focused: Bool
   var jobs: [Job] { client.data.jobs.filter { $0.chat == chat.id } }
   var running: Job? { jobs.first { $0.status == "running" } }
-  var waiting: [Job] { jobs.filter { $0.status == "queued" } }
+  var waiting: [Job] { jobs.filter(\.waiting) }
   var project: Project? { client.data.projects.first { $0.id == chat.project } }
   var emptyDescription: String {
     if chat.desktop == true { return "主机会自动同步桌面端的新消息。" }
@@ -59,7 +61,9 @@ struct Conversation: View {
           Text(chat.title).font(.headline).lineLimit(1)
           HStack(spacing: 5) {
             Text(project?.name ?? "").lineLimit(1)
-            ScheduleGlyph(mode: chat.mode == "inherit" ? project?.mode ?? "serial" : chat.mode)
+            if chat.mode == "serial" || (chat.mode == "inherit" && project?.mode == "serial") {
+              SerialIndicator()
+            }
           }.font(.caption2).foregroundStyle(.secondary)
         }
       }
@@ -79,7 +83,7 @@ struct Conversation: View {
                 Label(modeName(mode), systemImage: mode == chat.mode ? "checkmark" : "")
               }
             }
-            Text("独占会话等待其他任务结束。并行时请避免修改同一文件。")
+            Text("同一会话内始终逐条执行。并行会话请避免修改同一文件。")
           }
           Section("上下文 · 已压缩 \(chat.compactions) 次") {
             if chat.window > 0 { Text("最近一轮约 \(chat.used) / \(chat.window) tokens") }
@@ -113,30 +117,71 @@ struct Conversation: View {
     }
     .sheet(isPresented: $queue) {
       NavigationStack {
-        List {
-          if waiting.isEmpty { ContentUnavailableView("队列已清空", systemImage: "checkmark.circle") }
-          ForEach(Array(waiting.enumerated()), id: \.element.id) { n, j in
-            HStack {
-              Text("\(n+1)").monospacedDigit().foregroundStyle(.secondary)
-              Text(j.prompt).lineLimit(4)
+        queueList
+          .navigationTitle("任务队列").navigationBarTitleDisplayMode(.inline).toolbar {
+            Button("完成") { queue = false }
+          }
+          .alert(
+            "引导未完成",
+            isPresented: Binding(get: { queueError != nil }, set: { if !$0 { queueError = nil } })
+          ) {
+            Button("好") { queueError = nil }
+          } message: {
+            Text(queueError ?? "")
+          }
+      }.presentationDetents([.medium, .large]).preferredColorScheme(appearance.scheme)
+    }
+  }
+  var queueList: some View {
+    List {
+      if waiting.isEmpty { ContentUnavailableView("队列已清空", systemImage: "checkmark.circle") }
+      ForEach(Array(waiting.enumerated()), id: \.element.id) { n, j in
+        let pending = j.status == "steering" || steering == j.id
+        HStack(alignment: .top, spacing: 12) {
+          Text("\(n + 1)").monospacedDigit().foregroundStyle(.secondary)
+          VStack(alignment: .leading, spacing: 4) {
+            Text(j.prompt).lineLimit(4)
+            HStack(spacing: 6) {
+              if pending {
+                ProgressView().controlSize(.small)
+                Text("引导中").foregroundStyle(.secondary)
+              } else if let current = running, chat.running, !current.compact, !j.compact {
+                Button {
+                  steerQueued(j, into: current)
+                } label: {
+                  Label("引导", systemImage: "arrow.turn.down.right")
+                    .fontWeight(.semibold).frame(minHeight: 42)
+                }.disabled(current.turn == nil || steering != nil || unavailable)
+                  .accessibilityHint("将这条输入加入当前轮次，不再单独执行")
+                  .accessibilityIdentifier("steer-queued-\(n)")
+              }
               Spacer()
               Button {
                 client.act("up", chat: chat.id, job: j.id)
               } label: {
-                Image(systemName: "arrow.up")
-              }.disabled(n == 0).accessibilityLabel("上移")
+                Image(systemName: "arrow.up").frame(width: 44, height: 42)
+              }.disabled(n == 0 || pending).accessibilityLabel("上移")
               Button(role: .destructive) {
                 client.act("cancel", chat: chat.id, job: j.id)
               } label: {
-                Image(systemName: "trash")
-              }.accessibilityLabel("取消排队")
-            }.buttonStyle(.borderless).listRowBackground(Color.paper)
+                Image(systemName: "trash").frame(width: 44, height: 42)
+              }.disabled(pending).accessibilityLabel("取消排队")
+            }.font(.subheadline).buttonStyle(.borderless).disabled(!client.online)
           }
-        }.scrollContentBackground(.hidden).background(Color.canvas)
-          .navigationTitle("任务队列").navigationBarTitleDisplayMode(.inline).toolbar {
-            Button("完成") { queue = false }
-          }
-      }.presentationDetents([.medium, .large]).preferredColorScheme(appearance.scheme)
+        }.listRowBackground(Color.paper)
+      }
+    }.scrollContentBackground(.hidden).background(Color.canvas)
+  }
+  func steerQueued(_ input: Job, into current: Job) {
+    guard steering == nil else { return }
+    steering = input.id
+    Task {
+      defer { steering = nil }
+      do {
+        try await client.perform("steerQueued", chat: input.chat, job: current.id, queued: input.id)
+      } catch {
+        queueError = error.localizedDescription
+      }
     }
   }
   func modeName(_ mode: String) -> String {
@@ -164,7 +209,7 @@ struct Conversation: View {
               description: Text(emptyDescription)
             ).padding(.top, 68)
           }
-          ForEach(jobs.filter { $0.status != "queued" }) { j in
+          ForEach(jobs.filter { !$0.waiting }) { j in
             TurnView(job: j, all: history)
           }
           Color.clear.frame(height: 1).id("bottom")

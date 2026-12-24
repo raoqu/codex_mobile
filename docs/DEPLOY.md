@@ -11,7 +11,7 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.7、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.8、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
 
 Apple Development 团队 4KWT6HL672，叶证书 SHA-1 为 F819C0842C0FAC385565783C2CE60FB902D8F241。主机标识 cc.raoqu.codex-mobile.host，iOS 标识 cc.raoqu.codex-mobile。主机和模拟器包通过 scripts/sign.sh 使用钥匙串固定签名，真机包由 Xcode 开发签名后校验同一证书。预期要求在 scripts/host.req 与 scripts/sign.sh。证书更换需要同步更新、重新验证固定安装位置和权限。未验证所有系统权限在升级后的延续性。
 
@@ -82,7 +82,7 @@ ssh -o BatchMode=yes -o StrictHostKeyChecking=yes ultra 'cat "$HOME/Library/Appl
 
 部署时默认 MOBILE_DESKTOP=1，读取当前用户 CODEX_HOME，默认 ~/.codex。主机使用桌面内置程序 /Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex 来续接桌面会话。安装位置不同时，可设置 MOBILE_DESKTOP_BIN 后重新部署。未找到正确的桌面程序时历史仍可查看。手机在已关联的项目中新建会话后，首次执行才写入桌面线程。切换设备前等当前一轮结束。手机每约 4 秒刷新桌面索引，也能下拉刷新。若桌面列表没有即时变化，可重新打开项目。开发环境默认关闭同步，按需运行 `MOBILE_DESKTOP=1 ./dev.sh`。UI 测试始终使用合成数据库。
 
-升级会保留原有身份和配对。查看手机时可下拉刷新，若报告索引不可用，检查 host.log、CODEX_HOME 位置、当前用户对三个 SQLite 文件及 WAL 的读取权限。无需将数据库复制到手机。桌面历史可能包含敏感信息，配对仅限自己的设备。需要关闭桌面同步时使用 `MOBILE_DESKTOP=0 ./deploy.sh`。要清除磁盘历史缓存，可在停止服务后移走安装目录中的 desktop-pages 子目录。切勿删除桌面 SQLite、配对身份或移动任务状态文件。
+1.8 的队列引导和默认并行需要更新每台 Go 主机及 iOS。无需改动中继。升级会保留原有身份和配对。旧版项目的调度默认值会一次性迁移为并行，单会话覆盖保留。若项目需要串行，在「⋮」中选择「切换为串行」。查看手机时可下拉刷新，若报告索引不可用，检查 host.log、CODEX_HOME 位置、当前用户对三个 SQLite 文件及 WAL 的读取权限。无需将数据库复制到手机。桌面历史可能包含敏感信息，配对仅限自己的设备。需要关闭桌面同步时使用 `MOBILE_DESKTOP=0 ./deploy.sh`。要清除磁盘历史缓存，可在停止服务后移走安装目录中的 desktop-pages 子目录。切勿删除桌面 SQLite、配对身份或移动任务状态文件。
 
 ```bash
 D="$HOME/Library/Application Support/codex-mobile"

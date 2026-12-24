@@ -25,6 +25,7 @@ struct Job: Codable, Identifiable, Equatable {
   let created: Double
   let turn, summary, error: String?
   let items: [Item]?
+  var waiting: Bool { status == "queued" || status == "steering" }
 }
 struct Snapshot: Decodable, Equatable {
   var projects: [Project] = []
@@ -460,7 +461,7 @@ final class Client: ObservableObject {
   @discardableResult
   func perform(
     _ op: String, project: String = "", chat: String = "", job: String = "", text: String = "",
-    id: String = ""
+    id: String = "", queued: String = ""
   ) async throws -> String {
     // Never retry a POST on a second path. The first may already have arrived.
     guard online, let endpoint, let pair, let session,
@@ -475,7 +476,7 @@ final class Client: ObservableObject {
     r.setValue("Bearer " + pair.token, forHTTPHeaderField: "Authorization")
     r.httpBody = try JSONEncoder().encode([
       "op": op, "project": project, "chat": chat, "job": job, "text": text,
-      "id": id.isEmpty ? UUID().uuidString : id,
+      "id": id.isEmpty ? UUID().uuidString : id, "queued": queued,
     ])
     let (bytes, resp) = try await session.data(for: r)
     guard session === self.session else { throw CancellationError() }

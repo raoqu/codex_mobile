@@ -70,7 +70,8 @@ func testProtocol(t *testing.T, path string, native bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 	defer cancel()
 	s, _ := load(ctx, filepath.Join(home, "state"), nil)
-	c := &Chat{ID: "chat"}
+	c := &Chat{ID: "chat", Project: "p", Mode: "inherit"}
+	s.Projects = []*Project{{ID: "p", Mode: defaultProjectMode}}
 	s.Chats = []*Chat{c}
 	for _, text := range []string{"first-pine", "second-sky", "compact"} {
 		j := &Job{Chat: c.ID, Prompt: text, Compact: text == "compact"}
@@ -80,6 +81,10 @@ func testProtocol(t *testing.T, path string, native bool) {
 		}
 		cmd := fixtureServer(ctx, bin, home, srv.URL)
 		if text == "first-pine" {
+			j.ID, j.Status = "running-job", "running"
+			r.done = make(chan struct{})
+			s.active[c.ID] = r
+			s.Jobs = []*Job{j}
 			result := make(chan error, 1)
 			go func() { result <- session(ctx, s, r, cmd) }()
 			select {
@@ -89,16 +94,49 @@ func testProtocol(t *testing.T, path string, native bool) {
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
 			}
-			controlCmd := control{op: "steer", text: "follow-the-river", reply: make(chan error, 1)}
-			select {
-			case r.commands <- controlCmd:
-			case <-ctx.Done():
-				t.Fatal(ctx.Err())
+			// Wait for turn/start to cross the stdio boundary before steering.
+			for {
+				s.Lock()
+				started, changed := j.Turn != "", s.changed
+				s.Unlock()
+				if started {
+					break
+				}
+				select {
+				case <-changed:
+				case err := <-result:
+					t.Fatal(err)
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				}
 			}
-			select {
-			case err = <-controlCmd.reply:
-			case <-ctx.Done():
-				t.Fatal(ctx.Err())
+			if native {
+				for _, id := range []string{"keep-first", "follow-the-river", "keep-last"} {
+					if _, err = s.act(ctx, Action{Op: "enqueue", Chat: c.ID, ID: id, Text: id}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				action := Action{Op: "steerQueued", Chat: c.ID, Job: j.ID, Queued: "follow-the-river", Text: "ignored"}
+				_, err = s.act(ctx, action)
+				if _, again := s.act(ctx, action); again == nil {
+					t.Fatal("duplicate steer")
+				}
+				if _, again := s.act(ctx, Action{Op: "enqueue", Chat: c.ID, ID: action.Queued, Text: action.Queued}); again != nil {
+					t.Fatal(again)
+				}
+				b, _ := s.view(ctx, c.ID, 20, &streamState{known: map[string]string{}})
+				var snap Snapshot
+				if json.Unmarshal(b, &snap) != nil || len(snap.Jobs) != 3 || snap.Chats[0].Waiting != 2 ||
+					snap.Jobs[1].ID != "keep-first" || snap.Jobs[2].ID != "keep-last" {
+					t.Fatalf("queue changed unexpectedly: %s", b)
+				}
+				stored, e := load(ctx, s.file, nil)
+				if e != nil || len(stored.Jobs) != 4 || stored.Jobs[2].Status != "steered" ||
+					len(stored.Jobs[0].Items) == 0 || stored.Jobs[0].Items[0].Text != action.Queued {
+					t.Fatal("steer not durable")
+				}
+			} else {
+				_, err = s.act(ctx, Action{Op: "steer", Chat: c.ID, Job: j.ID, Text: "follow-the-river"})
 			}
 			close(release)
 			if err != nil {

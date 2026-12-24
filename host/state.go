@@ -17,6 +17,8 @@ import (
 	"time"
 )
 
+const defaultProjectMode = "parallel"
+
 type Project struct {
 	nativeID    string // resolved on desktop refresh, including registered path aliases
 	SourceGroup string `json:"sourceGroup,omitempty"` // set on the wire only when a mobile choice overrides the source
@@ -68,23 +70,34 @@ type Job struct {
 	Error     string `json:"error,omitempty"`
 	Items     []Item `json:"items,omitempty"`
 }
+
+func (j *Job) waiting() bool { return j.Status == "queued" || j.Status == "steering" }
+
+func (j *Job) interruptSteer() {
+	j.Status = "interrupted"
+	j.Error = "未收到引导确认，已保留输入。请核对本轮内容后再决定是否重发。"
+}
+
 type State struct {
-	CustomGroups []string          `json:"customGroups,omitempty"`
-	GroupChoices map[string]string `json:"groupChoices,omitempty"`
-	Projects     []*Project        `json:"projects"`
-	Chats        []*Chat           `json:"chats"`
-	Jobs         []*Job            `json:"jobs"`
+	SchedulingVersion int               `json:"schedulingVersion"`
+	CustomGroups      []string          `json:"customGroups,omitempty"`
+	GroupChoices      map[string]string `json:"groupChoices,omitempty"`
+	Projects          []*Project        `json:"projects"`
+	Chats             []*Chat           `json:"chats"`
+	Jobs              []*Job            `json:"jobs"`
 }
 type Action struct {
 	Op      string `json:"op"`
 	Project string `json:"project"`
 	Chat    string `json:"chat"`
 	Job     string `json:"job"`
+	Queued  string `json:"queued,omitempty"` // source job for steerQueued; Job identifies the active run
 	Text    string `json:"text"`
 	ID      string `json:"id"` // client-generated enqueue idempotency key
 }
 type control struct {
 	op, text string
+	source   *Job
 	reply    chan error
 }
 type run struct {
@@ -140,7 +153,18 @@ func load(ctx context.Context, path string, exec engine) (*Store, error) {
 	} else if !os.IsNotExist(e) {
 		return nil, e
 	}
+	// Earlier releases always stored "serial", even for untouched projects.
+	// Apply the new default once. Keep per-chat overrides and future choices.
+	if s.SchedulingVersion == 0 {
+		for _, p := range s.Projects {
+			p.Mode = defaultProjectMode
+		}
+		s.SchedulingVersion = 1
+	}
 	for _, j := range s.Jobs {
+		if j.Status == "steering" {
+			j.interruptSteer()
+		}
 		if j.Status == "running" {
 			j.Status = "interrupted"
 			j.Error = "主机重启，未重放任务。请核对改动后再继续。"
@@ -207,7 +231,7 @@ func (s *Store) add(group, name, path string) error {
 			return s.save()
 		}
 	}
-	s.Projects = append(s.Projects, &Project{ID: uid(), Name: name, Group: group, Path: path, Mode: "serial"})
+	s.Projects = append(s.Projects, &Project{ID: uid(), Name: name, Group: group, Path: path, Mode: defaultProjectMode})
 	return s.save()
 }
 func conflict(p *Project, a, b *Chat) bool {
@@ -307,6 +331,13 @@ func (s *Store) work(r *run) {
 		default:
 		}
 	}
+	// A disconnected App Server may already have accepted the prompt.
+	// Do not replay a still-unconfirmed steer as a separate turn.
+	for _, source := range s.Jobs {
+		if source.Chat == j.Chat && source.Status == "steering" {
+			source.interruptSteer()
+		}
+	}
 	close(r.done)
 	delete(s.active, j.Chat)
 	s.commit()
@@ -400,12 +431,24 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 					}
 				}
 			}
-		case "steer", "stop":
+		case "steer", "steerQueued", "stop":
 			r := s.active[a.Chat]
-			if r == nil || r.job.ID != a.Job || r.job.Turn == "" || (a.Op == "steer" && (a.Text == "" || r.job.Compact)) {
+			if r == nil || r.job.ID != a.Job || r.job.Turn == "" || (a.Op != "stop" && r.job.Compact) {
 				return "", invalid
 			}
 			cmd := control{op: a.Op, text: a.Text, reply: make(chan error, 1)}
+			if a.Op == "steerQueued" {
+				k := slices.IndexFunc(s.Jobs, func(j *Job) bool {
+					return j.ID == a.Queued && j.Chat == c.ID && j.Status == "queued" && !j.Compact
+				})
+				if k == -1 || a.Queued == "" {
+					return "", invalid
+				}
+				cmd.op, cmd.source, cmd.text = "steer", s.Jobs[k], s.Jobs[k].Prompt
+			}
+			if cmd.op == "steer" && cmd.text == "" {
+				return "", invalid
+			}
 			s.Unlock()
 			defer s.Lock()
 			select {

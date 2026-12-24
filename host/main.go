@@ -209,14 +209,14 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 	}
 	for _, j := range s.Jobs {
 		c := m[j.Chat]
-		if c == nil {
+		if c == nil || j.Status == "steered" {
 			continue
 		}
 		c.Last = j.Status
 		if j.Status == "running" {
 			c.Running = true
 		}
-		if j.Status == "queued" {
+		if j.waiting() {
 			c.Waiting++
 		}
 		if j.Chat == selected {
@@ -234,7 +234,7 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 		slices.SortStableFunc(v.Jobs, func(a, b *Job) int {
 			// Keep the explicit queue order, independent of enqueue time.
 			rank := func(j *Job) int {
-				if j.Status == "queued" {
+				if j.waiting() {
 					return 2
 				}
 				if j.Status == "running" {
@@ -252,7 +252,7 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 	if n := len(v.Jobs); n > limit {
 		start := n - limit
 		for i, j := range v.Jobs[:start] {
-			if j.Status == "running" || j.Status == "queued" {
+			if j.Status == "running" || j.waiting() {
 				start = i
 				break
 			}

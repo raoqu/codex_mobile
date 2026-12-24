@@ -160,7 +160,7 @@ func (d *desktop) catalog(ctx context.Context) (catalog, error) {
 			if pins[id] > 0 {
 				group = "置顶项目"
 			}
-			p := &Project{nativeID: id, ID: "mac-" + id, Name: name, Path: path, Group: group, Mode: "serial", Desktop: true, ReadOnly: binErr != nil || !usableRoot(path)}
+			p := &Project{nativeID: id, ID: "mac-" + id, Name: name, Path: path, Group: group, Mode: defaultProjectMode, Desktop: true, ReadOnly: binErr != nil || !usableRoot(path)}
 			index.projects = append(index.projects, p)
 			byID[id] = p
 		}
@@ -214,7 +214,7 @@ func (d *desktop) catalog(ctx context.Context) (catalog, error) {
 	if err = versions.Err(); err != nil {
 		return index, err
 	}
-	loose := &Project{ID: looseProject, Group: "其他会话", Name: "未归入项目", Mode: "serial", Desktop: true, ReadOnly: true}
+	loose := &Project{ID: looseProject, Group: "其他会话", Name: "未归入项目", Mode: defaultProjectMode, Desktop: true, ReadOnly: true}
 	hasLoose := false
 	for more := true; more; more = rows.Next() {
 		var cwd, pid, origin string

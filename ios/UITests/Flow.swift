@@ -17,6 +17,10 @@ final class Flow: XCTestCase {
     }
 
     XCTAssertTrue(projects.waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["开始第一个会话"].exists)
+    XCTAssertFalse(app.buttons["项目调度"].exists)
+    XCTAssertFalse(app.buttons["codex-mobile"].isEnabled)
+    XCTAssertTrue(app.buttons["新建会话"].firstMatch.isEnabled)
     settings.tap()
     app.buttons["深色"].tap()
     XCTAssertTrue(app.buttons["深色"].wait(for: \.isSelected, toEqual: true, timeout: 4))
@@ -168,15 +172,30 @@ final class Flow: XCTestCase {
     input.tap()
     input.typeText("Next")
     app.buttons["发送到任务队列"].tap()
+    input.tap()
+    input.typeText("Priority")
+    app.buttons["发送到任务队列"].tap()
     let queue = app.buttons["waiting"]
     XCTAssertTrue(queue.waitForExistence(timeout: 5))
     queue.tap()
+    let steer = app.buttons["steer-queued-1"]
+    XCTAssertTrue(steer.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "queued-steering"
+    shot.lifetime = .keepAlways
+    add(shot)
+    steer.tap()
+    XCTAssertTrue(app.staticTexts["Priority"].waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["Next"].exists)
     app.buttons["取消排队"].firstMatch.tap()
     XCTAssertTrue(app.staticTexts["队列已清空"].waitForExistence(timeout: 5))
     app.buttons["完成"].tap()
-    XCTAssertTrue(app.buttons["全过程"].waitForExistence(timeout: 28))
+    XCTAssertTrue(app.staticTexts["引导 · Priority"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["全过程"].waitForExistence(timeout: 42))
     app.buttons["全过程"].firstMatch.tap()
     XCTAssertTrue(app.buttons["仅总结"].waitForExistence(timeout: 4))
+    XCTAssertEqual(app.staticTexts.matching(identifier: "引导 · Priority").count, 1)
+    XCTAssertFalse(app.staticTexts["Priority"].exists)
   }
 
   @MainActor
@@ -198,13 +217,19 @@ final class Flow: XCTestCase {
     XCTAssertTrue(stats.wait(for: \.isHittable, toEqual: true, timeout: 5))
     app.buttons["项目"].tap()
     XCTAssertTrue(original.wait(for: \.isHittable, toEqual: true, timeout: 5))
-    let mode = app.buttons["项目调度"].firstMatch
-    mode.tap()
-    app.buttons["默认并行"].firstMatch.tap()
-    XCTAssertEqual(mode.value as? String, "并行")
-    mode.tap()
-    app.buttons["默认串行"].firstMatch.tap()
     let menu = app.buttons["codex-mobile 项目菜单"].firstMatch
+    let project = app.buttons["codex-mobile"]
+    XCTAssertEqual(project.value as? String, "并行")
+    menu.tap()
+    app.buttons["切换为串行"].tap()
+    XCTAssertEqual(project.value as? String, "串行")
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "serial-project"
+    shot.lifetime = .keepAlways
+    add(shot)
+    menu.tap()
+    app.buttons["切换为并行"].tap()
+    XCTAssertEqual(project.value as? String, "并行")
     menu.tap()
     app.buttons["新建项目分组"].firstMatch.tap()
     let dialog = app.alerts.firstMatch

@@ -27,6 +27,6 @@ for line in sys.stdin:
         emit(id=m["id"], result=dict(turn=dict(id="round")))
         event("turn/started", turn=dict(id="round"))
         event("item/agentMessage/delta", itemId="intro", delta="Streaming")
-        threading.Timer(21, finish).start()
+        threading.Timer(34, finish).start()
     else:
         emit(id=m["id"], result=dict(thread=dict(id="fixture")))

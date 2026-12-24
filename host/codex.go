@@ -113,7 +113,7 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 	}
 	messages := make(chan message, 64)
 	go readRPC(ctx, out, messages)
-	initParams := object{"clientInfo": object{"name": "codex_mobile", "title": "Codex Mobile", "version": "1.5.0"}}
+	initParams := object{"clientInfo": object{"name": "codex_mobile", "title": "Codex Mobile", "version": "1.8.0"}}
 	if r.projectID != "" {
 		initParams["capabilities"] = object{"experimentalApi": true}
 	}
@@ -133,6 +133,19 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 		case <-timer.C:
 			return errors.New("Codex 未在 90 秒内开始任务，请检查主机登录和配置")
 		case c := <-r.commands:
+			// Cancellation, another client, or a stale UI may have won since
+			// act unlocked. Only reserve an input once this run receives it.
+			if c.source != nil {
+				s.Lock()
+				if c.source.Status != "queued" || s.active[j.Chat] != r {
+					s.Unlock()
+					c.reply <- invalid
+					continue
+				}
+				c.source.Status = "steering"
+				s.commit()
+				s.Unlock()
+			}
 			seq++
 			pending[fmt.Sprint(seq)] = c
 			if c.op == "stop" {
@@ -191,17 +204,27 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 			id := string(m.ID)
 			if c, ok := pending[id]; ok {
 				delete(pending, id)
+				var result error
 				if m.Error != nil {
-					c.reply <- errors.New(m.Error.Message)
-					continue
+					result = errors.New(m.Error.Message)
 				}
 				if c.op == "steer" {
 					s.Lock()
-					j.Items = append(j.Items, Item{ID: uid(), Kind: "steer", Text: c.text})
+					if c.source != nil {
+						// Keep the original job ID for enqueue idempotency. The
+						// successful steer is visible only in the active turn.
+						c.source.Status = "steered"
+						if result != nil {
+							c.source.Status = "queued"
+						}
+					}
+					if result == nil {
+						j.Items = append(j.Items, Item{ID: uid(), Kind: "steer", Text: c.text})
+					}
 					s.commit()
 					s.Unlock()
 				}
-				c.reply <- nil
+				c.reply <- result
 				continue
 			}
 			if m.Error != nil {

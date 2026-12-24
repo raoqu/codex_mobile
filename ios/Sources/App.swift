@@ -8,11 +8,10 @@ struct Mark: View {
   }
 }
 
-struct ScheduleGlyph: View {
-  let mode: String
+struct SerialIndicator: View {
   var body: some View {
-    Image(systemName: mode == "parallel" ? "arrow.triangle.branch" : "arrow.right")
-      .accessibilityLabel(mode == "parallel" ? "并行" : "串行")
+    Image(systemName: "arrow.right").font(.caption2.weight(.semibold))
+      .foregroundStyle(.secondary).accessibilityLabel("串行")
   }
 }
 
@@ -277,6 +276,12 @@ struct Workspace: View {
           Label("恢复默认分组", systemImage: "arrow.uturn.backward")
         }
       }
+      if p.readOnly != true {
+        Divider()
+        Button(p.mode == "serial" ? "切换为并行" : "切换为串行") {
+          client.act("projectMode", project: p.id, text: p.mode == "serial" ? "parallel" : "serial")
+        }
+      }
     } label: {
       VStack(spacing: 3) {
         ForEach(0..<3, id: \.self) { _ in
@@ -287,28 +292,8 @@ struct Workspace: View {
       .id(groups)
   }
 
-  func modeMenu(_ p: Project) -> some View {
-    Menu {
-      ForEach(["serial", "parallel"], id: \.self) { mode in
-        Button {
-          client.act("projectMode", project: p.id, text: mode)
-        } label: {
-          Label(
-            mode == "serial" ? "默认串行" : "默认并行",
-            systemImage: mode == p.mode
-              ? "checkmark" : (mode == "serial" ? "arrow.right" : "arrow.triangle.branch"))
-        }
-      }
-      Text("并行会话共用项目目录，请避免同时修改同一文件。")
-    } label: {
-      ScheduleGlyph(mode: p.mode).font(.subheadline.bold()).frame(width: 32, height: 28)
-        .background(Color.highlight, in: .rect(cornerRadius: 9))
-        .frame(width: 44, height: 46).contentShape(Rectangle())
-    }.accessibilityLabel("项目调度").accessibilityValue(p.mode == "parallel" ? "并行" : "串行")
-  }
-
   func block(_ p: Project, chats: [Chat]) -> some View {
-    let open = !collapsed.contains(p.id) || !filter.isEmpty
+    let open = !chats.isEmpty && (!collapsed.contains(p.id) || !filter.isEmpty)
     let full = showAll.contains(p.id) || !filter.isEmpty
     let visible = full ? chats : Array(chats.prefix(3))
     return VStack(spacing: 0) {
@@ -321,14 +306,17 @@ struct Workspace: View {
           HStack(spacing: 8) {
             Image(systemName: open ? "folder.fill" : "folder").foregroundStyle(Color.iris)
             Text(p.name).font(.headline).lineLimit(1)
-            Image(systemName: "chevron.down").font(.caption2.bold()).foregroundStyle(.secondary)
-              .rotationEffect(.degrees(open ? 0 : -90))
+            if p.mode == "serial" { SerialIndicator() }
+            if !chats.isEmpty {
+              Image(systemName: "chevron.down").font(.caption2.bold()).foregroundStyle(.secondary)
+                .rotationEffect(.degrees(open ? 0 : -90))
+            }
           }.frame(maxWidth: .infinity, minHeight: 46, alignment: .leading).contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).disabled(chats.isEmpty)
+          .accessibilityLabel(p.name).accessibilityValue(p.mode == "serial" ? "串行" : "并行")
         if p.readOnly == true {
           Image(systemName: "eye").foregroundStyle(.secondary).accessibilityLabel("仅查看")
         } else {
-          modeMenu(p)
           Button {
             title = ""
             creating = p
@@ -341,31 +329,19 @@ struct Workspace: View {
       }.padding(.leading, 14).padding(.trailing, 2)
       if open {
         Divider().padding(.horizontal, 14)
-        if chats.isEmpty && p.readOnly == true {
-          Text("暂无可查看的会话").font(.footnote).foregroundStyle(.secondary).frame(minHeight: 44)
-        } else if chats.isEmpty {
+        ForEach(visible) { c in
+          ChatRow(chat: c)
+          if c.id != visible.last?.id { Divider().padding(.leading, 44) }
+        }
+        if chats.count > 3 && filter.isEmpty {
+          Divider().padding(.horizontal, 14)
           Button {
-            title = ""
-            creating = p
+            if full { showAll.remove(p.id) } else { showAll.insert(p.id) }
           } label: {
-            Label("开始第一个会话", systemImage: "bubble.left.and.text.bubble.right")
-              .font(.subheadline).frame(maxWidth: .infinity, minHeight: 44)
-          }
-        } else {
-          ForEach(visible) { c in
-            ChatRow(chat: c)
-            if c.id != visible.last?.id { Divider().padding(.leading, 44) }
-          }
-          if chats.count > 3 && filter.isEmpty {
-            Divider().padding(.horizontal, 14)
-            Button {
-              if full { showAll.remove(p.id) } else { showAll.insert(p.id) }
-            } label: {
-              HStack {
-                Text(full ? "收起会话" : "查看全部 \(chats.count) 个会话")
-                Image(systemName: full ? "chevron.up" : "chevron.down").font(.caption2)
-              }.font(.footnote.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44)
-            }
+            HStack {
+              Text(full ? "收起会话" : "查看全部 \(chats.count) 个会话")
+              Image(systemName: full ? "chevron.up" : "chevron.down").font(.caption2)
+            }.font(.footnote.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44)
           }
         }
       }
@@ -388,9 +364,7 @@ struct ChatRow: View {
         .symbolEffect(.variableColor, isActive: chat.active)
         Text(chat.title).lineLimit(1).font(.subheadline).frame(
           maxWidth: .infinity, alignment: .leading)
-        if chat.mode != "inherit" {
-          ScheduleGlyph(mode: chat.mode).foregroundStyle(.secondary)
-        }
+        if chat.mode == "serial" { SerialIndicator() }
         if chat.waiting > 0 { Text("\(chat.waiting) 排队").foregroundStyle(Color.warningText) }
         if chat.active {
           Text(chat.running ? "执行中" : "桌面运行中").foregroundStyle(Color.iris)
