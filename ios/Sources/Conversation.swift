@@ -3,6 +3,7 @@ import SwiftUI
 struct Conversation: View {
   let chat: Chat
   @EnvironmentObject var client: Client
+  @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
   @State private var draft = ""
   @State private var requestID = UUID().uuidString
   @State private var sending = false
@@ -27,11 +28,11 @@ struct Conversation: View {
     VStack(spacing: 0) {
       if !client.online {
         Label("主机连接中，恢复后同步进度", systemImage: "wifi.exclamationmark").font(.footnote).foregroundStyle(
-          .orange
+          Color.warningText
         ).padding(.vertical, 6)
       }
       if let warning = client.data.syncIssue {
-        Text(warning).font(.caption).foregroundStyle(.orange)
+        Text(warning).font(.caption).foregroundStyle(Color.warningText)
       }
       transcript
       if onDesktop || unavailable {
@@ -79,9 +80,18 @@ struct Conversation: View {
           Section("已完成的任务") {
             Toggle("显示完整过程", isOn: $history)
           }
+          Menu {
+            Picker("外观", selection: $appearance) {
+              ForEach(Appearance.allCases, id: \.self) { option in
+                Label(option.title, systemImage: option.symbol).tag(option)
+              }
+            }.pickerStyle(.inline)
+          } label: {
+            Label("外观", systemImage: appearance.symbol)
+          }
         } label: {
           Image(systemName: "ellipsis.circle")
-        }
+        }.accessibilityLabel("会话菜单")
       }
     }
     .confirmationDialog(
@@ -108,12 +118,13 @@ struct Conversation: View {
               } label: {
                 Image(systemName: "trash")
               }.accessibilityLabel("取消排队")
-            }.buttonStyle(.borderless)
+            }.buttonStyle(.borderless).listRowBackground(Color.paper)
           }
-        }.navigationTitle("任务队列").navigationBarTitleDisplayMode(.inline).toolbar {
-          Button("完成") { queue = false }
-        }
-      }.presentationDetents([.medium, .large])
+        }.scrollContentBackground(.hidden).background(Color.canvas)
+          .navigationTitle("任务队列").navigationBarTitleDisplayMode(.inline).toolbar {
+            Button("完成") { queue = false }
+          }
+      }.presentationDetents([.medium, .large]).preferredColorScheme(appearance.scheme)
     }
   }
   func modeName(_ mode: String) -> String {
@@ -178,7 +189,7 @@ struct Conversation: View {
             client.act("stop", chat: chat.id, job: r.id)
           } label: {
             Label("停止", systemImage: "stop.fill").font(.caption.bold())
-          }.disabled(r.turn == nil).tint(.red)
+          }.disabled(r.turn == nil).tint(Color.errorText)
         }.padding(.horizontal, 6)
       }
       if !waiting.isEmpty {
@@ -212,10 +223,12 @@ struct Conversation: View {
             } else {
               Text("排队").font(.subheadline.bold())
             }
-          }.foregroundStyle(.white).frame(minWidth: 38, minHeight: 38).padding(
+          }.foregroundStyle(canSend ? Color.onIris : Color.secondary).frame(
+            minWidth: 38, minHeight: 38
+          ).padding(
             .horizontal, running == nil && waiting.isEmpty ? 0 : 8
           )
-          .background(canSend ? Color.iris : Color.secondary.opacity(0.45), in: Capsule())
+          .background(canSend ? Color.iris : Color.secondary.opacity(0.16), in: Capsule())
         }.disabled(!canSend).accessibilityLabel("发送到任务队列")
       }.padding(.leading, 15).padding(.trailing, 7).padding(.vertical, 7).background(
         Color.paper, in: .rect(cornerRadius: 23)
@@ -250,7 +263,7 @@ struct TurnView: View {
       HStack {
         Spacer(minLength: 30)
         Text(job.prompt).textSelection(.enabled).padding(.horizontal, 15).padding(.vertical, 11)
-          .background(Color.iris.opacity(0.11), in: .rect(cornerRadius: 18))
+          .background(Color.prompt, in: .rect(cornerRadius: 18))
       }
       HStack(spacing: 8) {
         Mark(size: 24)
@@ -280,8 +293,10 @@ struct TurnView: View {
         if (job.items ?? []).isEmpty, let summary = job.summary { Prose(text: summary) }
       }
       if let error = job.error {
-        Label(error, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.red)
-          .textSelection(.enabled)
+        Label(error, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(
+          Color.errorText
+        )
+        .textSelection(.enabled)
       }
     }.onChange(of: all) { _, _ in detail = nil }
   }
@@ -322,7 +337,7 @@ struct Output: View {
             ? "doc.text" : item.kind == "plan" ? "checklist" : "terminal"
         )
         .font(.footnote).lineLimit(1).foregroundStyle(
-          item.kind == "failed" ? Color.red : Color.secondary)
+          item.kind == "failed" ? Color.errorText : Color.secondary)
       }.padding(12).background(Color.paper, in: .rect(cornerRadius: 12))
     }
   }

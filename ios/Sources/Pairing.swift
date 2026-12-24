@@ -3,6 +3,7 @@ import VisionKit
 
 struct Pairing: View {
   @EnvironmentObject var client: Client
+  @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
   @Environment(\.dismiss) var dismiss
   @State private var raw = ""
   @State private var scanning = false
@@ -52,6 +53,7 @@ struct Pairing: View {
               Text("切换主机后，原主机的任务会继续运行。").font(.footnote).foregroundStyle(.secondary)
             }
           }
+          AppearancePicker(appearance: $appearance)
           VStack(spacing: 8) {
             if !client.hosts.isEmpty { Text("添加主机").font(.headline) }
             Text("在 Mac 上打开配对码，用手机扫码连接。\n两台设备需要在同一局域网或 VPN 内。")
@@ -65,14 +67,14 @@ struct Pairing: View {
               } label: {
                 Label("扫描配对码", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity)
               }
-              .buttonStyle(.borderedProminent).controlSize(.large)
+              .foregroundStyle(Color.onIris).buttonStyle(.borderedProminent).controlSize(.large)
             }
             HStack {
               SecureField("粘贴 pair.json 的内容", text: $raw).textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
               Button("连接") { save(raw) }.disabled(raw.isEmpty)
-            }.padding(14).background(.background, in: .rect(cornerRadius: 16))
-            if let problem { Text(problem).font(.footnote).foregroundStyle(.red) }
+            }.padding(14).background(Color.paper, in: .rect(cornerRadius: 16))
+            if let problem { Text(problem).font(.footnote).foregroundStyle(Color.errorText) }
             Text("配对信息保存在本机钥匙串。请勿分享二维码或配对文件。").font(.footnote).foregroundStyle(.secondary)
           }
         }.padding(.horizontal, 26).padding(.vertical, client.hosts.isEmpty ? 60 : 16)
@@ -100,9 +102,10 @@ struct Pairing: View {
             .ignoresSafeArea(edges: .bottom)
             .navigationTitle("扫描主机配对码").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("取消") { scanning = false } }
-          }
+          }.preferredColorScheme(appearance.scheme)
         }
     }
+    .preferredColorScheme(appearance.scheme)
   }
   func save(_ value: String) {
     update { try client.addHost(value) }

@@ -2,6 +2,57 @@ import XCTest
 
 final class Flow: XCTestCase {
   @MainActor
+  func testAppearance() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    let projects = app.staticTexts["UI 验证"]
+    let settings = app.buttons["连接设置"]
+    let screen = XCUIScreen.main
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: screen.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+
+    XCTAssertTrue(projects.waitForExistence(timeout: 10))
+    settings.tap()
+    app.buttons["深色"].tap()
+    XCTAssertTrue(app.buttons["深色"].wait(for: \.isSelected, toEqual: true, timeout: 4))
+    capture("dark-settings")
+    app.buttons["关闭"].tap()
+    XCTAssertTrue(projects.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    capture("dark-projects")
+    app.buttons["统计"].tap()
+    XCTAssertTrue(app.staticTexts["项目分布"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+    capture("dark-statistics")
+    app.buttons["项目"].tap()
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Desktop conversation"))
+      .firstMatch
+    XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    row.tap()
+    let answer = app.staticTexts["Earlier answer"]
+    XCTAssertTrue(answer.waitForExistence(timeout: 8))
+    capture("dark-chat")
+    app.buttons["会话菜单"].tap()
+    app.buttons["外观"].firstMatch.tap()
+    app.buttons["浅色"].firstMatch.tap()
+    XCTAssertTrue(answer.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    capture("light-chat")
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(projects.waitForExistence(timeout: 10))
+    capture("light-projects")
+    settings.tap()
+    XCTAssertTrue(app.buttons["浅色"].wait(for: \.isSelected, toEqual: true, timeout: 5))
+    app.buttons["跟随系统"].tap()
+    XCTAssertTrue(app.buttons["跟随系统"].wait(for: \.isSelected, toEqual: true, timeout: 5))
+    capture("system-settings")
+    app.buttons["关闭"].tap()
+  }
+
+  @MainActor
   func testDesktopHistory() throws {
     continueAfterFailure = false
     let app = XCUIApplication()

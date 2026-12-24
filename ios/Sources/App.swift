@@ -1,15 +1,5 @@
 import SwiftUI
 
-extension Color {
-  static let canvas = Color(uiColor: .systemGroupedBackground)
-  static let paper = Color(uiColor: .secondarySystemGroupedBackground)
-  static let iris = Color(
-    UIColor {
-      $0.userInterfaceStyle == .dark
-        ? UIColor(red: 0.65, green: 0.67, blue: 1, alpha: 1)
-        : UIColor(red: 0.29, green: 0.30, blue: 0.84, alpha: 1)
-    })
-}
 struct Mark: View {
   var size: CGFloat = 36
   var body: some View {
@@ -28,6 +18,7 @@ struct ScheduleGlyph: View {
 
 @main struct MobileApp: App {
   @StateObject private var client = Client()
+  @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
   @Environment(\.scenePhase) var phase
   var body: some Scene {
     WindowGroup {
@@ -35,6 +26,7 @@ struct ScheduleGlyph: View {
         if client.pair == nil { Pairing() } else { Workspace().id(client.pair?.pin) }
       }
       .environmentObject(client).tint(.iris)
+      .preferredColorScheme(appearance.scheme)
       .onChange(of: phase) { _, p in if p != .inactive { client.visible(p == .active) } }
       .alert(
         "操作未完成",
@@ -135,7 +127,7 @@ struct Workspace: View {
         Text(label).font(.caption2.weight(.semibold))
       }.frame(width: 82, height: 48)
         .foregroundStyle(selected ? Color.iris : .secondary)
-        .background(selected ? Color.iris.opacity(0.1) : .clear, in: Capsule())
+        .background(selected ? Color.highlight : .clear, in: Capsule())
         .frame(maxWidth: .infinity).contentShape(Rectangle())
     }.buttonStyle(.plain).accessibilityLabel(Text(label))
       .accessibilityAddTraits(selected ? .isSelected : [])
@@ -214,7 +206,7 @@ struct Workspace: View {
         }
         if let warning = client.data.syncIssue {
           Label(warning, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(
-            .orange)
+            Color.warningText)
         }
         ForEach(rows) { row in
           VStack(alignment: .leading, spacing: 10) {
@@ -305,7 +297,7 @@ struct Workspace: View {
       Text("并行会话共用项目目录，请避免同时修改同一文件。")
     } label: {
       ScheduleGlyph(mode: p.mode).font(.subheadline.bold()).frame(width: 32, height: 28)
-        .background(Color.iris.opacity(0.09), in: .rect(cornerRadius: 9))
+        .background(Color.highlight, in: .rect(cornerRadius: 9))
         .frame(width: 44, height: 46).contentShape(Rectangle())
     }.accessibilityLabel("项目调度").accessibilityValue(p.mode == "parallel" ? "并行" : "串行")
   }
@@ -394,11 +386,11 @@ struct ChatRow: View {
         if chat.mode != "inherit" {
           ScheduleGlyph(mode: chat.mode).foregroundStyle(.secondary)
         }
-        if chat.waiting > 0 { Text("\(chat.waiting) 排队").foregroundStyle(.orange) }
+        if chat.waiting > 0 { Text("\(chat.waiting) 排队").foregroundStyle(Color.warningText) }
         if chat.active {
           Text(chat.running ? "执行中" : "桌面运行中").foregroundStyle(Color.iris)
         } else if chat.last == "failed" {
-          Image(systemName: "exclamationmark.circle").foregroundStyle(.red)
+          Image(systemName: "exclamationmark.circle").foregroundStyle(Color.errorText)
         }
         Image(systemName: "chevron.right").font(.caption2.bold()).foregroundStyle(.tertiary)
       }.font(.caption).padding(.horizontal, 15).frame(minHeight: 44).contentShape(Rectangle())
@@ -487,7 +479,7 @@ struct Overview: View {
     .background(
       LinearGradient(
         colors: [
-          Color(red: 0.14, green: 0.14, blue: 0.32), Color(red: 0.32, green: 0.31, blue: 0.78),
+          Color.overviewStart, Color.overviewEnd,
         ], startPoint: .leading, endPoint: .trailing)
     )
     .clipShape(.rect(cornerRadius: 24))
