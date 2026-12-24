@@ -82,7 +82,8 @@ var spacedFile = regexp.MustCompile(`\]\(([^()<>"'\r\n ]+ [^()<>"'\r\n]*\.[a-zA-
 var lineSuffix = regexp.MustCompile(`:[0-9]+(:[0-9]+)?$`)
 
 func linkedPath(message, ref string) string {
-	if !strings.Contains(message, "[") {
+	hasCitation := strings.Contains(message, ":codex-file-citation{")
+	if !strings.Contains(message, "[") && !hasCitation {
 		return ""
 	}
 	message = spacedFile.ReplaceAllString(message, "](<$1>)")
@@ -94,6 +95,22 @@ func linkedPath(message, ref string) string {
 		}
 		var dest []byte
 		switch n := node.(type) {
+		case *ast.CodeSpan:
+			return ast.WalkSkipChildren, nil
+		case *ast.Text:
+			if hasCitation {
+				for parent := n.Parent(); parent != nil; parent = parent.Parent() {
+					switch parent.(type) {
+					case *ast.Link, *ast.Image:
+						return ast.WalkContinue, nil
+					}
+				}
+				path = citationPath(message, n.Segment.Start, n.Segment.Stop, ref)
+				if path != "" {
+					return ast.WalkStop, nil
+				}
+			}
+			return ast.WalkContinue, nil
 		case *ast.Link:
 			dest = n.Destination
 		case *ast.Image:

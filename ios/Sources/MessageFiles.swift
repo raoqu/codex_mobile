@@ -86,6 +86,36 @@ struct SentAttachments: View {
   }
 }
 
+// Desktop file mentions are descriptive. Authorization still comes only
+// from a real attachment or a file link in the assistant's response.
+struct PromptText: View {
+  let job: Job
+  let text: String
+  var prefix = ""
+
+  var body: some View {
+    if job.id.hasPrefix("desktop-"), let prompt = DesktopPrompt(text) {
+      VStack(alignment: .leading, spacing: 8) {
+        ForEach(prompt.files.indices, id: \.self) { index in
+          let path = prompt.files[index]
+          let name = (path as NSString).lastPathComponent
+          Label(name, systemImage: ChatFile.symbol(for: name))
+            .lineLimit(2).truncationMode(.middle)
+            .font(.subheadline.weight(.medium)).foregroundStyle(Color.iris)
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(Color.paper.opacity(0.8), in: .rect(cornerRadius: 10))
+            .contextMenu {
+              Button("复制文件路径", systemImage: "doc.on.doc") { UIPasteboard.general.string = path }
+            }
+        }
+        Text(prefix + prompt.request).textSelection(.enabled)
+      }
+    } else if !text.isEmpty {
+      Text(prefix + text).textSelection(.enabled)
+    }
+  }
+}
+
 struct Prose: View {
   let job: Job
   let text: String

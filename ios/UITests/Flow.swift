@@ -204,6 +204,44 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testInlineCitations() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 12))
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Second task'")).firstMatch
+    XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    row.tap()
+    let file = app.buttons["示例-中文译本.txt"].firstMatch
+    XCTAssertTrue(file.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    capture("inline-citation")
+    XCTAssertTrue(app.staticTexts["示例.pdf"].firstMatch.exists)
+    XCTAssertTrue(app.staticTexts["请将这份 PDF 翻译成中文。"].firstMatch.exists)
+    XCTAssertTrue(app.staticTexts["公式 Wᵢ=1 已核对。"].firstMatch.exists)
+    XCTAssertFalse(
+      app.staticTexts.matching(
+        NSPredicate(
+          format: "label CONTAINS 'codex-file-citation' OR label CONTAINS 'Files mentioned'")
+      ).firstMatch.exists)
+    file.tap()
+    XCTAssertTrue(app.staticTexts["这是译本的正文。"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["存储到文件"].firstMatch.exists)
+    app.buttons["完成"].firstMatch.tap()
+    let inline = app.links.matching(NSPredicate(format: "label == '校对 记录#1.txt'")).firstMatch
+    XCTAssertTrue(inline.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    inline.tap()
+    XCTAssertTrue(app.staticTexts["已检查公式。"].waitForExistence(timeout: 8))
+    app.buttons["完成"].firstMatch.tap()
+    app.buttons["回放缓存"].firstMatch.tap()
+    XCTAssertTrue(app.navigationBars["回放缓存"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["重播"].waitForExistence(timeout: 12))
+    capture("inline-playback")
+    let playbackFiles = app.buttons.matching(identifier: "示例-中文译本.txt")
+    XCTAssertTrue(playbackFiles.allElementsBoundByIndex.contains { $0.isHittable })
+    XCTAssertTrue(app.staticTexts["请将这份 PDF 翻译成中文。"].firstMatch.exists)
+  }
+
+  @MainActor
   func testDesktopHistory() throws {
     continueAfterFailure = false
     let app = XCUIApplication()

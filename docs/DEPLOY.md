@@ -11,7 +11,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.27、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.28、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.28（iOS 构建号 30）识别 Codex 文件引用、桌面提问中的附件模板和简单公式上下标。先用 `./deploy.sh ios` 更新客户端，重开旧会话即可查看排版。等任务和队列清空后用 `./deploy.sh host` 更新 Mac，文件引用的预览和下载需要主机同步升级。无需迁移历史、重新配对或更新中继。
+
+`./dev.sh check` 中的 TestFileCitations 覆盖文件授权和拒绝场景，scripts/markdown-check.swift 覆盖路径转义、表格内引用、代码示例、行内公式和不完整模板。模拟器 testInlineCitations 使用合成的桌面历史验证文件名、请求正文、下载预览和回放。
 
 1.27（iOS 构建号 29）支持交互式选择和文字回复。请先更新 iOS，再在队列清空后更新 Mac 主机。原配对和中继保持不变。新版手机连接旧主机也能对符合格式的文字选择题快捷回复。原生工具问答需要两端升级后启动新任务，旧手机无法提交原生答案。更换主机版本前应等所有待回复任务完成或由用户停止。
 

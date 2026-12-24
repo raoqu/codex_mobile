@@ -471,7 +471,7 @@ struct TurnView: View {
         Spacer(minLength: 30)
         VStack(alignment: .leading, spacing: 6) {
           SentAttachments(job: job, files: job.attachments)
-          if !job.prompt.isEmpty { Text(job.prompt).textSelection(.enabled) }
+          PromptText(job: job, text: job.prompt)
         }.padding(.horizontal, 15).padding(.vertical, 11)
           .background(Color.prompt, in: .rect(cornerRadius: 18))
       }
@@ -598,8 +598,11 @@ struct Output: View {
         .padding(14).background(Color.paper, in: .rect(cornerRadius: 18))
     case "steer":
       SentAttachments(job: job, files: item.attachments)
-      Label("引导 · " + item.text, systemImage: "arrow.turn.down.right").font(.callout)
-        .foregroundStyle(Color.iris)
+      Label {
+        PromptText(job: job, text: item.text, prefix: "引导 · ")
+      } icon: {
+        Image(systemName: "arrow.turn.down.right")
+      }.font(.callout).foregroundStyle(Color.iris)
     case "compact":
       Label(item.text, systemImage: "arrow.down.right.and.arrow.up.left").font(.caption)
         .foregroundStyle(.secondary)
@@ -638,7 +641,7 @@ private struct CachedReplay: View {
             LazyVStack(alignment: .leading, spacing: 16) {
               VStack(alignment: .leading, spacing: 6) {
                 SentAttachments(job: job, files: job.attachments)
-                if !job.prompt.isEmpty { Text(job.prompt).textSelection(.enabled) }
+                PromptText(job: job, text: job.prompt)
               }.padding(14).background(Color.prompt, in: .rect(cornerRadius: 18))
               ForEach(OutputGroup.split(items.prefix(step))) { group in
                 GroupedOutput(job: job, group: group)

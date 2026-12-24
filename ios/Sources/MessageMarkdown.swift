@@ -31,7 +31,8 @@ struct MessageBlock {
   var marker: String?
 
   static func parse(_ text: String) -> [MessageBlock] {
-    guard let value = try? AttributedString(markdown: source(text)), !value.characters.isEmpty
+    guard let value = try? AttributedString(markdown: source(InlineSyntax.normalize(text))),
+      !value.characters.isEmpty
     else {
       return [MessageBlock(content: .paragraph(AttributedString(text)))]
     }
