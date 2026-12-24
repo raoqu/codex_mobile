@@ -32,7 +32,7 @@ struct ScheduleGlyph: View {
   var body: some Scene {
     WindowGroup {
       Group {
-        if client.pair == nil { Pairing() } else { Workspace() }
+        if client.pair == nil { Pairing() } else { Workspace().id(client.pair?.pin) }
       }
       .environmentObject(client).tint(.iris)
       .onChange(of: phase) { _, p in if p != .inactive { client.visible(p == .active) } }
@@ -196,12 +196,13 @@ struct Workspace: View {
           } label: {
             HStack(spacing: 6) {
               Circle().fill(client.online ? .green : .orange).frame(width: 7, height: 7)
-              Text(client.online ? "已连接" : "重连中")
+              Text(client.pair?.label ?? "连接").lineLimit(1).truncationMode(.tail).frame(
+                maxWidth: 108)
               Image(systemName: "chevron.down").font(.caption2)
             }.font(.caption.weight(.medium)).padding(.horizontal, 12)
               .frame(minHeight: 42).background(Color.paper, in: Capsule())
           }.buttonStyle(.plain).accessibilityLabel("连接设置")
-            .accessibilityValue(client.online ? "已连接" : "重连中")
+            .accessibilityValue((client.pair?.label ?? "") + (client.online ? " 已连接" : " 重连中"))
         }.padding(.top, 8)
         if let issue = client.issue {
           Button {

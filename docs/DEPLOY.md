@@ -6,12 +6,12 @@
 
 - `./dev.sh check` 检查格式、脚本语法、go vet、竞态、单元测试、TLS 中继、真实 Codex 程序对本地 Responses 测试接口的恢复、引导和压缩，最后编译模拟器应用。不使用线上模型。
 - `./dev.sh` 启动签名开发主机和 iOS 模拟器。回环端口 DEV_PORT 默认 18764，状态在 .local/dev。发送任务会调用真实模型并有权修改本项目。Ctrl+C 停止主机。
-- `SIMULATOR_ID=<模拟器UDID> ./dev.sh ui` 在隔离目录和 18763 端口上使用 Python 测试替身跑 XCUITest。用 `xcrun simctl list devices available` 查找 UDID。开发和测试会更换所选模拟器的配对，重新运行部署可切回正式主机。
+- `SIMULATOR_ID=<模拟器UDID> ./dev.sh ui` 在隔离目录和回环端口 18763、18762 上使用 Python 测试替身跑 XCUITest。用 `xcrun simctl list devices available` 查找 UDID。开发和测试会更换所选模拟器的配对，重新运行部署可切回正式主机。
 - 直接开发 Swift 可打开 ios/CodexMobile.xcodeproj。修改工程定义后在 ios 下运行 `xcodegen generate`。脚本的模拟器目标为 arm64。仓库根目录运行 `xcrun swift scripts/icon.swift` 可重新生成桌面图标和应用内标记。
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.2、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.3、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
 
 Apple Development 团队 4KWT6HL672，叶证书 SHA-1 为 F819C0842C0FAC385565783C2CE60FB902D8F241。主机标识 cc.raoqu.codex-mobile.host，iOS 标识 cc.raoqu.codex-mobile。主机和模拟器包通过 scripts/sign.sh 使用钥匙串固定签名，真机包由 Xcode 开发签名后校验同一证书。预期要求在 scripts/host.req 与 scripts/sign.sh。证书更换需要同步更新、重新验证固定安装位置和权限。未验证所有系统权限在升级后的延续性。
 
@@ -38,7 +38,7 @@ open "$HOME/Library/Application Support/codex-mobile/pair.png"
 
 Mac 安装根目录为 ~/Library/Application Support/codex-mobile，版本目录 releases/提交-时间戳，固定入口 current/host。以当前用户通过 ~/Library/LaunchAgents/cc.raoqu.codex-mobile.host.plist 启动。部署会记录 codex 与 node 的实际位置，升级 Node 后可重新部署。主机默认监听 0.0.0.0:8765，仅接受私网及回环。MOBILE_LISTEN 可指定固定 IPv4 地址和端口。首次自动注册 codex-mobile，并同步桌面项目。首次访问受 macOS 保护的项目目录时系统可能询问权限。日志为 host.log，数据为 state.json，认证为 identity.json。MOBILE_INBOX 默认未开启。
 
-手机打开 Codex Mobile，允许局域网和相机，扫描 Mac 上的 pair.png。也可将同目录的 pair.json 仅通过可信通道粘贴进手机。模拟器自动使用回环地址。手机默认使用部署时 en0 的地址，本次网络为 https://192.168.9.101:8765。地址变动或改用 VPN 时用以下命令重新生成配对码。不会更换原有身份。
+手机打开 Codex Mobile，允许局域网和相机，扫描 Mac 上的 pair.png。也可将同目录的 pair.json 仅通过可信通道粘贴进手机。模拟器自动使用回环地址。配对地址优先使用 PAIR_ADDRESS，默认取 IPv4 默认路由的网卡地址，再回退到 en0。MOBILE_HOST_NAME 默认取 LocalHostName。地址变动或改用 VPN 时用以下命令重新生成配对码。不会更换原有身份。
 
 ```bash
 D="$HOME/Library/Application Support/codex-mobile"
@@ -49,6 +49,34 @@ open "$D/pair.png"
 ```
 
 二维码等同于提交任务的授权，勿公开分享。解除配对仅删除本机钥匙串条目。泄露或证书到期时停止服务，将 identity.json、pair.json、pair.png 移出并妥善保管或销毁，重新部署并为所有客户端重新配对。保留 state.json 和原有 Codex 数据。
+
+## 另一台 Mac 仅安装 Go 主机
+
+目标为已登录图形桌面的 Apple Silicon Mac。使用已核实主机密钥的 SSH 连接，以 Codex 桌面用户运行。目标机需要 Python 3、Swift 命令行工具、已登录的桌面版和至少一个可同步项目。未安装独立 Codex 命令时会使用桌面内置程序。目标机不需要 Go、Git 工作区、iOS 工程或签名私钥。请先在构建机完成检查和签名构建。以下示例将 SSH 别名为 ultra 的 Mac 加入主机列表，替换为实际的可信目标。
+
+```bash
+set -o pipefail
+test "$(cat dist/COMMIT)" = "$(git rev-parse HEAD)" && test -z "$(git status --porcelain)" &&
+COPYFILE_DISABLE=1 tar -cf - deploy.sh scripts/host.req scripts/release.pub \
+  dist/COMMIT dist/RELEASE dist/qr.swift dist/macos-arm64/host dist/SHA256SUMS dist/SHA256SUMS.sig |
+  ssh -o BatchMode=yes -o StrictHostKeyChecking=yes ultra 'MOBILE_HOST_NAME=ultra python3 -c "
+import subprocess, tempfile
+with tempfile.TemporaryDirectory() as stage:
+    subprocess.run([\"tar\", \"-xf\", \"-\"], cwd=stage, check=True)
+    subprocess.run([\"./deploy.sh\", \"host\"], cwd=stage, check=True)
+"'
+```
+
+目标机核对签名清单中的主机文件、Apple 签名和实际版本，再按本机相同路径安装登录服务。首次仅同步桌面项目，临时发布目录不会加入项目列表。每台 Mac 独立生成身份，不能从另一台主机复制 identity.json、state.json 或 Codex 登录凭据。网络可直连时无需部署中继。
+
+手机点右上角主机名，扫码添加，或从已有列表切换。也可对已配对且解锁的开发设备，安装新版后运行下列命令。它会启动应用并选择第一个主机，保留原有的其他配对。确保开发机和手机都可信。
+
+```bash
+ssh -o BatchMode=yes -o StrictHostKeyChecking=yes ultra 'cat "$HOME/Library/Application Support/codex-mobile/pair.json"' |
+  IOS_DEVICE_ID=<设备ID> scripts/pair-device.sh - "$HOME/Library/Application Support/codex-mobile/pair.json"
+```
+
+导入文件临时放在开发机私有目录和手机应用的 Library/Caches/codex-hosts.json。开发机脚本退出和手机导入结束各自清理临时文件。若启动失败请解锁后重试，确认文件已清理。手机普通启动不会导入缓存文件。入库后凭据仅存于本机钥匙串。模拟器部署只替换模拟器自身的配对列表。
 
 ## 桌面同步与缓存管理
 

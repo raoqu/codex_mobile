@@ -38,6 +38,7 @@ type Credentials struct {
 	Token string `json:"token"`
 }
 type Pair struct {
+	Name  string `json:"name,omitempty"`
 	URL   string `json:"url"`
 	Pin   string `json:"pin"`
 	Token string `json:"token"`
@@ -360,7 +361,7 @@ func main() {
 		}
 		c, e := identity(dir)
 		must(e)
-		b, e := json.Marshal(Pair{os.Args[2], c.pin(), c.Token})
+		b, e := json.Marshal(Pair{Name: strings.TrimSpace(os.Getenv("MOBILE_HOST_NAME")), URL: os.Args[2], Pin: c.pin(), Token: c.Token})
 		must(e)
 		must(atomicWrite(filepath.Join(dir, "pair.json"), b))
 		fmt.Println(filepath.Join(dir, "pair.json"))

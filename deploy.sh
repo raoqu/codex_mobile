@@ -41,17 +41,31 @@ if [[ "$mode" = rollback ]]; then
   MOBILE_HOME="$root" dist/macos-arm64/host probe "$bind:${address##*:}" "${old%-*}"
   exit
 fi
-commit=$(git rev-parse HEAD)
-if [[ -n "$(git status --porcelain)" || ! -f dist/COMMIT || "$(cat dist/COMMIT)" != "$commit" ]]; then
-  echo "请用干净工作区对当前提交运行 ./build.sh" >&2;exit 1
+if [[ "$mode" = host ]]; then
+  # A second Mac receives only the signed host release, without a Git checkout or iOS SDK.
+  openssl dgst -sha256 -verify scripts/release.pub -signature dist/SHA256SUMS.sig dist/SHA256SUMS
+  (
+    cd dist
+    for item in COMMIT RELEASE macos-arm64/host qr.swift; do
+      grep -Fx "$(shasum -a 256 "./$item")" SHA256SUMS >/dev/null || exit 1
+    done
+  )
+  commit=$(cat dist/COMMIT)
+  [[ "$commit" =~ ^[a-f0-9]{40}$ ]] || exit 1
+  [[ "${MOBILE_DESKTOP:-1}" = 1 || -f "$root/state.json" ]] || { echo "首次单独安装主机需要桌面项目"; exit 1; }
+else
+  commit=$(git rev-parse HEAD)
+  if [[ -n "$(git status --porcelain)" || ! -f dist/COMMIT || "$(cat dist/COMMIT)" != "$commit" ]]; then
+    echo "请用干净工作区对当前提交运行 ./build.sh" >&2;exit 1
+  fi
+  openssl dgst -sha256 -verify scripts/release.pub -signature dist/SHA256SUMS.sig dist/SHA256SUMS
+  (cd dist && shasum -a 256 -c SHA256SUMS >/dev/null)
+  if [[ "$mode" = relay ]]; then exec scripts/relay.sh; fi
+  [[ "$mode" = local ]] || exit 2
+  scripts/sign.sh device dist/iphoneos/CodexMobile.app
+  scripts/sign.sh device dist/iphonesimulator/CodexMobile.app
 fi
-openssl dgst -sha256 -verify scripts/release.pub -signature dist/SHA256SUMS.sig dist/SHA256SUMS
-(cd dist && shasum -a 256 -c SHA256SUMS >/dev/null)
-if [[ "$mode" = relay ]]; then exec scripts/relay.sh; fi
-[[ "$mode" = local ]] || exit 2
 codesign --verify --strict -R scripts/host.req dist/macos-arm64/host
-scripts/sign.sh device dist/iphoneos/CodexMobile.app
-scripts/sign.sh device dist/iphonesimulator/CodexMobile.app
 [[ "$(dist/macos-arm64/host version)" = "$commit" ]] || exit 1
 if [[ ! -e "$root/.owner" ]]; then
   if [[ -e "$root" || -e "$plist" ]] || launchctl print "$domain/$label" >/dev/null 2>&1; then echo "安装目录或服务名已被占用";exit 1; fi
@@ -63,11 +77,21 @@ export MOBILE_LISTEN="${MOBILE_LISTEN:-0.0.0.0:8765}"
 port="${MOBILE_LISTEN##*:}"
 bind="${MOBILE_LISTEN%:*}"
 if [[ "$bind" = 0.0.0.0 ]];then bind=127.0.0.1;fi
-pairAddress="${PAIR_ADDRESS:-$(ipconfig getifaddr en0 || echo "$bind")}"
+interface=$(route -n get default 2>/dev/null | awk '/interface:/{print $2}' || true)
+pairAddress="${PAIR_ADDRESS:-$(ipconfig getifaddr "${interface:-en0}" || ipconfig getifaddr en0 || echo "$bind")}"
+export MOBILE_HOST_NAME="${MOBILE_HOST_NAME:-$(scutil --get LocalHostName)}"
 if [[ "$MOBILE_LISTEN" != 0.0.0.0:* ]];then pairAddress="$bind";fi
 if ! launchctl print "$domain/$label" >/dev/null 2>&1 && lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null; then echo "端口 $port 已占用"; exit 1; fi
-export HOST_CODEX="$(realpath "$(command -v codex)")"
-export HOST_NODE="$(dirname "$(realpath "$(command -v node)")")"
+bundled="/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+cli="${CODEX_BIN:-$(command -v codex || true)}"
+cli="${cli:-${MOBILE_DESKTOP_BIN:-$bundled}}"
+[[ -x "$cli" ]] || { echo "找不到可执行的 Codex CLI"; exit 1; }
+HOST_CODEX=$(realpath "$cli")
+node=$(command -v node || true)
+if [[ -z "$node" && -x "$HOME/.local/bin/node" ]]; then node="$HOME/.local/bin/node"; fi
+HOST_NODE=/usr/bin
+if [[ -n "$node" ]]; then HOST_NODE=$(dirname "$(realpath "$node")"); fi
+export HOST_CODEX HOST_NODE
 releaseID="$commit-$(date +%s)"
 release="$root/releases/$releaseID"
 mkdir -p "$release" "$HOME/Library/LaunchAgents"
@@ -92,7 +116,7 @@ if [[ -f "$root/state.json" ]];then
 import json,sys
 if any(j['status'] in ('running','queued') for j in json.load(open(sys.argv[1])).get('jobs') or []):raise SystemExit('主机仍有任务，请等待队列结束后再升级')
 PY
-else
+elif [[ "$mode" = local ]]; then
   "$release/host" add 移动应用 codex-mobile "$PWD"
 fi
 "$release/host" pair "https://$pairAddress:$port"
@@ -120,6 +144,7 @@ start_agent
 launchctl print "$domain/$label" | grep 'state = running'
 trap - ERR
 echo "主机 $releaseID 已启动。私密配对码 $root/pair.png"
+if [[ "$mode" = host ]]; then exit 0; fi
 # Simulator needs a separate endpoint so the phone can keep using the LAN QR.
 mkdir -p .local/sim
 cp "$root/pair.json" .local/sim/pair.json

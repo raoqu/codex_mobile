@@ -7,21 +7,56 @@ struct Pairing: View {
   @State private var raw = ""
   @State private var scanning = false
   @State private var problem: String?
-  @State private var removing = false
+  @State private var removing: Pair?
   var body: some View {
     NavigationStack {
       ScrollView {
         VStack(spacing: 24) {
-          Mark(size: 80)
-          VStack(spacing: 9) {
+          if client.hosts.isEmpty {
+            Mark(size: 80)
             Text("连接研发主机").font(.title.bold())
+          } else {
+            VStack(alignment: .leading, spacing: 12) {
+              Text("我的主机").font(.title2.bold())
+              VStack(spacing: 0) {
+                ForEach(client.hosts) { host in
+                  HStack(spacing: 0) {
+                    Button {
+                      update { try client.activate(host) }
+                    } label: {
+                      HStack(spacing: 12) {
+                        Image(systemName: "desktopcomputer").foregroundStyle(Color.iris)
+                        VStack(alignment: .leading, spacing: 5) {
+                          Text(host.label).font(.headline).lineLimit(1)
+                          Text(host.url).font(.caption.monospaced()).foregroundStyle(.secondary)
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                        }
+                        Spacer()
+                        if client.pair?.id == host.id {
+                          Image(systemName: "checkmark.circle.fill").foregroundStyle(
+                            client.online ? .green : .orange)
+                        }
+                      }.contentShape(Rectangle()).frame(minHeight: 68)
+                    }.buttonStyle(.plain).accessibilityLabel("连接 \(host.label)")
+                      .accessibilityAddTraits(client.pair?.id == host.id ? .isSelected : [])
+                    Button {
+                      removing = host
+                    } label: {
+                      Image(systemName: "minus.circle").foregroundStyle(.secondary)
+                        .frame(width: 44, height: 52).contentShape(Rectangle())
+                    }.accessibilityLabel("移除 \(host.label)")
+                  }
+                  if host.id != client.hosts.last?.id { Divider() }
+                }
+              }.padding(.leading, 14).background(Color.paper, in: .rect(cornerRadius: 16))
+              Text("切换主机后，原主机的任务会继续运行。").font(.footnote).foregroundStyle(.secondary)
+            }
+          }
+          VStack(spacing: 8) {
+            if !client.hosts.isEmpty { Text("添加主机").font(.headline) }
             Text("在 Mac 上打开配对码，用手机扫码连接。\n两台设备需要在同一局域网或 VPN 内。")
               .foregroundStyle(.secondary).font(.subheadline).multilineTextAlignment(.center)
               .lineSpacing(4)
-          }
-          if let pair = client.pair {
-            Label(pair.url, systemImage: "lock.shield").font(.footnote.monospaced())
-              .foregroundStyle(.secondary)
           }
           VStack(spacing: 16) {
             if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
@@ -40,15 +75,19 @@ struct Pairing: View {
             if let problem { Text(problem).font(.footnote).foregroundStyle(.red) }
             Text("配对信息保存在本机钥匙串。请勿分享二维码或配对文件。").font(.footnote).foregroundStyle(.secondary)
           }
-          if client.pair != nil {
-            Button("解除配对", role: .destructive) { removing = true }
-              .confirmationDialog("移除本机的配对信息？", isPresented: $removing, titleVisibility: .visible) {
-                Button("解除配对", role: .destructive) { save(nil) }
-              }
-          }
-        }.padding(.horizontal, 26).padding(.top, 60)
+        }.padding(.horizontal, 26).padding(.vertical, client.hosts.isEmpty ? 60 : 16)
       }.background(Color.canvas)
         .toolbar { if client.pair != nil { Button("关闭") { dismiss() } } }
+        .alert(
+          "移除主机",
+          isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+          presenting: removing
+        ) { host in
+          Button("移除", role: .destructive) { update { try client.forget(host) } }
+          Button("取消", role: .cancel) {}
+        } message: { host in
+          Text("从这台设备移除「\(host.label)」的配对？主机上的任务和历史会保留。")
+        }
         .sheet(isPresented: $scanning) {
           NavigationStack {
             Scanner { value in
@@ -65,9 +104,12 @@ struct Pairing: View {
         }
     }
   }
-  func save(_ value: String?) {
+  func save(_ value: String) {
+    update { try client.addHost(value) }
+  }
+  func update(_ action: () throws -> Void) {
     do {
-      try client.setPair(value)
+      try action()
       dismiss()
     } catch { problem = error.localizedDescription }
   }

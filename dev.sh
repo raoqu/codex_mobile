@@ -15,6 +15,7 @@ fi
 group=本地开发
 if [[ "${1:-}" = ui ]]; then
   group="UI 验证"
+  export MOBILE_HOST_NAME="Studio"
   export MOBILE_HOME="$(mktemp -d "$PWD/.local/uitest.XXXXXX")"
   export CODEX_BIN="$PWD/scripts/fixture.py"
   export DEV_PORT=18763
@@ -35,11 +36,27 @@ fi
 scripts/ios.sh Debug
 .local/codex-mobile-host &
 pid=$!
-trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+pids=("$pid")
+cleanup() {
+  kill "${pids[@]}" 2>/dev/null || true
+  wait "${pids[@]}" 2>/dev/null || true
+}
+trap cleanup EXIT
 trap 'exit 130' INT TERM
+pair="$MOBILE_HOME/pair.json"
+if [[ "${1:-}" = ui ]]; then
+  second="$MOBILE_HOME/second"
+  MOBILE_HOME="$second" .local/codex-mobile-host add "独立主机" sample "$second"
+  MOBILE_HOME="$second" MOBILE_HOST_NAME=Notebook .local/codex-mobile-host pair https://127.0.0.1:18762
+  MOBILE_HOME="$second" MOBILE_LISTEN=127.0.0.1:18762 MOBILE_DESKTOP=0 .local/codex-mobile-host &
+  pids+=("$!")
+  pair="$MOBILE_HOME/hosts.json"
+  umask 077
+  printf '[%s,%s]' "$(cat "$MOBILE_HOME/pair.json")" "$(cat "$second/pair.json")" > "$pair"
+fi
 sleep 0.4
-kill -0 "$pid"
-scripts/sim.sh .local/xcode/Build/Products/Debug-iphonesimulator/CodexMobile.app "$MOBILE_HOME/pair.json"
+for child in "${pids[@]}"; do kill -0 "$child"; done
+scripts/sim.sh .local/xcode/Build/Products/Debug-iphonesimulator/CodexMobile.app "$pair"
 if [[ "${1:-}" = ui ]]; then
   : "${SIMULATOR_ID:?设置 SIMULATOR_ID 指定测试机}"
   xcodebuild -project ios/CodexMobile.xcodeproj -scheme CodexMobile -derivedDataPath "$PWD/.local/xcode" -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO test

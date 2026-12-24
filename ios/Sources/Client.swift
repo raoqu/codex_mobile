@@ -37,8 +37,14 @@ struct Snapshot: Decodable, Equatable {
   var reuseIndex: Bool?
   var syncIssue: String?
 }
-struct Pair: Codable {
+struct Pair: Codable, Identifiable, Equatable {
   let url, pin, token: String
+  let name: String?
+  var id: String { pin }
+  var label: String {
+    if let name, !name.isEmpty { return name }
+    return URL(string: url)?.host ?? url
+  }
   var valid: Bool {
     guard let parts = URLComponents(string: url), parts.scheme == "https", parts.host != nil,
       parts.user == nil, parts.password == nil, parts.path.isEmpty,
@@ -53,18 +59,38 @@ enum Vault {
     kSecAttrService as String: "cc.raoqu.codex-mobile",
     kSecAttrAccount as String: "host.v1",
   ]
-  static func read() -> Pair? {
+  // The first entry is the active host. Also accept the single pair saved by 1.2.
+  static func decode(_ data: Data) throws -> [Pair] {
+    let decoder = JSONDecoder()
+    let pairs: [Pair]
+    if let one = try? decoder.decode(Pair.self, from: data) {
+      pairs = [one]
+    } else if let list = try? decoder.decode([Pair].self, from: data) {
+      pairs = list
+    } else {
+      throw Failure("无法识别配对信息")
+    }
+    guard !pairs.isEmpty, pairs.allSatisfy(\.valid), Set(pairs.map(\.pin)).count == pairs.count
+    else {
+      throw Failure("配对信息无效或包含重复主机")
+    }
+    return pairs
+  }
+  static func read() throws -> [Pair] {
     var q = query
     q[kSecReturnData as String] = true
     var value: CFTypeRef?
-    guard SecItemCopyMatching(q as CFDictionary, &value) == errSecSuccess, let data = value as? Data
-    else { return nil }
-    return try? JSONDecoder().decode(Pair.self, from: data)
+    let status = SecItemCopyMatching(q as CFDictionary, &value)
+    if status == errSecItemNotFound { return [] }
+    guard status == errSecSuccess, let data = value as? Data else {
+      throw Failure("无法读取钥匙串，请解锁设备后重试")
+    }
+    return try decode(data)
   }
-  static func replace(_ pair: Pair?) throws {
-    if let pair {
+  static func replace(_ pairs: [Pair]) throws {
+    if !pairs.isEmpty {
       var q = query
-      let data = try JSONEncoder().encode(pair)
+      let data = try JSONEncoder().encode(pairs)
       q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
       q[kSecValueData as String] = data
       var status = SecItemAdd(q as CFDictionary, nil)
@@ -123,7 +149,8 @@ final class Pinned: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
 }
 @MainActor
 final class Client: ObservableObject {
-  @Published private(set) var pair: Pair?
+  @Published private(set) var hosts: [Pair] = []
+  var pair: Pair? { hosts.first }
   @Published private(set) var data = Snapshot()
   @Published private(set) var online = false
   @Published private(set) var issue: String?
@@ -135,37 +162,63 @@ final class Client: ObservableObject {
   private var limit = 20
   private var foreground = true
   init() {
-    #if targetEnvironment(simulator)
-      let file = URL.documentsDirectory.appending(path: "pair.json")
-      if let raw = try? Data(contentsOf: file) {
-        try? FileManager.default.removeItem(at: file)
-        if let p = try? JSONDecoder().decode(Pair.self, from: raw), p.valid {
-          try? Vault.replace(p)
+    do {
+      let saved = try Vault.read()
+      hosts = saved
+      #if targetEnvironment(simulator)
+        // Simulator deployments replace their isolated fixture list.
+        let file = URL.documentsDirectory.appending(path: "pair.json")
+        if FileManager.default.fileExists(atPath: file.path) {
+          defer { try? FileManager.default.removeItem(at: file) }
+          try switchTo(Vault.decode(Data(contentsOf: file)))
+          return
         }
-      }
-    #endif
-    connect(Vault.read())
+      #else
+        // Only a paired developer Mac can stage a file and request this launch.
+        if ProcessInfo.processInfo.arguments.contains("--import-hosts") {
+          let file = URL.cachesDirectory.appending(path: "codex-hosts.json")
+          defer { try? FileManager.default.removeItem(at: file) }
+          try addHosts(Vault.decode(Data(contentsOf: file)))
+          return
+        }
+      #endif
+    } catch { alert = error.localizedDescription }
+    connect()
   }
-  func setPair(_ string: String?) throws {
-    var p: Pair?
-    if let string {
-      guard let valid = try? JSONDecoder().decode(Pair.self, from: Data(string.utf8)), valid.valid
-      else { throw Failure("配对信息格式不正确，请重新扫描主机二维码。") }
-      p = valid
-    }
-    try Vault.replace(p)
-    connect(p)
+  private func addHosts(_ added: [Pair]) throws {
+    let pins = Set(added.map(\.pin))
+    try switchTo(added + hosts.filter { !pins.contains($0.pin) })
   }
-  private func connect(_ p: Pair?) {
+  func addHost(_ string: String) throws {
+    let pairs = try Vault.decode(Data(string.utf8))
+    guard pairs.count == 1 else { throw Failure("请一次添加一台主机") }
+    try addHosts(pairs)
+  }
+  func activate(_ host: Pair) throws {
+    try addHosts([host])
+  }
+  func forget(_ host: Pair) throws {
+    try switchTo(hosts.filter { $0.pin != host.pin })
+  }
+  private func switchTo(_ list: [Pair]) throws {
+    // Never overwrite a vault that could not be read at launch.
+    guard try Vault.read() == hosts else { throw Failure("主机列表有变化，请重新打开应用") }
+    try Vault.replace(list)
+    let changed = list.first != pair
+    hosts = list
+    if changed || session == nil { connect() }
+  }
+  private func connect() {
     stream?.cancel()
     session?.invalidateAndCancel()
     online = false
     issue = nil
-    pair = p
+    session = nil
+    loadingHistory = false
     data = Snapshot()
     selected = ""
     limit = 20
-    guard let p, p.valid else { return }
+    guard let p = pair, p.valid else { return }
     let cfg = URLSessionConfiguration.ephemeral
     cfg.timeoutIntervalForRequest = 45
     cfg.timeoutIntervalForResource = 86400
@@ -217,7 +270,7 @@ final class Client: ObservableObject {
             try Task.checkCancellation()
             var snapshot = try JSONDecoder().decode(
               Snapshot.self, from: Data(line.dropFirst(6).utf8))
-            guard key == selected else { return }
+            guard session === self.session, key == selected else { return }
             if snapshot.reuseIndex == true {
               snapshot.projects = data.projects
               snapshot.groups = data.groups
@@ -265,6 +318,7 @@ final class Client: ObservableObject {
       "id": id.isEmpty ? UUID().uuidString : id,
     ])
     let (bytes, resp) = try await session.data(for: r)
+    guard session === self.session else { throw CancellationError() }
     guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
       throw Failure(String(decoding: bytes, as: UTF8.self))
     }
@@ -273,8 +327,11 @@ final class Client: ObservableObject {
   func act(
     _ op: String, project: String = "", chat: String = "", job: String = "", text: String = ""
   ) {
+    let origin = session
     Task {
+      guard origin === session else { return }
       do { try await perform(op, project: project, chat: chat, job: job, text: text) } catch {
+        guard origin === session else { return }
         alert = error.localizedDescription
       }
     }

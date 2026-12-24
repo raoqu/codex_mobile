@@ -18,6 +18,36 @@ final class Flow: XCTestCase {
     XCTAssertTrue(app.staticTexts["Earlier progress"].waitForExistence(timeout: 4))
   }
   @MainActor
+  func testHostSwitch() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    let first = app.staticTexts["UI 验证"]
+    let second = app.staticTexts["独立主机"]
+    XCTAssertTrue(first.waitForExistence(timeout: 10))
+    let settings = app.buttons["连接设置"]
+    settings.tap()
+    XCTAssertTrue(app.buttons["连接 Studio"].waitForExistence(timeout: 5))
+    app.buttons["连接 Notebook"].tap()
+    XCTAssertTrue(second.waitForExistence(timeout: 8))
+    XCTAssertFalse(first.exists)
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(second.waitForExistence(timeout: 8))
+    settings.tap()
+    app.buttons["连接 Studio"].tap()
+    XCTAssertTrue(first.waitForExistence(timeout: 8))
+    XCTAssertFalse(second.exists)
+    settings.tap()
+    app.buttons["移除 Notebook"].tap()
+    app.alerts.firstMatch.buttons["移除"].tap()
+    XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    settings.tap()
+    XCTAssertTrue(app.buttons["连接 Studio"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["连接 Notebook"].exists)
+  }
+
+  @MainActor
   func testQueueAndHistory() throws {
     continueAfterFailure = false
     let app = XCUIApplication()
