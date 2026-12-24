@@ -11,7 +11,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.12、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.13、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.13 恢复「项目分布」的紧凑行距，改为长按整行排序。只需更新 iOS，沿用已有排序、主机和配对。用 testGroupOrder 验证行距、整行拖动和首页排序。
 
 1.12 的会话归档需更新 Go 主机和 iOS。只需升级 Go 主机即可调整移动任务权限。两项均沿用已有配对和中继。TestMobileDesktopRoundTrip 使用隔离的 App Server 验证手机归档、桌面归档列表及取消归档后的原线程恢复。
 

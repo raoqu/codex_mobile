@@ -486,7 +486,6 @@ struct Statistics: View {
             }.background(Color.paper, in: .rect(cornerRadius: 17))
           }
         }
-        .environment(\.editMode, .constant(.inactive))
         .listRowInsets(EdgeInsets())
         .listRowBackground(Color.clear)
       }
@@ -499,8 +498,14 @@ struct Statistics: View {
             let members = projects[name, default: []]
             let chats = members.reduce(0) { $0 + chatsByProject[$1.id, default: 0] }
             distribution(name, count: members.count, chats: chats)
+              .listRowInsets(
+                EdgeInsets(
+                  top: name == order.visible.first ? 18 : 9, leading: 18,
+                  bottom: name == order.visible.last ? 18 : 9, trailing: 18)
+              )
               .listRowBackground(Color.paper)
               .listRowSeparator(.hidden)
+              .moveDisabled(!canMove)
           }
           .onMove { offsets, destination in
             let names = order.moving(from: offsets, to: destination)
@@ -512,7 +517,7 @@ struct Statistics: View {
           Text("项目分布").font(.headline).foregroundStyle(.primary)
           Spacer()
           if canMove {
-            Text("拖动排序").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+            Text("长按拖动排序").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
           }
         }.textCase(nil).listRowInsets(EdgeInsets())
       }
@@ -520,7 +525,6 @@ struct Statistics: View {
     .listStyle(.insetGrouped).listSectionSpacing(16)
     .contentMargins(.top, 16, for: .scrollContent)
     .scrollContentBackground(.hidden).frame(maxWidth: 720)
-    .environment(\.editMode, .constant(canMove ? .active : .inactive))
     .refreshable { await client.refresh() }
   }
 
@@ -541,7 +545,7 @@ struct Statistics: View {
       ProgressView(value: Double(count), total: Double(client.data.projects.count))
         .tint(Color.iris)
     }
-    .padding(.vertical, 4)
+    .contentShape(Rectangle())
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(name).accessibilityValue(totals)
     .accessibilityIdentifier("distribution-\(name)")

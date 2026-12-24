@@ -117,24 +117,22 @@ final class Flow: XCTestCase {
     let rows = app.descendants(matching: .any)
     let localRow = rows["distribution-UI 验证"].firstMatch
     let desktopRow = rows["distribution-Codex 项目"].firstMatch
-    func moveAbove(_ source: XCUIElement, _ target: XCUIElement) throws {
+    func moveAbove(_ source: XCUIElement, _ target: XCUIElement, at x: CGFloat) {
       app.buttons["统计"].tap()
       XCTAssertTrue(source.wait(for: \.isHittable, toEqual: true, timeout: 5))
       XCTAssertGreaterThan(source.frame.midY, target.frame.midY)
-      // The outer TabView page is also a cell and contains both rows.
-      let cell = try XCTUnwrap(
-        app.cells.containing(.any, identifier: source.identifier).allElementsBoundByIndex
-          .first { !$0.frame.contains(CGPoint(x: target.frame.midX, y: target.frame.midY)) })
-      let handle = cell.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
-        .withOffset(CGVector(dx: -22, dy: 0))
-      let end = handle.withOffset(CGVector(dx: 0, dy: target.frame.midY - source.frame.midY - 6))
-      handle.press(forDuration: 0.5, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+      // At default text size two 30 pt rows share an 18 pt gap and 18 pt outer insets.
+      XCTAssertEqual(source.frame.maxY - target.frame.minY, 114, accuracy: 2)
+      capture("compact-distribution")
+      let row = source.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5))
+      let end = row.withOffset(CGVector(dx: 0, dy: target.frame.midY - source.frame.midY - 6))
+      row.press(forDuration: 0.8, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
       XCTAssertLessThan(source.frame.midY, target.frame.midY)
       app.buttons["项目"].tap()
       XCTAssertTrue(picker.wait(for: \.isHittable, toEqual: true, timeout: 5))
     }
 
-    try moveAbove(desktopRow, localRow)
+    moveAbove(desktopRow, localRow, at: 0.5)
     XCTAssertEqual(picker.value as? String, "UI 验证")
     XCTAssertFalse(desktop.exists)
     picker.tap()
@@ -152,7 +150,7 @@ final class Flow: XCTestCase {
     XCTAssertTrue(local.waitForExistence(timeout: 10))
     XCTAssertLessThan(desktop.frame.midY, local.frame.midY)
     // Restore the fixture order for tests that use the first project.
-    try moveAbove(localRow, desktopRow)
+    moveAbove(localRow, desktopRow, at: 0.15)
     XCTAssertLessThan(local.frame.midY, desktop.frame.midY)
   }
 
