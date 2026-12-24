@@ -107,7 +107,7 @@ func (d *desktop) page(ctx context.Context, chat Chat, offset int) (*historyPage
 	cache := d.cache
 	key := fmt.Sprintf("%x-%d.page", sha256.Sum256([]byte(d.home+"\x00"+chat.Thread)), offset)
 	path := filepath.Join(cache.dir, key)
-	version := "4:" + chat.ID + ":" + chat.version
+	version := "5:" + chat.ID + ":" + chat.version
 	cache.Lock()
 	p := cache.pages[key]
 	if p != nil && p.Version == version {
@@ -211,6 +211,7 @@ func fillTurn(ctx context.Context, tx *sql.Tx, thread string, j *Job, lookup *na
 			return err
 		}
 		var msg struct {
+			Questions                      []asyncQuestion
 			Text, Phase, SavedPath, Result string
 			Command, Status                string
 			ExitCode, DurationMs           *int64
@@ -258,6 +259,10 @@ func fillTurn(ctx context.Context, tx *sql.Tx, thread string, j *Job, lookup *na
 			it.Kind = "image"
 		case "agentMessage":
 			it.Kind = "message"
+			it.Questions = messageQuestions(msg.Questions)
+			if msg.Text == "" {
+				msg.Text = questionText(it.Questions)
+			}
 			it.Text = shortText(msg.Text, 64000)
 			if it.Text == "" {
 				continue

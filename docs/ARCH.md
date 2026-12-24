@@ -21,6 +21,15 @@ Codex 在任务执行期间按原生策略自动压缩。用户也可将 thread/
 
 队列引导使用 steerQueued，chat 指定会话，job 指定当前执行的任务，queued 指定同会话中选中的排队项。主机只使用该排队项已保存的原文，禁止把压缩任务作为引导来源或目标。当前执行进程再次检查排队状态，将该项标为 steering 并落盘后才发送 turn/steer。确认期间仍计入队列，不能重复引导或取消该项。成功时把引导写入本轮并在同一次提交中将原任务标记为 steered，保留幂等 ID，列表中仅显示本轮引导。明确拒绝时恢复原位置，未收到确认而进程退出或主机重启时将该项标为 interrupted，保留原文并提示核对，避免重复执行。
 
+## 交互式提问
+
+手机发起的任务在 thread/start 和 thread/resume 中为当前线程启用 features.default_mode_request_user_input。主机不改全局 Codex 配置。只有当前线程、当前轮次发来的 item/tool/requestUserInput 能创建原生问题。仍然拒绝权限审批、认证、isSecret 问题和其他服务端请求。题目和普通回复会保存在主机历史里。
+
+- 主机将每个请求保存为 kind=question 的输出项，包含独立生成的 id、questions、兼容文字 text 和状态 pending。每题带 id、question 和可选的 header、options、isOther。每项选项有 label 和可选的 description。原始 RPC 编号仅存在本轮进程内，不接受手机指定。会话目录用 needsInput 标识执行中有待回复问题的会话。SSE 断线后，重新订阅同一会话即可恢复当前问题。
+- 手机用 POST /v1/action 提交 op=answer、chat、job、request（问题输出项的 id）和 answers（题目 id 到单个答案字符串的映射）。选项发送原始 label，允许其他答案或没有选项时可输入文字。每题必答。执行进程检查请求仍待处理，按原 RPC 编号一次写回所有题目的 answers 数组，随后将状态改为 answered 并保存可见回复。serverRequest/resolved、停止、任务结束或重启会让相应未回答的问题失效。重复或失效的回复不会排队或引导。
+- agentMessage.questions 中的异步问题按 title 和字符串选项转换，保留原文，桌面历史同样读取。执行中的手机任务可通过 turn/steer 回复，已完成的最后一轮可作为新消息继续。桌面正在执行的任务沿用只读进度和排队限制。包含明确选择提示和 2 至 6 项简短列表的文字提问也可快捷回复。只有当前可写会话展示交互控件，回放和更早的任务只显示记录。
+- iOS 的 ReplyPrompt.swift 选择当前可回复的问题，ReplyCard.swift 管理独立输入、改选和提交。用户点「回复」才发送，提交期间禁止重复操作，离线或正在核对缓存时禁止发送。普通输入框中的草稿和附件保持独立。
+
 ## 手机与桌面双向同步
 
 点「+」时只打开本地空白页，输入内容存在该页内存中，返回时丢弃。此时手机不发送创建请求，主机没有新增会话、任务或统计记录。首次发送时，主机在同一次落盘中保存会话与首条任务，随后按原有策略调度。手机收到会话 ID 后订阅该会话，显示排队、流式输出或失败信息。旧版只有标题的草稿保留，用户可手动把标题填入输入框，不自动执行。
@@ -35,7 +44,7 @@ Codex 在任务执行期间按原生策略自动压缩。用户也可将 thread/
 部署后的 Go 主机默认每 2 秒读取一次本机 Codex Desktop 的 SQLite 索引。项目列表连接和下拉刷新先完成一次索引读取，再返回首个快照。手机在收到快照或连接失败后结束下拉刷新。进入会话和任务结束时异步触发刷新，避免阻塞输出。读取与合并按顺序执行，防止旧结果覆盖新目录。整个同步过程不发起模型请求。读取使用 mode=ro、query_only、短事务和忙等待超时，可见 WAL 内已提交的记录。同步程序不改桌面数据库，不访问认证文件。此适配器面向本机的数据库结构，桌面版本升级后若字段变化，保留原目录、提示用户并重试。当前按单人 Mac 用户目录管理，所有已配对设备具有相同的桌面历史访问权限。
 
 - desktop.go 从 state_5.sqlite 的 projects、project_roots 和 threads 读取名称、目录、顺序和未归档的桌面用户会话。用 .codex-global-state.sqlite 的 settings 还原项目 ID 映射、置顶顺序、会话分配和未归组标记。有 local-projects 时，仅展示清单内能映射到本机原生项目的条目，空清单表示已移除所有桌面项目。无该字段时直接使用原生项目表。已移除的项目即使有手机草稿也隐藏，保留草稿供原项目 ID 恢复。失效的明确归属不会按同一路径改挂到其他项目。保留移动端自建项目和调度设置。匹配已有目录时复用原项目，匹配原线程时去重。归档或删除会话后移出手机列表，有本机任务的记录留在主机供审计。
-- 使用 thread_history_1.sqlite 的 thread_history_projection_state 和最新轮次状态判定更新。history.go 按 thread_turns 的顺序读取 thread_items，每页 20 轮，默认预热最近 4 个已结束会话的首页。展示用户文字、助手可见消息、计划、命令和简化的活动标记，同步可用的用户图片和生成图引用，跳过系统信息、推理和原始工具输出。桌面命令逐条保留命令行、状态及可用的退出码与耗时。历史页缓存版本为 4，旧版合并过的命令标记在读取时重新生成。单条用户文字或命令最多 32,000 字符，助手消息最多 64,000 字符。桌面端仍保留原文。
+- 使用 thread_history_1.sqlite 的 thread_history_projection_state 和最新轮次状态判定更新。history.go 按 thread_turns 的顺序读取 thread_items，每页 20 轮，默认预热最近 4 个已结束会话的首页。展示用户文字、助手可见消息、计划、命令和简化的活动标记，同步可用的用户图片和生成图引用，跳过系统信息、推理和原始工具输出。桌面命令逐条保留命令行、状态及可用的退出码与耗时。历史页缓存版本为 5，旧版缺少的异步问题在读取时按原生记录重新生成。单条用户文字或命令最多 32,000 字符，助手消息最多 64,000 字符。桌面端仍保留原文。
 - 索引缓存在主机 state.json。最近访问的页面放入内存 LRU，按序列化数据计量，最多 16 MiB 或 64 页。已结束会话单页不超过 4 MiB 时原子写入 desktop-pages 目录，权限 0600。启动和写入时清理超过 7 天或超出 96 MiB 的旧页。版本不匹配时重建。历史页与队列独立，按原始 turn ID 消除同一移动任务的两份记录。
 - groups.go 将移动端分组名称列表 customGroups 和项目 ID 对应的分组选择 groupChoices 保存在主机 state.json 中。移动端每个项目只归属一个分组，同一主机上的设备共享设置，原始分组随来源更新。SSE 快照的 groups 包含可选分组，包括已经建好但暂时为空的分组。项目的 group 为当前展示值，覆盖时 sourceGroup 为来源值。分组、项目、会话一起参与增量索引比较。
 - iOS 首屏只请求目录和状态，每项目默认展示 3 个会话，可展开或搜索。打开会话时才拉正文，默认 20 轮，每次可向前多载入 20 轮，最多 500 轮。手机连接断开后主机仍可独立更新。
@@ -137,7 +146,7 @@ Caddy 在 443 端口处理公网 TLS，仅将专用站点的 /v1/tunnel 送到�
 - GET /v1/stream?chat=会话ID&limit=20 返回 SSE。冷启动首帧含项目、会话和选中会话最近一页任务，后续传送顺序和有变化的任务，约 140 ms 合并一次。delta=1 时若目录未变化，reuseIndex 为 true。历史窗口上限 500 轮。空闲 15 秒保活。iOS 在后台暂停订阅，Mac 上的任务继续运行。
 - 同时指定 `delta=1&resume=1` 时，主机返回目录的 indexVersion 和变更任务的 versions。重开、翻页或重连时，手机在 X-Codex-Index 和 X-Codex-Jobs 请求头传回目录版本及按逗号分隔的任务版本，最多 500 项、12 KiB。任务版本取完整任务 JSON 的 SHA-256 前 16 字节，包含主机发出的会话与任务 ID。主机仍独立检查可见范围，发送完整 order 列表，省略版本一致的任务和目录。客户端按 order 排列和移除旧项。
 - 进行中的任务版本附带输出项数、最后一项文字与详情的 UTF-8 字节数。主机用当前内容重建旧前缀，版本匹配时通过 appends 发送 base、追加文字、详情和新增项。若桌面摘要跟随末项文字，summaryFromLast 同步更新摘要。前缀变化、状态切换或无法核对时发送该任务全文。手机校验会话、目录、基准版本、顺序和完整性后才替换视图。增量无法合并时保留原视图，改用普通流重新获取首帧。旧客户端和旧主机仍可用原协议。
-- POST /v1/action 接收 JSON。操作 op 可为 new、archive、createGroup、assignGroup、projectMode、mode、enqueue、up、cancel、steer、steerQueued、stop、compact。project / chat / job 为各实体 ID，text 是标题、分组名、模式或输入。createGroup 会新建分组并加入指定项目，分组名去除首尾空白后需为 1 至 32 个字符，不含控制字符，不能与已有名称重名。assignGroup 按名称选择已有分组，空字符串恢复来源分组。new 附带 prompt 时必须提供非空首条消息和客户端生成的幂等键 id，主机直接从消息提取初始标题。响应的 id 为会话 ID，job 为首条任务 ID。同一项目重试相同消息和幂等键可取回同一会话。省略 prompt 时按旧版将 text 保存为标题草稿。为兼容旧主机，iOS 首次发送时也在 text 提供缩短的首条消息。旧主机只返回会话 ID 时，iOS 用该 ID 和原幂等键另发一次 enqueue。enqueue 和 compact 的 id 为客户端生成的幂等键。最多 128 KiB。不提供任意路径注册和远程 shell 接口。
+- POST /v1/action 接收 JSON。操作 op 可为 new、archive、createGroup、assignGroup、projectMode、mode、enqueue、up、cancel、steer、steerQueued、answer、stop、compact。project / chat / job 为各实体 ID，text 是标题、分组名、模式或输入。createGroup 会新建分组并加入指定项目，分组名去除首尾空白后需为 1 至 32 个字符，不含控制字符，不能与已有名称重名。assignGroup 按名称选择已有分组，空字符串恢复来源分组。new 附带 prompt 时必须提供非空首条消息和客户端生成的幂等键 id，主机直接从消息提取初始标题。响应的 id 为会话 ID，job 为首条任务 ID。同一项目重试相同消息和幂等键可取回同一会话。省略 prompt 时按旧版将 text 保存为标题草稿。为兼容旧主机，iOS 首次发送时也在 text 提供缩短的首条消息。旧主机只返回会话 ID 时，iOS 用该 ID 和原幂等键另发一次 enqueue。enqueue 和 compact 的 id 为客户端生成的幂等键。最多 128 KiB。不提供任意路径注册和远程 shell 接口。
 
 ## 外部数据源
 

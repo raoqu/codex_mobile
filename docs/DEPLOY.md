@@ -11,7 +11,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.26、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.27、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.27（iOS 构建号 29）支持交互式选择和文字回复。请先更新 iOS，再在队列清空后更新 Mac 主机。原配对和中继保持不变。新版手机连接旧主机也能对符合格式的文字选择题快捷回复。原生工具问答需要两端升级后启动新任务，旧手机无法提交原生答案。更换主机版本前应等所有待回复任务完成或由用户停止。
+
+`./dev.sh check` 中的 TestInputProtocol 在临时目录内用本地 Responses 测试接口检查两版 Codex 的原生提问和结果回传。TestInputValidation 检查失效、越权、漏答和重复题目。模拟器 testInteractiveReply、testAsyncReply 和 testLetterReply 验证多题改选、自由输入、重进会话、执行中引导和已完成文字题的下一轮回复。
 
 1.26（iOS 构建号 28）修复助手回复中的 Markdown 标题、列表和表格显示为原始标记的问题。可按下文用 `./deploy.sh ios` 单独升级客户端，保留配对和原有主机、中继。重新打开历史会话即可查看新排版，无需重发任务。
 

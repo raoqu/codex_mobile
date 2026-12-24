@@ -497,10 +497,12 @@ struct ChatRow: View {
     } label: {
       HStack(spacing: 9) {
         Image(
-          systemName: chat.active
-            ? "waveform"
-            : (chat.pinned == true
-              ? "pin.fill" : (chat.desktop == true ? "desktopcomputer" : "bubble.left"))
+          systemName: chat.needsInput == true
+            ? "questionmark.bubble.fill"
+            : chat.active
+              ? "waveform"
+              : (chat.pinned == true
+                ? "pin.fill" : (chat.desktop == true ? "desktopcomputer" : "bubble.left"))
         )
         .foregroundStyle(chat.active ? Color.iris : .secondary).font(.footnote).frame(width: 20)
         .symbolEffect(.variableColor, isActive: chat.active)
@@ -511,7 +513,8 @@ struct ChatRow: View {
           Text("\(chat.waiting) 排队").foregroundStyle(Color.warningText)
         }
         if chat.active {
-          Text(chat.running ? "执行中" : "桌面运行中").foregroundStyle(Color.iris)
+          Text(chat.needsInput == true ? "待回复" : chat.running ? "执行中" : "桌面运行中").foregroundStyle(
+            Color.iris)
         } else if chat.last == "failed" {
           Image(systemName: "exclamationmark.circle").foregroundStyle(Color.errorText)
         }

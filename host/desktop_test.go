@@ -56,7 +56,7 @@ func TestDesktopSync(t *testing.T) {
  ('a','t23','b',2,'reasoning','{"text":"private"}'),
  ('a','t23','c',3,'commandExecution','{"command":"printf one","status":"completed","exitCode":0,"durationMs":18,"aggregatedOutput":"private"}'),
  ('a','t23','c2',4,'commandExecution','{"command":"printf two","status":"failed","exitCode":1}'),
- ('a','t23','d',5,'agentMessage','{"phase":"final_answer","text":"answer"}');`)
+ ('a','t23','d',5,'agentMessage','{"phase":"final_answer","text":"answer","questions":[{"title":"Choose","options":["A","B"]}]}');`)
 	d, e := openDesktop(home, dir, os.Args[0])
 	if e != nil {
 		t.Fatal(e)
@@ -100,6 +100,9 @@ func TestDesktopSync(t *testing.T) {
 		items[0].Status != "completed" || items[0].Detail != "退出码 0 · 耗时 18 ms" ||
 		items[1].Kind != "command" || items[1].Text != "printf two" || items[1].Status != "failed" {
 		t.Fatalf("wrong command history: %+v", items)
+	}
+	if qs := items[2].Questions; len(qs) != 1 || qs[0].Question != "Choose" || qs[0].Options[1].Label != "B" {
+		t.Fatal("lost desktop question")
 	}
 	if n := len(fetch("mac-a", 20, client).Jobs); n != 0 {
 		t.Fatal("resent completed jobs")

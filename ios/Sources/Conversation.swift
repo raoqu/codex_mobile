@@ -244,6 +244,8 @@ struct Conversation: View {
   var transcript: some View {
     let jobs = self.jobs
     let turns = jobs.filter { !$0.waiting }
+    let target = running ?? turns.last
+    let prompt = unavailable || onDesktop ? nil : target.flatMap(ReplyPrompt.init)
     return TranscriptScroll(following: $following) {
       VStack(alignment: .leading, spacing: 21) {
         if client.loadingHistory {
@@ -277,12 +279,24 @@ struct Conversation: View {
         }
         if turns.count > 1 {
           LazyVStack(alignment: .leading, spacing: 21) {
-            ForEach(turns.dropLast()) { turn($0) }
+            ForEach(turns.dropLast()) { job in
+              turn(job, prompt: job.id == target?.id ? prompt : nil)
+            }
           }
         }
         // The last turn can shrink by many screens when its summary replaces
         // the live output. Always lay it out, even at the previous offset.
-        if let last = turns.last { turn(last).id(last.id) }
+        if let last = turns.last {
+          turn(last, prompt: last.id == target?.id ? prompt : nil).id(last.id)
+        }
+        if let prompt, let target {
+          ReplyCard(
+            prompt: prompt, job: target,
+            enabled: current && !archiving && !importing
+              && (target.status != "running" || target.turn != nil),
+            sending: $sending, following: $following
+          ).id(prompt)
+        }
       }
       .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 22).frame(maxWidth: 760)
     }
@@ -296,8 +310,10 @@ struct Conversation: View {
       }
     }
   }
-  private func turn(_ job: Job) -> some View {
-    TurnView(job: job, all: history, onExpand: { following = false }, replay: { replay = job })
+  private func turn(_ job: Job, prompt: ReplyPrompt? = nil) -> some View {
+    TurnView(
+      job: job, all: history, onExpand: { following = false }, replay: { replay = job },
+      replaced: prompt?.replacesMessage == true ? prompt?.id : nil)
   }
   var composer: some View {
     VStack(spacing: 8) {
@@ -309,8 +325,17 @@ struct Conversation: View {
           .font(.footnote).foregroundStyle(.secondary)
       } else if let r = running {
         HStack(spacing: 8) {
-          ProgressView().controlSize(.small)
-          Text(r.compact ? "压缩中" : (r.turn == nil ? "恢复会话中" : "执行中")).font(.caption.weight(.medium))
+          if chat.needsInput == true {
+            Button {
+              following = true
+            } label: {
+              Label("待回复", systemImage: "questionmark.bubble.fill").font(.footnote.bold())
+            }
+          } else {
+            ProgressView().controlSize(.small)
+            Text(r.compact ? "压缩中" : (r.turn == nil ? "恢复会话中" : "执行中")).font(
+              .caption.weight(.medium))
+          }
           Spacer()
           Button {
             client.act("stop", chat: chat.id, job: r.id)
@@ -437,6 +462,7 @@ struct TurnView: View {
   let all: Bool
   let onExpand: () -> Void
   let replay: () -> Void
+  let replaced: String?
   @State private var detail: Bool?
   var expanded: Bool { detail ?? all }
   var body: some View {
@@ -474,7 +500,14 @@ struct TurnView: View {
         if job.status == "canceled" { Text("已取消").font(.caption).foregroundStyle(.secondary) }
       }
       if job.status == "completed" && !expanded, let summary = job.summary, !summary.isEmpty {
-        Prose(job: job, text: summary)
+        ForEach((job.items ?? []).filter { $0.kind == "question" && $0.status == "answered" }) {
+          item in
+          if let reply = item.detail {
+            Label("回复 · " + reply, systemImage: "arrowshape.turn.up.left")
+              .font(.callout).foregroundStyle(Color.iris).textSelection(.enabled)
+          }
+        }
+        if replaced == nil { Prose(job: job, text: summary) }
         if !summary.contains("![") {
           ForEach((job.items ?? []).filter { $0.kind == "image" }) { item in
             Output(job: job, item: item)
@@ -482,7 +515,9 @@ struct TurnView: View {
         }
       } else {
         ForEach(OutputGroup.split((job.items ?? [])[...])) { group in
-          GroupedOutput(job: job, group: group, onExpand: onExpand)
+          if group.id != replaced {
+            GroupedOutput(job: job, group: group, onExpand: onExpand)
+          }
         }
         if (job.items ?? []).isEmpty, let summary = job.summary { Prose(job: job, text: summary) }
       }
@@ -550,6 +585,17 @@ struct Output: View {
       SentAttachments(job: job, files: item.attachments, compact: false)
     case "activity":
       Label(item.text, systemImage: "terminal").font(.caption).foregroundStyle(.secondary)
+    case "question":
+      VStack(alignment: .leading, spacing: 8) {
+        Prose(job: job, text: item.text)
+        if item.status == "answered", let reply = item.detail {
+          Label("回复 · " + reply, systemImage: "arrowshape.turn.up.left")
+            .font(.callout).foregroundStyle(Color.iris).textSelection(.enabled)
+        } else if item.status == "expired" {
+          Text("提问已结束").font(.caption).foregroundStyle(.secondary)
+        }
+      }.frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14).background(Color.paper, in: .rect(cornerRadius: 18))
     case "steer":
       SentAttachments(job: job, files: item.attachments)
       Label("引导 · " + item.text, systemImage: "arrow.turn.down.right").font(.callout)

@@ -1,4 +1,4 @@
-// Run together with ios/Sources/History.swift, using only synthetic data.
+// Run together with History.swift and ReplyPrompt.swift, using only synthetic data.
 import Foundation
 
 func testShareProject() {
@@ -237,3 +237,48 @@ func testCommandGroups() {
 try testDesktopCompletionBaseline()
 testCommandGroups()
 print("桌面历史迁移、全部已读、跨轮次提醒与连续命令分组检查通过")
+
+func testReplyPrompts() {
+  let text = "请选择一个字母，我会告诉你它的下一个字母。\n- A\n- B\n- C"
+  precondition(ReplyPrompt.choiceList(text)?.options?.map(\.label) == ["A", "B", "C"])
+  for message in [
+    "已完成\n- A\n- B", "请选择\n- A", "请选择\n- A\n- A", "请选择\n- A\n  - B",
+    "请选择\n- [文件](a.txt)\n- B", "请选择\n- A\n- B\n附加说明", "请选择\n- `A`\n- B",
+  ] {
+    precondition(ReplyPrompt.choiceList(message) == nil)
+  }
+
+  func job(_ status: String, _ items: [Item]) -> Job {
+    Job(
+      id: "j", chat: "c", prompt: "letters", status: status, compact: false, created: 0,
+      turn: "t", error: nil, summary: items.last?.text, writerRetries: nil, items: items,
+      attachments: nil)
+  }
+  let plain = Item(id: "one", kind: "message", text: text, attachments: nil)
+  let steer = Item(id: "two", kind: "steer", text: "B", attachments: nil)
+  precondition(ReplyPrompt(job("completed", [plain]))?.replyText(["choice": "B"]) == "B")
+  precondition(ReplyPrompt(job("running", [plain, steer])) == nil)
+  for status in ["failed", "interrupted", "desktop"] {
+    precondition(ReplyPrompt(job(status, [plain])) == nil)
+  }
+  let questions = [
+    InputQuestion(id: "letter", question: "Letter?"),
+    InputQuestion(id: "note", question: "Why?"),
+  ]
+  let progress = Item(id: "progress", kind: "message", text: "progress", attachments: nil)
+  let async = Item(
+    id: "ask", kind: "message", text: "context", attachments: nil, questions: questions)
+  let prompt = ReplyPrompt(job("running", [async, progress]))
+  precondition(prompt?.replacesMessage == false)
+  precondition(prompt?.replyText(["note": "Hi", "letter": "B"]) == "Letter?\nB\n\nWhy?\nHi")
+  precondition(ReplyPrompt(job("completed", [async, progress])) == nil)
+  var native = Item(
+    id: "request", kind: "question", text: "", attachments: nil, status: "pending",
+    questions: questions)
+  precondition(ReplyPrompt(job("running", [native, steer]))?.native == true)
+  native.status = "expired"
+  precondition(ReplyPrompt(job("running", [native])) == nil)
+}
+
+testReplyPrompts()
+print("原生提问、异步回复、文字选择题与普通列表区分检查通过")

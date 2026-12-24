@@ -601,8 +601,15 @@ final class Client: ObservableObject {
     if let job = reply["job"], job != id { throw Failure("主机返回的任务编号不匹配") }
     return (chat, reply["job"] != nil)
   }
-  private func post(_ fields: [String: String], files: [DraftFile]) async throws -> [String: String]
-  {
+  func answer(_ item: String, in job: Job, answers: [String: String]) async throws {
+    _ = try await post(
+      ["op": "answer", "chat": job.chat, "job": job.id, "request": item],
+      files: [], answers: answers)
+  }
+
+  private func post(
+    _ fields: [String: String], files: [DraftFile], answers: [String: String]? = nil
+  ) async throws -> [String: String] {
     // Never retry a POST on a second path. The first may already have arrived.
     guard online, let endpoint, let pair, let session,
       let address = endpoint.hasPrefix("wss://") ? tunnel?.local : endpoint,
@@ -616,7 +623,9 @@ final class Client: ObservableObject {
     let (bytes, resp): (Data, URLResponse)
     if files.isEmpty {
       r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-      r.httpBody = try JSONEncoder().encode(fields)
+      var payload: [String: Any] = fields
+      payload["answers"] = answers
+      r.httpBody = try JSONSerialization.data(withJSONObject: payload)
       (bytes, resp) = try await session.data(for: r)
     } else {
       let boundary = "Mobile-" + UUID().uuidString

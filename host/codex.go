@@ -33,10 +33,12 @@ type turn struct {
 }
 type event struct {
 	ThreadID, TurnID, ItemID, Delta string
+	RequestID                       json.RawMessage
 	Turn                            turn
 	Item                            struct {
 		ID, Type, Text, Command, AggregatedOutput, Status, Phase, Tool, Server, Query, SavedPath string
 		Changes                                                                                  []struct{ Path string }
+		Questions                                                                                []asyncQuestion
 	}
 	TokenUsage struct {
 		Last               struct{ TotalTokens int64 }
@@ -47,7 +49,7 @@ type event struct {
 func input(text string) []object { return []object{{"type": "text", "text": text}} }
 
 func initializeParams(experimental bool) object {
-	params := object{"clientInfo": object{"name": "codex_mobile", "title": "Codex Mobile", "version": "1.23.0"}}
+	params := object{"clientInfo": object{"name": "codex_mobile", "title": "Codex Mobile", "version": "1.27.0"}}
 	if experimental {
 		params["capabilities"] = object{"experimentalApi": true}
 	}
@@ -154,6 +156,7 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 	timer := time.NewTimer(90 * time.Second)
 	defer timer.Stop()
 	pending := map[string]control{}
+	requests := inputRequests{}
 	seq := 4
 	for {
 		select {
@@ -162,6 +165,12 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 		case <-timer.C:
 			return errors.New("Codex 未在 90 秒内开始任务，请检查主机登录和配置")
 		case c := <-r.commands:
+			if c.op == "answer" {
+				if err := requests.answer(s, j, c, enc); err != nil {
+					return err
+				}
+				continue
+			}
 			// Cancellation, another client, or a stale UI may have won since
 			// act unlocked. Only reserve an input once this run receives it.
 			steerInput, err := s.taskInput(c.text, c.files)
@@ -196,6 +205,9 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 			}
 			if m.Method != "" {
 				if len(m.ID) > 0 {
+					if requests.accept(s, j, thread, m) {
+						continue
+					}
 					// Do not grant remote escalation, tool approvals or interactive auth.
 					if e = enc.Encode(object{"id": m.ID, "error": object{"code": -32601, "message": "unsupported interactive request"}}); e != nil {
 						return e
@@ -213,6 +225,8 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 					continue
 				}
 				switch m.Method {
+				case "serverRequest/resolved":
+					requests.expire(s, j, v.RequestID)
 				case "turn/started":
 					timer.Stop()
 					s.Lock()
@@ -241,6 +255,11 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 				var result error
 				if m.Error != nil {
 					result = errors.New(m.Error.Message)
+				}
+				if c.op == "stop" && result == nil {
+					for key := range requests {
+						requests.expire(s, j, json.RawMessage(key))
+					}
 				}
 				if c.op == "steer" {
 					s.Lock()
@@ -274,7 +293,8 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 				if e = send(0, "initialized", object{}); e != nil {
 					return e
 				}
-				p := object{"cwd": r.path, "approvalPolicy": "never", "sandbox": mode}
+				p := object{"cwd": r.path, "approvalPolicy": "never", "sandbox": mode,
+					"config": object{"features.default_mode_request_user_input": true}}
 				if thread == "" {
 					if r.projectID != "" {
 						p["projectId"] = r.projectID
@@ -404,6 +424,12 @@ func (s *Store) observe(j *Job, method string, v event) {
 			t := get("message")
 			if it.Text != "" {
 				t.Text = it.Text
+			}
+			if len(it.Questions) > 0 {
+				t.Questions = messageQuestions(it.Questions)
+			}
+			if method == "item/completed" && t.Text == "" && len(t.Questions) > 0 {
+				t.Text = questionText(t.Questions)
 			}
 			if it.Phase == "final_answer" {
 				j.Summary = t.Text

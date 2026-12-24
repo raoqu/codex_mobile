@@ -55,6 +55,7 @@ type Chat struct {
 	Window      int64  `json:"window"`
 }
 type Item struct {
+	Questions   []question   `json:"questions,omitempty"`
 	Attachments []Attachment `json:"attachments,omitempty"`
 	ID          string       `json:"id"`
 	Kind        string       `json:"kind"`
@@ -97,17 +98,21 @@ type State struct {
 	Jobs              []*Job            `json:"jobs"`
 }
 type Action struct {
-	upload  *upload // Only populated after an authenticated multipart upload.
-	Op      string  `json:"op"`
-	Project string  `json:"project"`
-	Chat    string  `json:"chat"`
-	Job     string  `json:"job"`
-	Queued  string  `json:"queued,omitempty"` // source job for steerQueued; Job identifies the active run
-	Text    string  `json:"text"`
-	Prompt  *string `json:"prompt,omitempty"` // first message on new, omitted for legacy title-only drafts
-	ID      string  `json:"id"`               // client-generated enqueue idempotency key
+	Request string            `json:"request,omitempty"`
+	Answers map[string]string `json:"answers,omitempty"`
+	upload  *upload           // Only populated after an authenticated multipart upload.
+	Op      string            `json:"op"`
+	Project string            `json:"project"`
+	Chat    string            `json:"chat"`
+	Job     string            `json:"job"`
+	Queued  string            `json:"queued,omitempty"` // source job for steerQueued; Job identifies the active run
+	Text    string            `json:"text"`
+	Prompt  *string           `json:"prompt,omitempty"` // first message on new, omitted for legacy title-only drafts
+	ID      string            `json:"id"`               // client-generated enqueue idempotency key
 }
 type control struct {
+	request  string
+	answers  map[string]string
 	files    []Attachment
 	op, text string
 	source   *Job
@@ -180,6 +185,7 @@ func load(ctx context.Context, path string, exec engine) (*Store, error) {
 			j.interruptSteer()
 		}
 		if j.Status == "running" {
+			j.expireQuestions()
 			j.Status = "interrupted"
 			j.Error = "主机重启，未重放任务。请核对改动后再继续。"
 		}
@@ -321,6 +327,7 @@ func (s *Store) work(r *run) {
 	s.Lock()
 	defer s.Unlock()
 	j := r.job
+	j.expireQuestions()
 	if e == errWriterBusy && r.thread != "" && j.Turn == "" && ctx.Err() == nil && j.WriterRetries >= 0 && j.WriterRetries < len(writerDelays) {
 		// Release the worker and keep this input in its original queue slot.
 		// The next attempt must pass all scheduling and desktop checks again.
@@ -497,12 +504,18 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 					}
 				}
 			}
-		case "steer", "steerQueued", "stop":
+		case "steer", "steerQueued", "stop", "answer":
 			r := s.active[a.Chat]
 			if r == nil || r.job.ID != a.Job || r.job.Turn == "" || (a.Op != "stop" && r.job.Compact) {
 				return "", invalid
 			}
 			cmd := control{op: a.Op, text: a.Text, reply: make(chan error, 1)}
+			if a.Op == "answer" {
+				if a.Request == "" || len(a.Answers) == 0 {
+					return "", invalid
+				}
+				cmd.request, cmd.answers = a.Request, a.Answers
+			}
 			if a.Op == "steerQueued" {
 				k := slices.IndexFunc(s.Jobs, func(j *Job) bool {
 					return j.ID == a.Queued && j.Chat == c.ID && j.Status == "queued" && !j.Compact

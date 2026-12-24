@@ -753,6 +753,87 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  private func openQuestion(_ prompt: String) -> XCUIApplication {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 12))
+    app.buttons["新建会话"].firstMatch.tap()
+    let input = app.descendants(matching: .any)["composer"].firstMatch
+    XCTAssertTrue(input.waitForExistence(timeout: 6))
+    input.tap()
+    input.typeText(prompt)
+    app.buttons["发送到任务队列"].tap()
+    XCTAssertTrue(app.buttons["submit-reply"].waitForExistence(timeout: 8))
+    return app
+  }
+
+  // The suite shares a fixture catalog. Leave the project's three visible
+  // slots free for subsequent navigation and queue tests.
+  @MainActor
+  private func archiveQuestion(_ app: XCUIApplication) {
+    app.buttons["会话菜单"].tap()
+    let archive = app.buttons["归档会话"].firstMatch
+    XCTAssertTrue(archive.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+    archive.tap()
+    app.alerts.firstMatch.buttons["归档"].tap()
+    XCTAssertTrue(app.buttons["项目组筛选"].wait(for: \.isHittable, toEqual: true, timeout: 8))
+  }
+
+  @MainActor
+  func testInteractiveReply() throws {
+    let app = openQuestion("Interactive example")
+    XCTAssertTrue(app.buttons["待回复"].exists)
+    app.navigationBars.buttons.firstMatch.tap()
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Interactive example'"))
+      .firstMatch
+    XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    row.tap()
+    let reply = app.buttons["submit-reply"]
+    XCTAssertTrue(reply.waitForExistence(timeout: 6))
+    XCTAssertFalse(reply.isEnabled)
+    app.buttons["reply-option-letter-A"].tap()
+    let b = app.buttons["reply-option-letter-B"]
+    b.tap()
+    XCTAssertTrue(b.isSelected)
+    XCTAssertFalse(reply.isEnabled)
+    capture("interactive-choice")
+    let note = app.descendants(matching: .any)["reply-text-note"].firstMatch
+    note.tap()
+    note.typeText("Hi")
+    XCTAssertTrue(reply.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+    capture("interactive-text")
+    reply.tap()
+    XCTAssertTrue(app.staticTexts["B 的下一个字母是 C。Hi"].waitForExistence(timeout: 8))
+    XCTAssertFalse(reply.exists)
+    app.buttons["全过程"].tap()
+    XCTAssertTrue(app.staticTexts["回复 · B\nHi"].waitForExistence(timeout: 5))
+    XCTAssertFalse(reply.exists)
+    archiveQuestion(app)
+  }
+
+  @MainActor
+  func testAsyncReply() throws {
+    let app = openQuestion("Async example")
+    app.buttons["reply-option-0-Blue"].tap()
+    app.buttons["submit-reply"].tap()
+    XCTAssertTrue(app.staticTexts["本轮收到 Blue"].waitForExistence(timeout: 8))
+    XCTAssertFalse(app.buttons["submit-reply"].exists)
+    archiveQuestion(app)
+  }
+
+  @MainActor
+  func testLetterReply() throws {
+    let app = openQuestion("Letter example")
+    app.buttons["reply-option-choice-B"].tap()
+    capture("letter-choice")
+    app.buttons["submit-reply"].tap()
+    XCTAssertTrue(app.staticTexts["下一轮收到 B"].waitForExistence(timeout: 8))
+    XCTAssertFalse(app.buttons["submit-reply"].exists)
+    archiveQuestion(app)
+  }
+
+  @MainActor
   func testMarkdown() throws {
     continueAfterFailure = false
     let app = XCUIApplication()

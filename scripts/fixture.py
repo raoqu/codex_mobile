@@ -49,6 +49,12 @@ for line in sys.stdin:
     m = json.loads(line)
     if "id" not in m:
         continue
+    if m["id"] == "letter-request":
+        answers = m["result"]["answers"]
+        assert answers == {"letter": {"answers": ["B"]}, "note": {"answers": ["Hi"]}}
+        event("serverRequest/resolved", requestId=m["id"])
+        finish("B 的下一个字母是 C。Hi")
+        continue
     params = m["params"]
     if m["method"] in ("thread/start", "thread/resume"):
         thread = params.get("threadId", thread)
@@ -60,6 +66,10 @@ for line in sys.stdin:
         with sqlite3.connect(fixture_home() / "state_5.sqlite") as db:
             db.execute("UPDATE threads SET archived=1 WHERE id=?", (params["threadId"],))
         emit(id=m["id"], result={})
+    elif m["method"] == "turn/steer" and params["input"][0]["text"] == "Blue":
+        assert params["expectedTurnId"] == "round"
+        emit(id=m["id"], result=dict(turnId="round"))
+        finish("本轮收到 Blue")
     elif m["method"] == "turn/start":
         if project == "p":
             record_thread(params["input"][0]["text"])
@@ -68,6 +78,21 @@ for line in sys.stdin:
         if ephemeral:
             time.sleep(5)
             finish('{"title":"Phone title"}')
+        elif params["input"][0].get("text") == "Interactive example":
+            emit(id="letter-request", method="item/tool/requestUserInput", params=dict(
+                threadId=thread, turnId="round", itemId="ask", questions=[
+                    dict(id="letter", header="字母", question="请选择一个字母。",
+                         options=[dict(label=c, description="") for c in "ABC"]),
+                    dict(id="note", header="附言", question="还想说什么？", options=None)]))
+        elif params["input"][0].get("text") == "Async example":
+            event("item/completed", turnId="round", item=dict(
+                id="colors", type="agentMessage", text="喜欢哪种颜色？", delivery="async",
+                questions=[dict(title="喜欢哪种颜色？", options=["Red", "Blue"])]))
+            event("item/agentMessage/delta", itemId="progress", delta="正在准备示例")
+        elif params["input"][0].get("text") == "Letter example":
+            finish("请选择一个字母，我会告诉你它的下一个字母。\n- A\n- B\n- C")
+        elif params["input"][0].get("text") == "B":
+            finish("下一轮收到 B")
         elif params["input"][0].get("text") == "Markdown example":
             report = """## 四、当前版本需要哪些改造
 

@@ -127,6 +127,7 @@ type Completion struct {
 
 type ChatView struct {
 	Chat
+	NeedsInput bool        `json:"needsInput,omitempty"`
 	Running    bool        `json:"running"`
 	Waiting    int         `json:"waiting"`
 	Last       string      `json:"last"`
@@ -250,6 +251,7 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 		c.Last = j.Status
 		if j.Status == "running" {
 			c.Running = true
+			c.NeedsInput = j.needsInput()
 		}
 		if j.waiting() {
 			c.Waiting++

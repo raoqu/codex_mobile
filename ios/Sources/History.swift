@@ -32,6 +32,7 @@ struct Chat: Codable, Identifiable, Equatable {
   let thread: String?
   let desktop, readOnly, busy, pinned: Bool?
   var completion: Completion?
+  var needsInput: Bool?
   var desktopResult: Bool {
     // Older hosts did not specify the origin of the latest completed turn.
     completion?.desktop ?? (desktop == true && last.isEmpty)
@@ -147,12 +148,25 @@ struct SessionLists {
   }
 }
 
+struct InputQuestion: Codable, Identifiable, Hashable {
+  struct Option: Codable, Hashable {
+    let label: String
+    var description: String?
+  }
+
+  let id, question: String
+  var header: String?
+  var options: [Option]?
+  var isOther: Bool?
+}
+
 struct Item: Codable, Identifiable, Equatable {
   let id, kind: String
   var text: String
   var detail: String?
   let attachments: [Attachment]?
   var status: String?
+  var questions: [InputQuestion]?
 
   var isCommand: Bool {
     if kind == "command" || kind == "failed" { return true }
