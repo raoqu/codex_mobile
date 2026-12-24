@@ -691,20 +691,7 @@ final class Flow: XCTestCase {
     let count = app.descendants(matching: .any)["overview-会话"].firstMatch
     XCTAssertTrue(count.wait(for: \.isHittable, toEqual: true, timeout: 6))
     let initial = try XCTUnwrap(Int(count.value as? String ?? ""))
-    app.buttons["统计"].tap()
-    let menu = app.buttons["统计菜单"]
-    XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 6))
-    menu.tap()
-    app.buttons["设置"].firstMatch.tap()
-    let destination = app.buttons["share-project-mac-p"].firstMatch
-    XCTAssertTrue(destination.waitForExistence(timeout: 6))
-    destination.tap()
-    XCTAssertTrue(destination.wait(for: \.isSelected, toEqual: true, timeout: 5))
-    capture("share-settings")
-    app.buttons["完成"].firstMatch.tap()
-    app.terminate()
-    app.launch()
-    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
+    app.buttons["项目"].tap()
 
     // Exercise the actual iOS share sheet and embedded extension, using only
     // files served by the isolated host and its synthetic desktop project.
@@ -724,8 +711,12 @@ final class Flow: XCTestCase {
       action.tap()
       XCTAssertTrue(editor.waitForExistence(timeout: 12))
       XCTAssertTrue(app.staticTexts["Desktop example"].firstMatch.exists)
-      XCTAssertTrue(app.buttons["remove-attachment"].firstMatch.exists)
+      XCTAssertTrue(app.buttons["remove-attachment"].firstMatch.waitForExistence(timeout: 6))
+      XCTAssertTrue(app.buttons["添加附件"].firstMatch.exists)
       XCTAssertTrue(send.isEnabled)
+      XCTAssertFalse(app.alerts.firstMatch.exists)
+      XCTAssertFalse(app.staticTexts["点「发送」后才会上传附件并创建会话。"].exists)
+      XCTAssertLessThan(abs(send.frame.midY - editor.frame.midY), 25)
     }
     func closePreview() {
       XCTAssertTrue(editor.waitForNonExistence(timeout: 12))
@@ -754,6 +745,8 @@ final class Flow: XCTestCase {
     capture("share-photo")
     app.buttons["remove-attachment"].firstMatch.tap()
     XCTAssertFalse(send.isEnabled)
+    app.buttons["恢复分享的附件"].firstMatch.tap()
+    XCTAssertTrue(send.isEnabled)
     app.buttons["取消"].firstMatch.tap()
     closePreview()
     openShare("视频")
@@ -762,9 +755,29 @@ final class Flow: XCTestCase {
     app.buttons["取消"].firstMatch.tap()
     closePreview()
     checkCount(initial)
+    // The first two shares needed no settings. Pin a project and verify
+    // that the selection also works after restarting the app.
+    app.buttons["统计"].tap()
+    let menu = app.buttons["统计菜单"]
+    XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    menu.tap()
+    app.buttons["设置"].firstMatch.tap()
+    let automatic = app.buttons["share-automatic"].firstMatch
+    XCTAssertTrue(automatic.wait(for: \.isSelected, toEqual: true, timeout: 6))
+    let destination = app.buttons["share-project-mac-p"].firstMatch
+    XCTAssertTrue(destination.waitForExistence(timeout: 6))
+    destination.tap()
+    XCTAssertTrue(destination.wait(for: \.isSelected, toEqual: true, timeout: 5))
+    capture("share-settings")
+    app.buttons["完成"].firstMatch.tap()
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
+
+    XCTAssertTrue(row.waitForExistence(timeout: 8))
     row.tap()
     openShare("查看编辑提示词")
-    editor.tap()
+    // Type immediately. Tapping the editor here would hide a focus regression.
     editor.typeText("Shared file")
     capture("share-draft")
     send.tap()

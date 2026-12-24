@@ -14,6 +14,19 @@ struct Project: Codable, Identifiable, Equatable {
   let sourceGroup: String?
   let desktop, readOnly: Bool?
 }
+extension Snapshot {
+  // An empty preference opts out. A missing or read-only destination must
+  // never silently redirect a share to another project.
+  func shareProject(preference: String?, recent: String?) -> Project? {
+    if let id = preference ?? recent {
+      guard !id.isEmpty else { return nil }
+      return projects.first { $0.id == id && $0.readOnly != true }
+    }
+    guard syncIssue == nil else { return nil }
+    return projects.first { $0.readOnly != true }
+  }
+}
+
 struct Chat: Codable, Identifiable, Equatable {
   let id, project, title, mode, last: String
   let thread: String?

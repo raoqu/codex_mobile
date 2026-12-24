@@ -8,13 +8,6 @@ struct Mark: View {
   }
 }
 
-struct SerialIndicator: View {
-  var body: some View {
-    Image(systemName: "arrow.right").font(.caption2.weight(.semibold))
-      .foregroundStyle(.secondary).accessibilityLabel("串行")
-  }
-}
-
 @main struct MobileApp: App {
   @StateObject private var client = Client()
   @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
@@ -117,8 +110,8 @@ private struct WorkspaceTabs: View {
       .navigationDestination(for: Destination.self) { destination in
         switch destination {
         case .draft(let project):
-          if client.data.projects.contains(where: { $0.id == project }) {
-            Conversation(initialChat: .draft(project)) { id in
+          if let target = client.data.projects.first(where: { $0.id == project }) {
+            NewConversation(project: target) { id in
               guard path.last == destination else { return }
               collapsed.remove(project)
               // The draft becomes this conversation in place. A second
@@ -141,7 +134,17 @@ private struct WorkspaceTabs: View {
           }
         }
       }
-      .onChange(of: path) { _, ids in client.select(ids.last?.selected ?? "") }
+      .onChange(of: path) { _, ids in
+        switch ids.last {
+        case .draft(let project): client.openedProject(project)
+        case .chat(let id):
+          if let chat = client.data.chats.first(where: { $0.id == id }) {
+            client.openedProject(chat.project)
+          }
+        case nil: break
+        }
+        client.select(ids.last?.selected ?? "")
+      }
       .onChange(of: client.data.chats.map(\.id)) { previous, current in
         if case .chat(let id) = path.last, previous.contains(id), !current.contains(id) {
           path.removeLast()
@@ -504,13 +507,24 @@ private struct ShareSettings: View {
           Section {
             LabeledContent("主机", value: client.pair?.label ?? "")
             LabeledContent("默认项目", value: current?.name ?? "未设置")
-            if client.shareProjectID != nil {
-              Button("清除默认项目") { choose(nil) }
+            Button {
+              choose(nil, automatic: true)
+            } label: {
+              HStack {
+                Text("自动使用最近打开的项目")
+                Spacer()
+                if client.automaticShareProject { Image(systemName: "checkmark") }
+              }
+            }.accessibilityAddTraits(client.automaticShareProject ? .isSelected : [])
+              .accessibilityIdentifier("share-automatic")
+              .disabled(!client.online)
+            if client.automaticShareProject || client.shareProjectID != nil {
+              Button("关闭分享") { choose(nil) }
             }
           } header: {
             Text("接收分享")
           } footer: {
-            Text("从其他应用分享照片、视频或文件时，会在下方选中的项目中打开新会话。点「发送」后才会上传附件并创建会话。")
+            Text("从其他应用分享时直接打开新会话。自动模式使用这台主机上最近打开的可写项目，首次使用取第一个可写项目。也可以在下方固定项目。")
           }
         }
         if projects.isEmpty {
@@ -521,7 +535,7 @@ private struct ShareSettings: View {
           if !members.isEmpty {
             Section(group) {
               ForEach(members) { project in
-                let selected = project.id == client.shareProjectID
+                let selected = !client.automaticShareProject && project.id == client.shareProjectID
                 Button {
                   choose(project)
                 } label: {
@@ -553,8 +567,10 @@ private struct ShareSettings: View {
     }
   }
 
-  private func choose(_ project: Project?) {
-    do { try client.chooseShareProject(project) } catch { self.error = error.localizedDescription }
+  private func choose(_ project: Project?, automatic: Bool = false) {
+    do { try client.chooseShareProject(project, automatic: automatic) } catch {
+      self.error = error.localizedDescription
+    }
   }
 }
 

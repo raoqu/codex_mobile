@@ -2,12 +2,14 @@ import Foundation
 import Security
 
 // Separate from the app's host list. The extension can only see the active
-// destination, and only after the user has explicitly chosen a project.
+// destination. Preferences and other host credentials stay in the app.
 struct ShareDestination: Codable, Equatable {
   let pair: Pair
   let project: Project
 
   static func preference(for pin: String) -> String { "shareProject." + pin }
+
+  static func recent(for pin: String) -> String { "recentShareProject." + pin }
 
   private static var query: [String: Any] {
     [

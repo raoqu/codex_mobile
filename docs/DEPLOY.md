@@ -11,7 +11,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.19、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.20、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.20（iOS 构建号 22）将系统分享入口与主应用的新会话页合并。选择 Codex Mobile 后自动带入附件并聚焦输入框，点发送箭头一次即可。沿用已有配对和固定项目，无需快捷指令或更新中继。没有固定项目时，主应用同步项目列表后自动提供当前 Mac 最近打开的可写项目，未打开过项目则使用第一个可写项目。设置中可以固定项目或关闭分享。
+
+`./dev.sh check` 检查自动选择、固定、关闭和失效项目。模拟器运行 `./dev.sh ui`，testShareExtension 通过系统分享面板验证免设置、自动聚焦、移除与恢复附件、取消、重启后固定项目以及单次发送。testAttachmentMenu、testMobileDesktopFirstMessage 和 testQueueAndHistory 验证主应用输入框、首条消息和会话排队。
 
 1.19（iOS 构建号 21）新增第二个标签「会话」，包含统计卡片、当前任务、按会话汇总的排队任务和最近完成。项目分布和分享设置仍在「统计」。请升级 iOS 和提供完成记录的 Mac 主机，沿用已有配对和中继。旧主机可继续显示执行和排队状态，缺少最近完成所需的轮次标识。升级后，未在本设备读过的结果默认显示绿点。
 

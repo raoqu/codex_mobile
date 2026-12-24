@@ -160,56 +160,75 @@ final class Client: ObservableObject {
   private var foreground = true
   private var discovering = Set<String>()
   @Published private(set) var shareProjectID: String?
+  @Published private(set) var automaticShareProject = false
   private let sharing: Bool
 
   // A share has no live session until Send. Never read or update the app's
   // private pairing list from the extension.
-  private init(sharing pair: Pair) {
+  init(sharing pair: Pair) {
     sharing = true
     hosts = [pair]
-    connect()
   }
 
-  static func sendShare(
+  func sendShare(
     to target: ShareDestination, prompt: String, id: String, files: [DraftFile]
-  ) async throws {
-    guard try ShareDestination.read() == target else {
+  ) async throws -> String {
+    guard sharing, pair == target.pair, try ShareDestination.read() == target else {
       throw Failure("分享设置已更改，请重新分享。")
     }
-    let client = Client(sharing: target.pair)
+    connect()
     defer {
-      client.stream?.cancel()
-      client.tunnel?.stop()
-      client.session?.invalidateAndCancel()
+      stream?.cancel()
+      tunnel?.stop()
+      session?.invalidateAndCancel()
     }
-    await client.refresh()
-    guard client.online else { throw Failure(client.issue ?? "暂时无法连接主机，请稍后重试") }
-    guard let project = client.data.projects.first(where: { $0.id == target.project.id }),
+    await refresh()
+    guard online else { throw Failure(issue ?? "暂时无法连接主机，请稍后重试") }
+    guard let project = data.projects.first(where: { $0.id == target.project.id }),
       project.readOnly != true, try ShareDestination.read() == target
     else { throw Failure("分享设置已更改或项目不可用，请在统计页的设置中确认默认项目后重新分享。") }
-    if project.desktop == true, let issue = client.data.syncIssue { throw Failure(issue) }
-    let result = try await client.create(project: project.id, prompt: prompt, id: id, files: files)
+    if project.desktop == true, let issue = data.syncIssue { throw Failure(issue) }
+    let result = try await create(project: project.id, prompt: prompt, id: id, files: files)
     guard result.queued else { throw Failure("主机未确认任务，请在应用中检查会话。") }
+    return result.chat
   }
 
-  func chooseShareProject(_ project: Project?) throws {
-    guard let pair else { throw Failure("请先连接主机") }
-    try ShareDestination.save(project.map { ShareDestination(pair: pair, project: $0) })
-    UserDefaults.standard.set(project?.id, forKey: ShareDestination.preference(for: pair.pin))
+  func chooseShareProject(_ project: Project?, automatic: Bool = false) throws {
+    guard !sharing, let pair else { throw Failure("请先连接主机") }
+    let preference = automatic ? nil : (project?.id ?? "")
+    try publishShareProject(preference: preference, for: pair)
+    UserDefaults.standard.set(preference, forKey: ShareDestination.preference(for: pair.pin))
+    automaticShareProject = automatic
+  }
+
+  private func publishShareProject(preference: String?, for pair: Pair) throws {
+    let recentKey = ShareDestination.recent(for: pair.pin)
+    let recent = UserDefaults.standard.string(forKey: recentKey)
+    let project = data.shareProject(preference: preference, recent: recent)
+    let target = project.map { ShareDestination(pair: pair, project: $0) }
+    if try ShareDestination.read() != target { try ShareDestination.save(target) }
+    if preference == nil, recent == nil, let project {
+      // Keep the initial choice stable across catalog reordering and reconnects.
+      UserDefaults.standard.set(project.id, forKey: recentKey)
+    }
     shareProjectID = project?.id
   }
 
+  func openedProject(_ id: String) {
+    guard !sharing, let pair,
+      let project = data.projects.first(where: { $0.id == id && $0.readOnly != true }),
+      project.desktop != true || data.syncIssue == nil
+    else { return }
+    UserDefaults.standard.set(id, forKey: ShareDestination.recent(for: pair.pin))
+    if automaticShareProject && shareProjectID != id { syncShareProject() }
+  }
+
   private func syncShareProject() {
-    guard !sharing, let id = shareProjectID else { return }
-    let project = data.projects.first { $0.id == id && $0.readOnly != true }
-    if project == nil && data.syncIssue != nil { return }
+    guard !sharing, let pair else { return }
+    let preference = UserDefaults.standard.string(
+      forKey: ShareDestination.preference(for: pair.pin))
     do {
-      if let pair, let project,
-        try ShareDestination.read() == ShareDestination(pair: pair, project: project)
-      {
-        return
-      }
-      try chooseShareProject(project)
+      try publishShareProject(preference: preference, for: pair)
     } catch { alert = error.localizedDescription }
   }
 
@@ -303,6 +322,7 @@ final class Client: ObservableObject {
     for host in hosts where !list.contains(where: { $0.pin == host.pin }) {
       UserDefaults.standard.removeObject(forKey: ShareDestination.preference(for: host.pin))
       UserDefaults.standard.removeObject(forKey: CompletionHistory.key(host.pin))
+      UserDefaults.standard.removeObject(forKey: ShareDestination.recent(for: host.pin))
     }
     hosts = list
     if changed || session == nil { connect() }
@@ -381,7 +401,8 @@ final class Client: ObservableObject {
     session = URLSession(configuration: cfg, delegate: Pinned(p.pin), delegateQueue: nil)
     guard !sharing else { return }
     completionHistory = CompletionHistory.load(p.pin)
-    shareProjectID = UserDefaults.standard.string(forKey: ShareDestination.preference(for: p.pin))
+    automaticShareProject =
+      UserDefaults.standard.string(forKey: ShareDestination.preference(for: p.pin)) == nil
     discoverRoutes()
     watch()
   }

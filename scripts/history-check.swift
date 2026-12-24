@@ -1,6 +1,27 @@
 // Run together with ios/Sources/History.swift, using only synthetic data.
 import Foundation
 
+func testShareProject() {
+  func project(_ id: String, readOnly: Bool = false) -> Project {
+    Project(
+      id: id, group: "g", name: id, mode: "inherit", sourceGroup: nil, desktop: true,
+      readOnly: readOnly)
+  }
+  var data = Snapshot(projects: [project("r", readOnly: true), project("a"), project("b")])
+  precondition(data.shareProject(preference: nil, recent: nil)?.id == "a")
+  precondition(data.shareProject(preference: nil, recent: "b")?.id == "b")
+  precondition(data.shareProject(preference: "a", recent: "b")?.id == "a")
+  for id in ["", "r", "removed"] {
+    precondition(data.shareProject(preference: id, recent: "a") == nil)
+    precondition(data.shareProject(preference: nil, recent: id) == nil)
+  }
+  data.syncIssue = "offline"
+  precondition(data.shareProject(preference: nil, recent: nil) == nil)
+}
+
+testShareProject()
+print("分享项目自动选择、固定、关闭与失效检查通过")
+
 func testHistoryCache() throws {
   var cache = HistoryCache()
   var data = Snapshot()
