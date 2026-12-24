@@ -82,7 +82,7 @@ for line in sys.stdin:
         if m["params"]["input"][0]["text"]=="hold": continue
         print(json.dumps({"id":m["id"],"error":{"message":"rejected"}}))
     else:
-        print(json.dumps({"id":m["id"],"result":{"thread":{"id":"thread"},"turn":{"id":"turn"},"sandbox":{"type":"workspaceWrite"}}}))
+        print(json.dumps({"id":m["id"],"result":{"thread":{"id":"thread"},"turn":{"id":"turn"},"sandbox":{"type":"workspaceWrite"},"approvalPolicy":"never"}}))
 `))
 	}
 	s, err := load(ctx, filepath.Join(dir, "state"), engine)

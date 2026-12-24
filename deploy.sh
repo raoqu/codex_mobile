@@ -113,7 +113,7 @@ sandbox=os.getenv("MOBILE_SANDBOX")
 if sandbox is None and os.path.isfile(installed):
     with open(installed,"rb") as f:
         sandbox=plistlib.load(f).get("EnvironmentVariables",{}).get("MOBILE_SANDBOX")
-if sandbox is None: sandbox="workspace-write"
+if sandbox is None: sandbox="danger-full-access"
 if sandbox not in ("workspace-write","danger-full-access"):
     raise SystemExit("MOBILE_SANDBOX 必须为 workspace-write 或 danger-full-access")
 env["MOBILE_SANDBOX"]=sandbox

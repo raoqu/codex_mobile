@@ -54,24 +54,26 @@ type Chat struct {
 	Window      int64  `json:"window"`
 }
 type Item struct {
-	ID     string `json:"id"`
-	Kind   string `json:"kind"`
-	Text   string `json:"text"`
-	Detail string `json:"detail,omitempty"`
+	Attachments []Attachment `json:"attachments,omitempty"`
+	ID          string       `json:"id"`
+	Kind        string       `json:"kind"`
+	Text        string       `json:"text"`
+	Detail      string       `json:"detail,omitempty"`
 }
 type Job struct {
-	signature  string
-	ID         string `json:"id"`
-	Chat       string `json:"chat"`
-	StartsChat bool   `json:"startsChat,omitempty"`
-	Prompt     string `json:"prompt"`
-	Status     string `json:"status"`
-	Compact    bool   `json:"compact"`
-	Created    int64  `json:"created"`
-	Turn       string `json:"turn,omitempty"`
-	Summary    string `json:"summary,omitempty"`
-	Error      string `json:"error,omitempty"`
-	Items      []Item `json:"items,omitempty"`
+	Attachments []Attachment `json:"attachments,omitempty"`
+	signature   string
+	ID          string `json:"id"`
+	Chat        string `json:"chat"`
+	StartsChat  bool   `json:"startsChat,omitempty"`
+	Prompt      string `json:"prompt"`
+	Status      string `json:"status"`
+	Compact     bool   `json:"compact"`
+	Created     int64  `json:"created"`
+	Turn        string `json:"turn,omitempty"`
+	Summary     string `json:"summary,omitempty"`
+	Error       string `json:"error,omitempty"`
+	Items       []Item `json:"items,omitempty"`
 }
 
 func (j *Job) waiting() bool { return j.Status == "queued" || j.Status == "steering" }
@@ -90,6 +92,7 @@ type State struct {
 	Jobs              []*Job            `json:"jobs"`
 }
 type Action struct {
+	upload  *upload // Only populated after an authenticated multipart upload.
 	Op      string  `json:"op"`
 	Project string  `json:"project"`
 	Chat    string  `json:"chat"`
@@ -100,6 +103,7 @@ type Action struct {
 	ID      string  `json:"id"`               // client-generated enqueue idempotency key
 }
 type control struct {
+	files    []Attachment
 	op, text string
 	source   *Job
 	reply    chan error
@@ -388,13 +392,13 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 				}
 				// A lost response can be retried even after the desktop renamed the chat.
 				existing := s.chat(j.Chat)
-				if j.StartsChat && j.Prompt == prompt && existing != nil && !existing.Hidden && existing.Project == p.ID {
+				if j.StartsChat && j.Prompt == prompt && a.upload.matches(j.Attachments) && existing != nil && !existing.Hidden && existing.Project == p.ID {
 					return existing.ID, nil
 				}
 				return "", invalid
 			}
 			// Persist the first job and its chat together before scheduling either.
-			s.Jobs = append(s.Jobs, &Job{ID: a.ID, Chat: id, StartsChat: true, Prompt: prompt, Created: time.Now().Unix(), Status: "queued"})
+			s.Jobs = append(s.Jobs, &Job{ID: a.ID, Chat: id, StartsChat: true, Prompt: prompt, Attachments: a.upload.take(), Created: time.Now().Unix(), Status: "queued"})
 		} else if a.Text == "" || len(a.Text) > 256 {
 			return "", invalid
 		}
@@ -444,13 +448,13 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 			}
 			for _, j := range s.Jobs {
 				if j.ID == id {
-					if j.Chat == a.Chat && j.Prompt == a.Text && j.Compact == (a.Op == "compact") {
+					if j.Chat == a.Chat && j.Prompt == a.Text && a.upload.matches(j.Attachments) && j.Compact == (a.Op == "compact") {
 						return id, nil
 					}
 					return "", invalid
 				}
 			}
-			s.Jobs = append(s.Jobs, &Job{ID: id, Chat: c.ID, Prompt: a.Text, Created: time.Now().Unix(), Status: "queued", Compact: a.Op == "compact"})
+			s.Jobs = append(s.Jobs, &Job{ID: id, Chat: c.ID, Prompt: a.Text, Attachments: a.upload.take(), Created: time.Now().Unix(), Status: "queued", Compact: a.Op == "compact"})
 		case "cancel", "up":
 			if i < 0 || s.Jobs[i].Status != "queued" {
 				return "", invalid
@@ -479,26 +483,39 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 					return "", invalid
 				}
 				cmd.op, cmd.source, cmd.text = "steer", s.Jobs[k], s.Jobs[k].Prompt
+				cmd.files = s.Jobs[k].Attachments
 			}
 			if cmd.op == "steer" && cmd.text == "" {
 				return "", invalid
+			}
+			if a.upload != nil {
+				cmd.files = a.upload.files
 			}
 			s.Unlock()
 			defer s.Lock()
 			select {
 			case r.commands <- cmd:
+				a.upload.take() // The running turn may retain files even if the HTTP client disconnects.
 			case <-r.done:
 				return "", invalid
 			case <-ctx.Done():
 				return "", ctx.Err()
 			}
+			// An explicit rejection means the new upload was not attached to
+			// the turn. On timeout keep it, since Codex may have accepted it.
+			confirmed := func(err error) (string, error) {
+				if err != nil && a.upload != nil {
+					a.upload.retained = false
+				}
+				return "", err
+			}
 			select {
 			case e := <-cmd.reply:
-				return "", e
+				return confirmed(e)
 			case <-r.done:
 				select {
 				case e := <-cmd.reply:
-					return "", e
+					return confirmed(e)
 				default:
 					return "", invalid
 				}

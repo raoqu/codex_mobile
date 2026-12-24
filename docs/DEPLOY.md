@@ -11,7 +11,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.13、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.14、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.14 需同步更新 iOS 和每台接收附件的 Mac 主机，沿用已有配对和中继。新装主机默认完整访问。附件保存在主机私有目录的 attachments 子目录，备份和迁移时与 state.json 一并保护。请预留磁盘空间。回滚旧主机前先清空队列，旧版不支持带附件的消息。
 
 1.13 恢复「项目分布」的紧凑行距，改为长按整行排序。只需更新 iOS，沿用已有排序、主机和配对。用 testGroupOrder 验证行距、整行拖动和首页排序。
 
@@ -35,7 +37,7 @@ openssl dgst -sha256 -verify scripts/release.pub -signature dist/SHA256SUMS.sig 
 
 ## 移动任务权限
 
-MOBILE_SANDBOX 由每台 Mac 的登录服务设置，首次安装默认 workspace-write。升级未传此变量时沿用已安装服务的值。回滚时恢复旧版本的服务配置。开发或直接运行主机时未设置则使用 workspace-write。
+MOBILE_SANDBOX 由每台 Mac 的登录服务设置，首次安装、开发和直接运行主机时默认 danger-full-access。升级未传此变量时沿用已安装服务的值。回滚时恢复旧版本的服务配置。若旧服务之前显式设置为 workspace-write，在部署时传入 danger-full-access 即可切换。此设置只影响本服务发起的任务，桌面应用的全局审批设置保持不变。
 
 - workspace-write 可改项目源码。Codex 默认只读保护 .git，限制网络、钥匙串和项目外写入，因此 Git 提交、回环测试和签名部署可能失败。
 - danger-full-access 对这台 Mac 上所有可执行任务的项目生效，包括以后注册的项目、既有会话续写及启用的文件入队。所有已配对设备发起的任务都能以当前 Mac 用户权限操作项目之外的文件、访问网络和使用可用的签名身份。只在信任配对设备、项目和数据源时启用。不会授予管理员权限或改变系统隐私授权，不能替代证书、有效配对和设备解锁。

@@ -84,6 +84,22 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testAttachmentMenu() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
+    app.buttons["new-chat-mac-p"].tap()
+    let add = app.buttons["添加附件"]
+    XCTAssertTrue(add.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    XCTAssertFalse(app.buttons["发送到任务队列"].isEnabled)
+    add.tap()
+    XCTAssertTrue(app.buttons["添加照片"].firstMatch.waitForExistence(timeout: 4))
+    XCTAssertTrue(app.buttons["添加文件"].firstMatch.exists)
+    capture("attachment-menu")
+  }
+
+  @MainActor
   func testDesktopHistory() throws {
     continueAfterFailure = false
     let app = XCUIApplication()

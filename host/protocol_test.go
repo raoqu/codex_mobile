@@ -50,7 +50,7 @@ func testProtocol(t *testing.T, path string, native bool) {
 		if strings.Contains(string(body.Input), "first-pine") && strings.Contains(string(body.Input), "second-sky") {
 			remembered.Store(true)
 		}
-		if strings.Contains(string(body.Input), "follow-the-river") {
+		if strings.Contains(string(body.Input), "follow-the-river") && strings.Contains(string(body.Input), "guide.txt") && strings.Contains(string(body.Input), "input_image") {
 			guided.Store(true)
 		}
 		n := calls.Add(1)
@@ -112,8 +112,18 @@ func testProtocol(t *testing.T, path string, native bool) {
 					t.Fatal(ctx.Err())
 				}
 			}
+			guide := func(op string) {
+				action := object{"op": op, "chat": c.ID, "job": j.ID, "id": "follow-the-river", "text": "follow-the-river", "files": []object{{"name": "guide.txt"}, {"name": "guide.png", "image": true}}}
+				if w := sendFiles(t, s, action, []byte("directions"), fixturePhoto(t)); w.Code != 200 {
+					t.Fatalf("attachment steer: %d %s", w.Code, w.Body)
+				}
+			}
 			if native {
 				for _, id := range []string{"keep-first", "follow-the-river", "keep-last"} {
+					if id == "follow-the-river" {
+						guide("enqueue")
+						continue
+					}
 					if _, err = s.act(ctx, Action{Op: "enqueue", Chat: c.ID, ID: id, Text: id}); err != nil {
 						t.Fatal(err)
 					}
@@ -123,9 +133,7 @@ func testProtocol(t *testing.T, path string, native bool) {
 				if _, again := s.act(ctx, action); again == nil {
 					t.Fatal("duplicate steer")
 				}
-				if _, again := s.act(ctx, Action{Op: "enqueue", Chat: c.ID, ID: action.Queued, Text: action.Queued}); again != nil {
-					t.Fatal(again)
-				}
+				guide("enqueue") // idempotent retry of the original upload
 				b, _ := s.view(ctx, c.ID, 20, &streamState{known: map[string]string{}})
 				var snap Snapshot
 				if json.Unmarshal(b, &snap) != nil || len(snap.Jobs) != 3 || snap.Chats[0].Waiting != 2 ||
@@ -134,11 +142,11 @@ func testProtocol(t *testing.T, path string, native bool) {
 				}
 				stored, e := load(ctx, s.file, nil)
 				if e != nil || len(stored.Jobs) != 4 || stored.Jobs[2].Status != "steered" ||
-					len(stored.Jobs[0].Items) == 0 || stored.Jobs[0].Items[0].Text != action.Queued {
+					len(stored.Jobs[0].Items) == 0 || stored.Jobs[0].Items[0].Text != action.Queued || len(stored.Jobs[0].Items[0].Attachments) != 2 {
 					t.Fatal("steer not durable")
 				}
 			} else {
-				_, err = s.act(ctx, Action{Op: "steer", Chat: c.ID, Job: j.ID, Text: "follow-the-river"})
+				guide("steer")
 			}
 			close(release)
 			if err != nil {
@@ -213,22 +221,26 @@ func TestRejectUnexpectedTaskPermissions(t *testing.T) {
 	for _, full := range []bool{false, true} {
 		s.fullAccess = full
 		for _, thread := range []string{"", "existing"} {
-			cmd := exec.CommandContext(ctx, "python3", "-u", "-c", `
+			for _, mismatch := range []string{"sandbox", "approval"} {
+				cmd := exec.CommandContext(ctx, "python3", "-u", "-c", `
 import json,pathlib,sys
 for raw in sys.stdin:
     m=json.loads(raw)
     if m["method"]=="initialize": print(json.dumps({"id":1,"result":{}}))
     if m["method"] in ("thread/start","thread/resume"):
         wrong="workspaceWrite" if m["params"]["sandbox"]=="danger-full-access" else "dangerFullAccess"
-        print(json.dumps({"id":2,"result":{"thread":{"id":"existing"},"sandbox":{"type":wrong}}}))
+        expected="dangerFullAccess" if m["params"]["sandbox"]=="danger-full-access" else "workspaceWrite"
+        mode,approval = (wrong,"never") if sys.argv[1]=="sandbox" else (expected,"on-request")
+        print(json.dumps({"id":2,"result":{"thread":{"id":"existing"},"sandbox":{"type":mode},"approvalPolicy":approval}}))
     if m["method"]=="turn/start":
         pathlib.Path("sent").touch()
         break
-`)
-			r := &run{path: dir, thread: thread, job: &Job{Chat: "c", Prompt: "must not send"}}
-			err := session(ctx, s, r, cmd)
-			if err == nil || !strings.Contains(err.Error(), "未确认主机配置的任务权限") {
-				t.Fatal("permission mismatch not rejected", err)
+`, mismatch)
+				r := &run{path: dir, thread: thread, job: &Job{Chat: "c", Prompt: "must not send"}}
+				err := session(ctx, s, r, cmd)
+				if err == nil || !strings.Contains(err.Error(), "未确认主机配置的任务权限") {
+					t.Fatal("permission mismatch not rejected", mismatch, err)
+				}
 			}
 		}
 	}

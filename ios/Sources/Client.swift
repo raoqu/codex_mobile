@@ -26,6 +26,7 @@ struct Chat: Codable, Identifiable, Equatable {
 struct Item: Codable, Identifiable, Equatable {
   let id, kind, text: String
   let detail: String?
+  let attachments: [Attachment]?
 }
 struct Job: Codable, Identifiable, Equatable {
   let id, chat, prompt, status: String
@@ -33,6 +34,7 @@ struct Job: Codable, Identifiable, Equatable {
   let created: Double
   let turn, summary, error: String?
   let items: [Item]?
+  let attachments: [Attachment]?
   var waiting: Bool { status == "queued" || status == "steering" }
 }
 struct Snapshot: Decodable, Equatable {
@@ -483,42 +485,59 @@ final class Client: ObservableObject {
   @discardableResult
   func perform(
     _ op: String, project: String = "", chat: String = "", job: String = "", text: String = "",
-    id: String = "", queued: String = ""
+    id: String = "", queued: String = "", files: [DraftFile] = []
   ) async throws -> String {
-    let reply = try await post([
-      "op": op, "project": project, "chat": chat, "job": job, "text": text,
-      "id": id.isEmpty ? UUID().uuidString : id, "queued": queued,
-    ])
+    let reply = try await post(
+      [
+        "op": op, "project": project, "chat": chat, "job": job, "text": text,
+        "id": id.isEmpty ? UUID().uuidString : id, "queued": queued,
+      ], files: files)
     return reply["id"] ?? ""
   }
-  func create(project: String, prompt: String, id: String) async throws
+  func create(project: String, prompt: String, id: String, files: [DraftFile] = []) async throws
     -> (chat: String, queued: Bool)
   {
     // Older hosts require a title and ignore prompt. Keep it within 256 bytes.
     let line = prompt.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     let title = String(line.unicodeScalars.prefix(60))
-    let reply = try await post([
-      "op": "new", "project": project, "text": title, "prompt": prompt, "id": id,
-    ])
+    let reply = try await post(
+      [
+        "op": "new", "project": project, "text": title, "prompt": prompt, "id": id,
+      ], files: files)
     guard let chat = reply["id"], !chat.isEmpty else { throw Failure("未收到会话编号") }
     if let job = reply["job"], job != id { throw Failure("主机返回的任务编号不匹配") }
     return (chat, reply["job"] != nil)
   }
-  private func post(_ fields: [String: String]) async throws -> [String: String] {
+  private func post(_ fields: [String: String], files: [DraftFile]) async throws -> [String: String]
+  {
     // Never retry a POST on a second path. The first may already have arrived.
     guard online, let endpoint, let pair, let session,
       let address = endpoint.hasPrefix("wss://") ? tunnel?.local : endpoint,
-      let url = URL(string: address + "/v1/action")
+      let url = URL(string: address + (files.isEmpty ? "/v1/action" : "/v1/action/attachments"))
     else {
       throw Failure("正在连接主机，请稍后重试")
     }
-    var r = URLRequest(url: url, timeoutInterval: 22)
+    var r = URLRequest(url: url, timeoutInterval: files.isEmpty ? 22 : 120)
     r.httpMethod = "POST"
-    r.setValue("application/json", forHTTPHeaderField: "Content-Type")
     r.setValue("Bearer " + pair.token, forHTTPHeaderField: "Authorization")
-    r.httpBody = try JSONEncoder().encode(fields)
-    let (bytes, resp) = try await session.data(for: r)
+    let (bytes, resp): (Data, URLResponse)
+    if files.isEmpty {
+      r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      r.httpBody = try JSONEncoder().encode(fields)
+      (bytes, resp) = try await session.data(for: r)
+    } else {
+      let boundary = "Mobile-" + UUID().uuidString
+      r.setValue("multipart/form-data; boundary=" + boundary, forHTTPHeaderField: "Content-Type")
+      let body = try await Task.detached {
+        try DraftFile.body(fields, files: files, boundary: boundary)
+      }.value
+      guard session === self.session else { throw CancellationError() }
+      (bytes, resp) = try await session.upload(for: r, from: body)
+    }
     guard session === self.session else { throw CancellationError() }
+    if !files.isEmpty, (resp as? HTTPURLResponse)?.statusCode == 404 {
+      throw Failure("当前 Mac 主机不支持附件，请先升级主机。消息尚未发送。")
+    }
     guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
       throw Failure(String(decoding: bytes, as: UTF8.self))
     }

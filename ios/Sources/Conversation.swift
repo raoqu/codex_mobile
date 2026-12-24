@@ -8,6 +8,8 @@ struct Conversation: View {
   @EnvironmentObject var client: Client
   @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
   @State private var draft = ""
+  @State private var files: [DraftFile] = []
+  @State private var importing = false
   @State private var requestID = UUID().uuidString
   @State private var legacyDraft: String?
   @State private var sending = false
@@ -36,11 +38,11 @@ struct Conversation: View {
   }
   var onDesktop: Bool { chat.busy == true && !chat.running }
   var canArchive: Bool {
-    client.online && !sending && !archiving && !chat.active && chat.waiting == 0
+    client.online && !sending && !importing && !archiving && !chat.active && chat.waiting == 0
   }
   var canSend: Bool {
-    !sending && !archiving && client.online
-      && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    !sending && !importing && !archiving && client.online
+      && (!files.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
   }
   var body: some View {
     VStack(spacing: 0) {
@@ -186,6 +188,7 @@ struct Conversation: View {
           Text("\(n + 1)").monospacedDigit().foregroundStyle(.secondary)
           VStack(alignment: .leading, spacing: 4) {
             Text(j.prompt).lineLimit(4)
+            SentAttachments(files: j.attachments)
             HStack(spacing: 6) {
               if pending {
                 ProgressView().controlSize(.small)
@@ -322,7 +325,12 @@ struct Conversation: View {
           }.font(.footnote).padding(.vertical, 6)
         }.accessibilityIdentifier("waiting")
       }
-      HStack(alignment: .bottom, spacing: 8) {
+      if !files.isEmpty {
+        DraftAttachments(files: $files).disabled(sending || importing)
+      }
+      HStack(alignment: .bottom, spacing: 6) {
+        AttachmentPicker(files: $files, loading: $importing).disabled(sending)
+          .onChange(of: files.map(\.id)) { _, _ in requestID = UUID().uuidString }
         TextField(running == nil ? "发送任务…" : "排队或引导当前任务…", text: $draft, axis: .vertical).lineLimit(
           1...6
         ).accessibilityIdentifier("composer").focused($focused).disabled(isDraft && sending)
@@ -336,7 +344,7 @@ struct Conversation: View {
           send(steer: nil)
         } label: {
           Group {
-            if isDraft && sending {
+            if sending {
               ProgressView().tint(Color.onIris)
             } else if running == nil && waiting.isEmpty {
               Image(systemName: "arrow.up").font(.headline)
@@ -350,7 +358,7 @@ struct Conversation: View {
           )
           .background(canSend ? Color.iris : Color.secondary.opacity(0.16), in: Capsule())
         }.disabled(!canSend).accessibilityLabel("发送到任务队列")
-      }.padding(.leading, 15).padding(.trailing, 7).padding(.vertical, 7).background(
+      }.padding(7).background(
         Color.paper, in: .rect(cornerRadius: 23)
       )
       .overlay { RoundedRectangle(cornerRadius: 23).stroke(Color.secondary.opacity(0.16)) }
@@ -358,7 +366,10 @@ struct Conversation: View {
   }
   func send(steer: String?) {
     guard canSend else { return }
-    let text = draft
+    let original = draft
+    let text =
+      original.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "请查看附件。" : original
+    let attachments = files
     let key = requestID
     sending = true
     following = true
@@ -367,7 +378,8 @@ struct Conversation: View {
       do {
         if isDraft {
           if legacyDraft == nil {
-            let result = try await client.create(project: chat.project, prompt: text, id: key)
+            let result = try await client.create(
+              project: chat.project, prompt: text, id: key, files: attachments)
             if result.queued {
               didCreate?(result.chat)
               return
@@ -375,14 +387,18 @@ struct Conversation: View {
             legacyDraft = result.chat
           }
           if let legacyDraft {
-            try await client.perform("enqueue", chat: legacyDraft, text: text, id: key)
+            try await client.perform(
+              "enqueue", chat: legacyDraft, text: text, id: key, files: attachments)
             didCreate?(legacyDraft)
           }
           return
         }
         try await client.perform(
-          steer == nil ? "enqueue" : "steer", chat: chat.id, job: steer ?? "", text: text, id: key)
-        if draft == text { draft = "" }
+          steer == nil ? "enqueue" : "steer", chat: chat.id, job: steer ?? "", text: text, id: key,
+          files: attachments)
+        if draft == original { draft = "" }
+        files.removeAll()
+      } catch is CancellationError {
       } catch { client.alert = error.localizedDescription }
     }
   }
@@ -397,7 +413,10 @@ struct TurnView: View {
     VStack(alignment: .leading, spacing: 14) {
       HStack {
         Spacer(minLength: 30)
-        Text(job.prompt).textSelection(.enabled).padding(.horizontal, 15).padding(.vertical, 11)
+        VStack(alignment: .leading, spacing: 6) {
+          SentAttachments(files: job.attachments)
+          Text(job.prompt).textSelection(.enabled)
+        }.padding(.horizontal, 15).padding(.vertical, 11)
           .background(Color.prompt, in: .rect(cornerRadius: 18))
       }
       HStack(spacing: 8) {
@@ -455,6 +474,7 @@ struct Output: View {
     case "activity":
       Label(item.text, systemImage: "terminal").font(.caption).foregroundStyle(.secondary)
     case "steer":
+      SentAttachments(files: item.attachments)
       Label("引导 · " + item.text, systemImage: "arrow.turn.down.right").font(.callout)
         .foregroundStyle(Color.iris)
     case "compact":

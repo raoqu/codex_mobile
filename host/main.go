@@ -303,9 +303,17 @@ func (s *Store) api(token string) http.Handler {
 			log.Print("Relay configuration delivered to paired device")
 		}
 	})
-	mux.HandleFunc("POST /v1/action", func(w http.ResponseWriter, r *http.Request) {
+	action := func(w http.ResponseWriter, r *http.Request) {
 		var a Action
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(&a) != nil {
+		if r.URL.Path == "/v1/action/attachments" {
+			up := &upload{}
+			defer up.cleanup()
+			if err := s.readUpload(w, r, &a, up); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			a.upload = up
+		} else if json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(&a) != nil {
 			http.Error(w, "请求格式错误", 400)
 			return
 		}
@@ -322,7 +330,9 @@ func (s *Store) api(token string) http.Handler {
 			result["job"] = a.ID
 		}
 		json.NewEncoder(w).Encode(result)
-	})
+	}
+	mux.HandleFunc("POST /v1/action", action)
+	mux.HandleFunc("POST /v1/action/attachments", action)
 	mux.HandleFunc("GET /v1/stream", func(w http.ResponseWriter, r *http.Request) {
 		f, ok := w.(http.Flusher)
 		if !ok {
@@ -447,8 +457,8 @@ func main() {
 		log.Fatal("usage: host [version | probe ADDRESS:PORT COMMIT | pair https://address:port | add GROUP NAME DIRECTORY]")
 	}
 	switch os.Getenv("MOBILE_SANDBOX") {
-	case "", "workspace-write":
-	case "danger-full-access":
+	case "workspace-write":
+	case "", "danger-full-access":
 		s.fullAccess = true
 		log.Print("移动任务已启用完整访问，适用于本机所有可执行任务的项目")
 	default:

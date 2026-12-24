@@ -18,10 +18,11 @@ type message struct {
 	Method string
 	Params json.RawMessage
 	Result struct {
-		Thread  struct{ ID, ProjectID string }
-		Sandbox struct{ Type string }
-		Turn    turn
-		TurnID  string
+		Thread         struct{ ID, ProjectID string }
+		Sandbox        struct{ Type string }
+		ApprovalPolicy json.RawMessage
+		Turn           turn
+		TurnID         string
 	}
 	Error *struct{ Message string }
 }
@@ -45,7 +46,7 @@ type event struct {
 func input(text string) []object { return []object{{"type": "text", "text": text}} }
 
 func initializeParams(experimental bool) object {
-	params := object{"clientInfo": object{"name": "codex_mobile", "title": "Codex Mobile", "version": "1.12.0"}}
+	params := object{"clientInfo": object{"name": "codex_mobile", "title": "Codex Mobile", "version": "1.14.0"}}
 	if experimental {
 		params["capabilities"] = object{"experimentalApi": true}
 	}
@@ -97,6 +98,11 @@ func codex(ctx context.Context, s *Store, r *run) error {
 func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
+	j := r.job
+	inputs, err := s.taskInput(j.Prompt, j.Attachments)
+	if err != nil {
+		return err
+	}
 	cmd.Dir = r.path
 	in, e := cmd.StdinPipe()
 	if e != nil {
@@ -130,7 +136,6 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 	if e = send(1, "initialize", initializeParams(r.projectID != "")); e != nil {
 		return e
 	}
-	j := r.job
 	thread := r.thread
 	// Reapply the host policy on resume, including threads last used by the desktop.
 	mode, expected := "workspace-write", "workspaceWrite"
@@ -150,6 +155,11 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 		case c := <-r.commands:
 			// Cancellation, another client, or a stale UI may have won since
 			// act unlocked. Only reserve an input once this run receives it.
+			steerInput, err := s.taskInput(c.text, c.files)
+			if err != nil {
+				c.reply <- err
+				continue
+			}
 			if c.source != nil {
 				s.Lock()
 				if c.source.Status != "queued" || s.active[j.Chat] != r {
@@ -166,7 +176,7 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 			if c.op == "stop" {
 				e = send(seq, "turn/interrupt", object{"threadId": thread, "turnId": j.Turn})
 			} else {
-				e = send(seq, "turn/steer", object{"threadId": thread, "expectedTurnId": j.Turn, "input": input(c.text)})
+				e = send(seq, "turn/steer", object{"threadId": thread, "expectedTurnId": j.Turn, "input": steerInput})
 			}
 			if e != nil {
 				return e
@@ -234,7 +244,7 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 						}
 					}
 					if result == nil {
-						j.Items = append(j.Items, Item{ID: uid(), Kind: "steer", Text: c.text})
+						j.Items = append(j.Items, Item{ID: uid(), Kind: "steer", Text: c.text, Attachments: c.files})
 					}
 					s.commit()
 					s.Unlock()
@@ -267,7 +277,7 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 					e = send(2, "thread/resume", p)
 				}
 			case "2":
-				if m.Result.Sandbox.Type != expected {
+				if m.Result.Sandbox.Type != expected || string(m.Result.ApprovalPolicy) != `"never"` {
 					return fmt.Errorf("Codex 未确认主机配置的任务权限 %s，未发送任务，请检查主机策略和版本", mode)
 				}
 				if m.Result.Thread.ID == "" || (thread != "" && thread != m.Result.Thread.ID) {
@@ -295,7 +305,11 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 				if j.Compact {
 					e = send(3, "thread/compact/start", p)
 				} else {
-					p["input"] = input(j.Prompt)
+					p["input"] = inputs
+					p["approvalPolicy"] = "never"
+					if s.fullAccess {
+						p["sandboxPolicy"] = object{"type": "dangerFullAccess"}
+					}
 					e = send(3, "turn/start", p)
 				}
 			case "3":
