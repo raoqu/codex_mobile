@@ -12,6 +12,18 @@ struct Mark: View {
   @StateObject private var client = Client()
   @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
   @Environment(\.scenePhase) var phase
+  #if DEBUG && targetEnvironment(simulator)
+    init() {
+      if ProcessInfo.processInfo.arguments.contains("--shortcut-on-launch") {
+        Task {
+          do { try await ShareFixtures.launchShortcut() } catch {
+            assertionFailure(error.localizedDescription)
+          }
+        }
+      }
+    }
+  #endif
+
   var body: some Scene {
     WindowGroup {
       Group {
@@ -38,7 +50,7 @@ struct Mark: View {
 }
 
 enum Destination: Hashable {
-  case draft(String)
+  case draft(String, imported: ShortcutDraft? = nil)
   case chat(String)
 
   var selected: String {
@@ -71,6 +83,8 @@ struct Workspace: View {
 
 private struct WorkspaceTabs: View {
   @EnvironmentObject var client: Client
+  @ObservedObject private var shortcuts = ShortcutInbox.shared
+  @Environment(\.scenePhase) private var phase
   @State private var path = [Destination]()
   @State private var tab = 0
   @State private var settings = false
@@ -109,16 +123,17 @@ private struct WorkspaceTabs: View {
       }
       .navigationDestination(for: Destination.self) { destination in
         switch destination {
-        case .draft(let project):
-          if let target = client.data.projects.first(where: { $0.id == project }) {
-            NewConversation(project: target) { id in
+        case .draft(let project, let imported):
+          let current = client.data.projects.first(where: { $0.id == project })
+          if let target = current ?? (client.online ? nil : imported?.project) {
+            NewConversation(project: target, files: imported?.files ?? []) { id in
               guard path.last == destination else { return }
               collapsed.remove(project)
               // The draft becomes this conversation in place. A second
               // navigation animation can race the first streaming update.
               var transaction = Transaction()
               transaction.disablesAnimations = true
-              withTransaction(transaction) { path = [.chat(id)] }
+              withTransaction(transaction) { path = Array(path.dropLast()) + [.chat(id)] }
             }
           } else {
             ContentUnavailableView("项目已移出列表", systemImage: "folder")
@@ -134,9 +149,12 @@ private struct WorkspaceTabs: View {
           }
         }
       }
+      .onChange(of: shortcuts.pending?.id, initial: true) { _, _ in openShortcut() }
+      .onChange(of: phase) { _, _ in openShortcut() }
       .onChange(of: path) { _, ids in
         switch ids.last {
-        case .draft(let project): client.openedProject(project)
+        case .draft(let project, let imported):
+          if imported == nil { client.openedProject(project) }
         case .chat(let id):
           if let chat = client.data.chats.first(where: { $0.id == id }) {
             client.openedProject(chat.project)
@@ -166,6 +184,9 @@ private struct WorkspaceTabs: View {
         Text("将「\(p.name)」加入新分组。名称最多 32 个字符。")
       }
     }
+    #if DEBUG && targetEnvironment(simulator)
+      .overlay { ShareFixtures(path: path) }
+    #endif
   }
 
   // Project and session rows open a single detail above the selected tab. Ignore extra
@@ -189,6 +210,19 @@ private struct WorkspaceTabs: View {
         .frame(maxWidth: .infinity).contentShape(Rectangle())
     }.buttonStyle(.plain).accessibilityLabel(Text(label))
       .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+
+  private func openShortcut() {
+    guard phase == .active, let draft = shortcuts.pending else { return }
+    shortcuts.pending = nil
+    guard client.pair?.pin == draft.pin, client.sharePreference != "" else {
+      client.alert = "分享目标已更改，请重新分享。"
+      return
+    }
+    settings = false
+    searching = false
+    // Keep an existing compose screen on the stack, including its unsent text.
+    path.append(.draft(draft.project.id, imported: draft))
   }
 
   // Moving a project changes its row identity so a lazy row cannot retain the

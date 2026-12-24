@@ -11,8 +11,23 @@ struct DraftFile: Identifiable {
   let name: String
   let data: Data
   let thumbnail: UIImage?
-  var fromPhotos = false
-  var info: Attachment { Attachment(name: name, image: thumbnail != nil, size: data.count) }
+  var originalName: String?
+  var displayName: String { originalName ?? name }
+  var info: Attachment { Attachment(name: name, image: isModelImage, size: data.count) }
+  // Preview-only formats (including GIF) still travel as ordinary documents.
+  var isModelImage: Bool = false
+  var suffix: String { (displayName as NSString).pathExtension.uppercased() }
+  var icon: String { thumbnail == nil ? ChatFile.symbol(for: displayName) : "photo" }
+  var tint: Color {
+    if thumbnail != nil { return .pink }
+    switch icon {
+    case "doc.zipper": return .orange
+    case "doc.richtext": return .red
+    case "tablecells": return .green
+    case "film", "waveform": return .purple
+    default: return .iris
+    }
+  }
 
   static func thumbnail(_ source: CGImageSource, limit: Int) throws -> UIImage {
     let options: [CFString: Any] = [
@@ -27,14 +42,16 @@ struct DraftFile: Identifiable {
   }
 
   // Downsample camera images before encoding. Do not upload the photo's location metadata.
-  static func photo(_ source: CGImageSource, limit: Int = 4096) throws -> DraftFile {
+  static func photo(_ source: CGImageSource, limit: Int = 4096, named: String? = nil) throws
+    -> DraftFile
+  {
     let image = try thumbnail(source, limit: limit)
     guard let data = image.jpegData(compressionQuality: 0.9), data.count <= maximumSize else {
       throw Failure("图片过大，请选择较小的照片")
     }
     return DraftFile(
       name: "照片-\(UUID().uuidString.prefix(8)).jpg", data: data,
-      thumbnail: try thumbnail(source, limit: 144), fromPhotos: true)
+      thumbnail: try thumbnail(source, limit: 384), originalName: named, isModelImage: true)
   }
 
   static func document(_ url: URL, named: String? = nil) throws -> DraftFile {
@@ -55,14 +72,7 @@ struct DraftFile: Identifiable {
         let data = try handle.read(upToCount: maximumSize + 1) ?? Data()
         guard data.count <= maximumSize else { throw Failure("单个文件最多 20 MB") }
         if let size = values.fileSize, data.count != size { throw Failure("文件读取不完整，请重新选择") }
-        var preview: UIImage?
-        if let source = CGImageSourceCreateWithData(data as CFData, nil),
-          let type = CGImageSourceGetType(source) as String?,
-          [UTType.png.identifier, UTType.jpeg.identifier].contains(type)
-        {
-          preview = try thumbnail(source, limit: 144)
-        }
-        return DraftFile(name: name, data: data, thumbnail: preview)
+        return try document(data, named: name)
       }
     }
     if let error { throw error }
@@ -70,10 +80,76 @@ struct DraftFile: Identifiable {
     return try result.get()
   }
 
+  static func document(_ data: Data, named name: String) throws -> DraftFile {
+    guard data.count <= maximumSize else { throw Failure("单个文件最多 20 MB") }
+    var preview: UIImage?
+    var modelImage = false
+    if let source = CGImageSourceCreateWithData(data as CFData, nil),
+      let identifier = CGImageSourceGetType(source) as String?,
+      let type = UTType(identifier), type.conforms(to: .image)
+    {
+      modelImage = type == .png || type == .jpeg
+      preview = try? thumbnail(source, limit: 384)
+      if modelImage, preview == nil { throw Failure("无法读取图片，请重新选择") }
+    }
+    return DraftFile(name: name, data: data, thumbnail: preview, isModelImage: modelImage)
+  }
+
+  // Materialize each item before its provider releases the URL. Publish only
+  // complete batches, in the original order, to a single local draft.
+  static func batch<Item>(_ items: [Item], load: (Item) async throws -> DraftFile) async throws
+    -> [DraftFile]
+  {
+    guard !items.isEmpty else { throw Failure("没有收到文件，请重新分享。") }
+    guard items.count <= maximumCount else { throw Failure("每次最多分享 8 个附件。") }
+    var files = [DraftFile]()
+    var total = 0
+    for item in items {
+      try Task.checkCancellation()
+      let file = try await load(item)
+      total += file.data.count
+      guard total <= maximumTotal else { throw Failure("已选附件合计超过 32 MB，请减少附件。") }
+      files.append(file)
+    }
+    try Task.checkCancellation()
+    return files
+  }
+
+  static func sharedName(_ input: String, type: UTType, fallback: String = "") -> String {
+    let decoded = input.removingPercentEncoding ?? input
+    var name = (decoded as NSString).lastPathComponent
+    if name.isEmpty || name == "." || name == ".." { name = "附件" }
+    if (name as NSString).pathExtension.isEmpty {
+      if !fallback.isEmpty {
+        name += "." + fallback
+      } else if let suffix = type.preferredFilenameExtension {
+        name += "." + suffix
+      }
+    }
+    return name
+  }
+
+  static func sharedFile(_ url: URL, type: UTType, suggested: String? = nil) throws -> DraftFile {
+    guard url.isFileURL else { throw Failure("请分享本地文件。") }
+    let raw = suggested.flatMap { $0.isEmpty ? nil : $0 } ?? url.lastPathComponent
+    let name = sharedName(raw, type: type, fallback: url.pathExtension)
+    let format =
+      type == .data || type == .item
+      ? UTType(filenameExtension: (name as NSString).pathExtension) ?? type : type
+    if format.conforms(to: .image), format != .gif {
+      let scoped = url.startAccessingSecurityScopedResource()
+      defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+      if let source = CGImageSourceCreateWithURL(url as CFURL, nil) {
+        return try photo(source, limit: 3072, named: name)
+      }
+    }
+    return try document(url, named: name)
+  }
+
   static func body(_ fields: [String: String], files: [DraftFile], boundary: String) throws -> Data
   {
     var meta: [String: Any] = fields
-    meta["files"] = files.map { ["name": $0.name, "image": $0.thumbnail != nil] as [String: Any] }
+    meta["files"] = files.map { ["name": $0.name, "image": $0.isModelImage] as [String: Any] }
     var data = Data(capacity: files.reduce(8192) { $0 + $1.data.count })
     func part(_ name: String, _ bytes: Data) {
       data.append(
@@ -94,7 +170,7 @@ private struct ChosenPhoto: Transferable {
     FileRepresentation(importedContentType: .image) { received in
       guard let source = CGImageSourceCreateWithURL(received.file as CFURL, nil)
       else { throw Failure("无法打开照片，请稍后重试") }
-      return ChosenPhoto(file: try DraftFile.photo(source))
+      return ChosenPhoto(file: try DraftFile.photo(source, named: received.file.lastPathComponent))
     }
   }
 }
@@ -178,56 +254,102 @@ struct AttachmentPicker: View {
   }
 }
 
+// Decode only the size needed on screen, keeping full-resolution bytes local.
+struct DraftPhoto: View {
+  let file: DraftFile
+  @State private var image: UIImage?
+
+  var body: some View {
+    Group {
+      if let image = image ?? file.thumbnail {
+        Image(uiImage: image).resizable().scaledToFit()
+      }
+    }.task(id: file.id) {
+      let data = file.data
+      let result = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return try? DraftFile.thumbnail(source, limit: 1440)
+      }.value
+      if !Task.isCancelled { image = result }
+    }
+  }
+}
+
+struct DraftTile: View {
+  let file: DraftFile
+  var body: some View {
+    VStack(spacing: 0) {
+      GeometryReader { geometry in
+        if let image = file.thumbnail {
+          Image(uiImage: image).resizable().scaledToFill()
+            .frame(width: geometry.size.width, height: geometry.size.height).clipped()
+        } else {
+          VStack(spacing: 6) {
+            Image(systemName: file.icon).font(.system(size: 32, weight: .medium))
+            Text(file.suffix.isEmpty ? "文件" : String(file.suffix.prefix(8)))
+              .font(.caption2.bold()).lineLimit(1)
+          }
+          .foregroundStyle(file.tint).frame(maxWidth: .infinity, maxHeight: .infinity)
+          .background(file.tint.opacity(0.09))
+        }
+      }
+      HStack(spacing: 4) {
+        Image(systemName: file.icon).foregroundStyle(file.tint)
+        Text(file.displayName).lineLimit(1).truncationMode(.middle)
+      }.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 7).frame(height: 28)
+    }
+    .background(Color.paper)
+    .clipShape(.rect(cornerRadius: 12))
+    .overlay { RoundedRectangle(cornerRadius: 12).stroke(.secondary.opacity(0.18)) }
+  }
+}
+
 struct DraftAttachments: View {
   @Binding var files: [DraftFile]
+  let sending: Bool
   @State private var photo: DraftFile?
   var body: some View {
     ScrollViewReader { scroll in
       ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 8) {
+        HStack(spacing: 9) {
           ForEach(files) { file in
-            HStack(spacing: 8) {
-              if let preview = file.thumbnail {
+            ZStack(alignment: .topTrailing) {
+              if file.thumbnail != nil {
                 Button {
                   photo = file
                 } label: {
-                  Image(uiImage: preview).resizable().scaledToFill().frame(width: 44, height: 44)
-                    .clipShape(.rect(cornerRadius: 9))
-                }.accessibilityLabel("预览 " + file.name)
+                  DraftTile(file: file)
+                }.buttonStyle(.plain).accessibilityLabel("预览 " + file.displayName)
               } else {
-                Image(systemName: ChatFile.symbol(for: file.name)).font(.title2).foregroundStyle(
-                  Color.iris
-                ).frame(
-                  width: 32)
+                DraftTile(file: file).accessibilityElement(children: .ignore)
+                  .accessibilityLabel(file.displayName)
               }
-              VStack(alignment: .leading, spacing: 3) {
-                Text(file.fromPhotos ? "照片" : file.name).font(.footnote.weight(.medium)).lineLimit(
-                  1
-                ).truncationMode(.middle)
-                Text(file.info.sizeLabel).font(.caption2).foregroundStyle(.secondary)
-              }.frame(maxWidth: 139, alignment: .leading)
               Button {
                 files.removeAll { $0.id == file.id }
               } label: {
-                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(
-                  width: 36, height: 44)
-              }.accessibilityLabel("移除 " + file.name).accessibilityIdentifier("remove-attachment")
-            }
-            .padding(.leading, 8).padding(.trailing, 2).padding(.vertical, 7)
-            .background(Color.paper, in: .rect(cornerRadius: 15))
-            .id(file.id)
+                Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
+                  .foregroundStyle(.white).frame(width: 23, height: 23)
+                  .background(.black.opacity(0.63), in: .circle)
+                  .padding(5).frame(width: 40, height: 40, alignment: .topTrailing)
+                  .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain).accessibilityLabel("移除 " + file.displayName)
+              .accessibilityIdentifier("remove-attachment")
+            }.frame(width: 116, height: 116).id(file.id)
           }
+        }.padding(.vertical, 1)
+      }.frame(height: 118)
+        .onChange(of: files.count) { before, after in
+          if after > before, let id = files.last?.id { scroll.scrollTo(id, anchor: .trailing) }
         }
-      }.onChange(of: files.count) { before, after in
-        if after > before, let id = files.last?.id { scroll.scrollTo(id, anchor: .trailing) }
-      }
-    }.sheet(item: $photo) { file in
+    }
+    .accessibilityLabel(sending ? "正在发送附件" : "未上传的附件")
+    .sheet(item: $photo) { file in
       NavigationStack {
-        if let image = UIImage(data: file.data) {
-          Image(uiImage: image).resizable().scaledToFit().navigationTitle(file.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("完成") { photo = nil } }
-        }
+        DraftPhoto(file: file)
+          .navigationTitle(file.displayName).navigationBarTitleDisplayMode(.inline)
+          .toolbar { Button("完成") { photo = nil } }
       }
     }
   }

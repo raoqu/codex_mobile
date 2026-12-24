@@ -1,0 +1,79 @@
+#if DEBUG && targetEnvironment(simulator)
+  import AppIntents
+  import SwiftUI
+
+  // XCUITest input only. No custom URL scheme or test files in release builds.
+  struct ShareFixtures: View {
+    @EnvironmentObject var client: Client
+    let path: [Destination]
+    @State private var images: [URL] = []
+    @State private var note: URL?
+
+    static func launchShortcut() async throws {
+      guard let target = try ShareDestination.read(),
+        target.pair.url.hasPrefix("https://127.0.0.1:"), target.pair.name == "Studio",
+        target.project.id == "mac-p", target.project.name == "Desktop example"
+      else { return }
+      let intent = SharedConversationIntent()
+      intent.attachments = [
+        IntentFile(data: UIImage(named: "Terminal")!.pngData()!, filename: "示例.png", type: .png),
+        IntentFile(data: Data("Local test".utf8), filename: "说明.txt", type: .plainText),
+      ]
+      _ = try await intent.perform()
+    }
+
+    var body: some View {
+      if ProcessInfo.processInfo.arguments.contains("--share-fixtures"),
+        client.pair?.url.hasPrefix("https://127.0.0.1:") == true,
+        client.data.projects.contains(where: { $0.group == "UI 验证" })
+      {
+        Group {
+          if let note, let first = images.first {
+            if path.isEmpty {
+              HStack {
+                ShareLink("多图样例", items: images)
+                ShareLink("混合样例", items: [first, note])
+              }.buttonStyle(.borderedProminent)
+            } else if case .draft(_, nil) = path.last {
+              Button("导入快捷指令样例") {
+                Task {
+                  do {
+                    let intent = SharedConversationIntent()
+                    intent.attachments = [
+                      IntentFile(data: try Data(contentsOf: first), filename: "示例.png", type: .png),
+                      IntentFile(fileURL: note, type: .plainText),
+                    ]
+                    _ = try await intent.perform()
+                  } catch { client.alert = error.localizedDescription }
+                }
+              }.buttonStyle(.borderedProminent)
+            }
+          } else {
+            Color.clear.frame(width: 1, height: 1)
+          }
+        }
+        .task {
+          guard note == nil else { return }
+          do {
+            let directory = URL.temporaryDirectory.appending(
+              path: "ShareFixtures", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(
+              at: directory, withIntermediateDirectories: true)
+            let first = directory.appending(path: "示例.png")
+            let second = directory.appending(path: "图标.png")
+            let text = directory.appending(path: "说明.txt")
+            try UIImage(named: "Terminal")!.pngData()!.write(to: first)
+            try UIImage(
+              systemName: "photo.fill",
+              withConfiguration: UIImage.SymbolConfiguration(pointSize: 176))!.withTintColor(
+                .systemIndigo, renderingMode: .alwaysOriginal
+              ).pngData()!.write(to: second)
+            try Data("Local test".utf8).write(to: text)
+            images = [first, second]
+            note = text
+          } catch { client.alert = error.localizedDescription }
+        }
+      }
+    }
+  }
+#endif

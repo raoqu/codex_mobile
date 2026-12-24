@@ -24,60 +24,6 @@ final class ShareViewController: UIViewController {
   }
 }
 
-private struct ShareEntry: View {
-  let providers: [NSItemProvider]
-  let finish: (Bool) -> Void
-  @State private var destination: ShareDestination?
-  @State private var client: Client?
-  @State private var error: String?
-
-  var body: some View {
-    NavigationStack {
-      if let destination, let client {
-        NewConversation(
-          project: destination.project,
-          share: .init(destination: destination, load: loadFiles, cancel: { finish(false) })
-        ) { _ in finish(true) }
-        .environmentObject(client)
-      } else if let error {
-        ContentUnavailableView(
-          "无法接收分享", systemImage: "square.and.arrow.down", description: Text(error)
-        )
-        .toolbar {
-          ToolbarItem(placement: .cancellationAction) {
-            Button("取消") { finish(false) }
-          }
-        }
-      }
-    }
-    .tint(.iris)
-    .task {
-      guard destination == nil else { return }
-      do {
-        guard let target = try ShareDestination.read() else {
-          throw Failure("请先在 Codex Mobile 连接主机，并在「设置」中确认默认项目。")
-        }
-        client = Client(sharing: target.pair)
-        destination = target
-      } catch { self.error = error.localizedDescription }
-    }
-  }
-
-  private func loadFiles() async throws -> [DraftFile] {
-    guard !providers.isEmpty else { throw Failure("没有收到文件，请重新分享。") }
-    guard providers.count <= DraftFile.maximumCount else { throw Failure("每次最多分享 8 个附件。") }
-    var attachments = [DraftFile]()
-    for provider in providers {
-      try Task.checkCancellation()
-      let file = try await DraftFile.shared(by: provider)
-      guard attachments.reduce(file.data.count, { $0 + $1.data.count }) <= DraftFile.maximumTotal
-      else { throw Failure("已选附件合计超过 32 MB，请减少附件。") }
-      attachments.append(file)
-    }
-    return attachments
-  }
-}
-
 extension DraftFile {
   // Provider-owned URLs expire when the completion handler returns. Read
   // each representation there and never retain a URL or trust a remote link.
@@ -114,26 +60,142 @@ extension DraftFile {
       }
     }
   }
+}
 
-  private static func sharedFile(_ url: URL, type: UTType, suggested: String? = nil) throws
-    -> DraftFile
-  {
-    var name = url.lastPathComponent
-    if let suggested, !suggested.isEmpty { name = (suggested as NSString).lastPathComponent }
-    if (name as NSString).pathExtension.isEmpty {
-      let suffix = url.pathExtension.isEmpty ? type.preferredFilenameExtension : url.pathExtension
-      if let suffix { name += "." + suffix }
+// The preview and draft refer to the same batch. Providers are read once.
+private enum ShareAction: CaseIterable, Identifiable, Hashable {
+  case create
+  var id: Self { self }
+  var title: String {
+    switch self {
+    case .create: return "创建会话"
     }
-    let format =
-      type == .data ? UTType(filenameExtension: (name as NSString).pathExtension) ?? type : type
-    if format.conforms(to: .image), format != .gif {
-      let scoped = url.startAccessingSecurityScopedResource()
-      defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-      if let source = CGImageSourceCreateWithURL(url as CFURL, nil) {
-        // Limit peak memory while decoding a batch inside the extension.
-        return try photo(source, limit: 3072)
+  }
+  var symbol: String {
+    switch self {
+    case .create: return "square.and.pencil"
+    }
+  }
+}
+
+private struct ShareEntry: View {
+  let providers: [NSItemProvider]
+  let finish: (Bool) -> Void
+  @State private var destination: ShareDestination?
+  @State private var client: Client?
+  @State private var files = [DraftFile]()
+  @State private var error: String?
+
+  var body: some View {
+    NavigationStack {
+      Group {
+        if let error {
+          ContentUnavailableView(
+            "无法接收分享", systemImage: "square.and.arrow.down", description: Text(error))
+        } else if let destination, let client {
+          ScrollView {
+            VStack(spacing: 0) {
+              SharePreview(files: files)
+                .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 24)
+              Divider()
+              ForEach(ShareAction.allCases) { action in
+                NavigationLink(value: action) {
+                  HStack(spacing: 14) {
+                    Image(systemName: action.symbol).font(.title2.weight(.medium))
+                      .foregroundStyle(Color.iris).frame(width: 28)
+                    VStack(alignment: .leading, spacing: 4) {
+                      Text(action.title).font(.body.weight(.medium))
+                      Text("\(destination.project.name) · \(destination.pair.label)")
+                        .font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right").font(.callout.weight(.semibold))
+                      .foregroundStyle(.tertiary)
+                  }
+                  .padding(.horizontal, 18).padding(.vertical, 14)
+                  .contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel(action.title)
+                  .accessibilityValue(destination.project.name)
+                Divider().padding(.leading, 60)
+              }
+            }.frame(maxWidth: 600)
+          }
+          .scrollBounceBehavior(.basedOnSize)
+          .navigationDestination(for: ShareAction.self) { action in
+            switch action {
+            case .create:
+              NewConversation(
+                project: destination.project, files: files,
+                share: .init(destination: destination, cancel: { finish(false) })
+              ) { _ in finish(true) }
+              .environmentObject(client)
+            }
+          }
+        } else {
+          ProgressView("正在读取分享内容…")
+        }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(Color(uiColor: .systemBackground))
+      .navigationTitle("Codex Mobile").navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("关闭") { finish(false) } }
       }
     }
-    return try document(url, named: name)
+    .tint(.iris)
+    .task {
+      guard destination == nil, error == nil else { return }
+      do {
+        guard let target = try ShareDestination.read() else {
+          throw Failure("请先在 Codex Mobile 连接主机，并在「设置」中确认默认项目。")
+        }
+        files = try await DraftFile.batch(providers) { try await DraftFile.shared(by: $0) }
+        client = Client(sharing: target.pair)
+        destination = target
+      } catch is CancellationError {
+      } catch { self.error = error.localizedDescription }
+    }
+  }
+}
+
+private struct SharePreview: View {
+  let files: [DraftFile]
+  private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
+  var body: some View {
+    if files.count == 1, let file = files.first, file.thumbnail != nil {
+      DraftPhoto(file: file).frame(maxWidth: .infinity, maxHeight: 340)
+        .accessibilityLabel(file.displayName).accessibilityIdentifier("share-single")
+    } else if files.allSatisfy({ $0.thumbnail == nil }) {
+      VStack(spacing: 0) {
+        ForEach(files) { file in
+          HStack(spacing: 12) {
+            Image(systemName: file.icon).font(.title).foregroundStyle(file.tint)
+              .frame(width: 52, height: 52)
+              .background(file.tint.opacity(0.12), in: .rect(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 6) {
+              Text(file.displayName).lineLimit(1).truncationMode(.middle)
+              Text(
+                [file.suffix, file.info.sizeLabel].filter { !$0.isEmpty }.joined(separator: "  ")
+              )
+              .foregroundStyle(.secondary).font(.footnote)
+            }
+            Spacer(minLength: 0)
+          }.padding(.vertical, 9)
+        }
+      }.accessibilityElement(children: .contain).accessibilityIdentifier("share-documents")
+    } else {
+      LazyVGrid(columns: columns, spacing: 8) {
+        ForEach(files) { file in
+          Color.clear.aspectRatio(1, contentMode: .fit).overlay {
+            if let image = file.thumbnail {
+              Image(uiImage: image).resizable().scaledToFill()
+            } else {
+              DraftTile(file: file)
+            }
+          }.clipped().accessibilityElement(children: .ignore)
+            .accessibilityLabel(file.displayName).accessibilityIdentifier("share-grid-item")
+        }
+      }
+    }
   }
 }

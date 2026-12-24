@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftUI
 
 private let automaticTitle = "自动选择最近项目"
@@ -26,6 +27,17 @@ struct WorkspaceSettings: View {
       }.listRowBackground(Color.paper)
       Section {
         row("默认项目", icon: "folder", value: selection) { choosing = true }
+        DisclosureGroup {
+          VStack(alignment: .leading, spacing: 10) {
+            Text(
+              "在「快捷指令」中新建指令，添加 Codex Mobile 的「用附件创建会话」，把「附件」设为「快捷指令输入」，并在详情中打开「在共享表单中显示」。接收类型选「文件」和「图像」。"
+            )
+            .font(.footnote).foregroundStyle(.secondary)
+            ShortcutsLink()
+          }.padding(.vertical, 6)
+        } label: {
+          Label("用快捷指令打开主应用", systemImage: "square.stack.3d.up")
+        }
       } header: {
         Text("接收分享").font(.headline).foregroundStyle(.primary)
           .textCase(nil).listRowInsets(EdgeInsets())
@@ -33,7 +45,7 @@ struct WorkspaceSettings: View {
         if client.sharePreference == "" {
           Text("选择默认项目后即可从其他应用分享内容。")
         } else if let current {
-          Text("从其他应用分享内容时，会在「\(current.name)」中新建会话。")
+          Text("分享目标为「\(current.name)」。在分享预览中点「创建会话」，或用快捷指令直接打开主应用。")
         } else {
           Text("请连接主机并选择可写项目。")
         }

@@ -843,6 +843,114 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  private func openShareEntry(_ app: XCUIApplication) -> XCUIElement {
+    let action = app.cells.matching(NSPredicate(format: "label == 'Codex Mobile'")).firstMatch
+    XCTAssertTrue(action.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    action.tap()
+    // The simulator may spend tens of seconds launching the separate extension process.
+    let create = app.buttons["创建会话"].firstMatch
+    XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 60))
+    return create
+  }
+
+  @MainActor
+  func testShareBatches() throws {
+    #if !targetEnvironment(simulator)
+      throw XCTSkip("仅在模拟器使用分享样例")
+    #endif
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["--share-fixtures"]
+    for label in ["多图样例", "混合样例"] {
+      app.launch()
+      let share = app.buttons[label].firstMatch
+      XCTAssertTrue(share.wait(for: \.isHittable, toEqual: true, timeout: 12))
+      share.tap()
+      let create = openShareEntry(app)
+      let grid = app.descendants(matching: .any).matching(identifier: "share-grid-item")
+      XCTAssertEqual(grid.count, 2)
+      let mixed = label == "混合样例"
+      capture(mixed ? "share-mixed" : "share-grid")
+      create.tap()
+      let remove = app.buttons.matching(identifier: "remove-attachment")
+      XCTAssertTrue(remove.firstMatch.waitForExistence(timeout: 5))
+      XCTAssertEqual(remove.count, 2)
+      XCTAssertEqual(
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH '预览 '")).count, mixed ? 1 : 2)
+      if mixed { XCTAssertTrue(remove.element(boundBy: 1).label.contains("说明.txt")) }
+      capture(mixed ? "share-mixed-draft" : "share-grid-draft")
+      app.buttons["取消"].firstMatch.tap()
+      XCTAssertTrue(create.waitForNonExistence(timeout: 8))
+      app.terminate()
+    }
+  }
+
+  @MainActor
+  func testShortcutDraft() throws {
+    #if !targetEnvironment(simulator)
+      throw XCTSkip("仅在模拟器使用快捷指令样例")
+    #endif
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["--share-fixtures"]
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
+    app.buttons["new-chat-mac-p"].tap()
+    let input = app.descendants(matching: .any)["composer"].firstMatch
+    XCTAssertTrue(input.waitForExistence(timeout: 6))
+    input.tap()
+    input.typeText("Keep this")
+    app.buttons["导入快捷指令样例"].firstMatch.tap()
+    let remove = app.buttons.matching(identifier: "remove-attachment")
+    XCTAssertTrue(remove.firstMatch.waitForExistence(timeout: 10))
+    XCTAssertEqual(remove.count, 2)
+    XCTAssertTrue(remove.element(boundBy: 0).label.contains("示例.png"))
+    XCTAssertTrue(remove.element(boundBy: 1).label.contains("说明.txt"))
+    XCTAssertFalse(app.buttons["创建会话"].exists)
+    XCTAssertFalse(app.buttons["share-send"].exists)
+    XCTAssertTrue(app.staticTexts["Desktop example"].firstMatch.exists)
+    input.typeText("Shortcut batch")
+    capture("shortcut-draft")
+    app.buttons["发送到任务队列"].tap()
+    XCTAssertTrue(app.staticTexts["Fixture complete"].firstMatch.waitForExistence(timeout: 15))
+    XCTAssertEqual(app.scrollViews.staticTexts.matching(identifier: "Shortcut batch").count, 1)
+    app.buttons["会话菜单"].tap()
+    let archive = app.buttons["归档会话"].firstMatch
+    XCTAssertTrue(archive.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+    archive.tap()
+    app.alerts.firstMatch.buttons["归档"].tap()
+    XCTAssertTrue(app.buttons["导入快捷指令样例"].firstMatch.waitForExistence(timeout: 8))
+    XCTAssertEqual(input.value as? String, "Keep this")
+    XCTAssertEqual(remove.count, 0)
+  }
+
+  @MainActor
+  func testShortcutLaunch() throws {
+    #if !targetEnvironment(simulator)
+      throw XCTSkip("仅在模拟器使用快捷指令样例")
+    #endif
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
+    app.buttons["new-chat-mac-p"].tap()
+    XCTAssertTrue(app.staticTexts["Desktop example"].firstMatch.waitForExistence(timeout: 6))
+    app.terminate()
+    app.launchArguments = ["--shortcut-on-launch"]
+    app.launch()
+    let remove = app.buttons.matching(identifier: "remove-attachment")
+    XCTAssertTrue(remove.firstMatch.waitForExistence(timeout: 10))
+    XCTAssertEqual(remove.count, 2)
+    XCTAssertTrue(app.staticTexts["Desktop example"].firstMatch.exists)
+    XCTAssertFalse(app.buttons["创建会话"].exists)
+    XCTAssertTrue(app.buttons["发送到任务队列"].wait(for: \.isEnabled, toEqual: true, timeout: 8))
+    capture("shortcut-launch")
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(app.buttons["new-chat-mac-p"].waitForExistence(timeout: 6))
+    XCTAssertEqual(remove.count, 0)
+  }
+
+  @MainActor
   func testShareExtension() throws {
     #if !targetEnvironment(simulator)
       throw XCTSkip("仅使用隔离的模拟器分享内容")
@@ -870,9 +978,17 @@ final class Flow: XCTestCase {
       let share = app.buttons["分享或用其他应用打开"].firstMatch
       XCTAssertTrue(share.wait(for: \.isHittable, toEqual: true, timeout: 6))
       share.tap()
-      let action = app.cells.matching(NSPredicate(format: "label == 'Codex Mobile'")).firstMatch
-      XCTAssertTrue(action.wait(for: \.isHittable, toEqual: true, timeout: 8))
-      action.tap()
+      let create = openShareEntry(app)
+      XCTAssertFalse(editor.exists)
+      XCTAssertEqual(create.value as? String, "Desktop example")
+      if label == "下载高清成品" {
+        XCTAssertTrue(app.descendants(matching: .any)["share-single"].firstMatch.exists)
+        capture("share-single")
+      } else {
+        XCTAssertTrue(app.descendants(matching: .any)["share-documents"].firstMatch.exists)
+        capture(label == "视频" ? "share-video-preview" : "share-file-preview")
+      }
+      create.tap()
       XCTAssertTrue(editor.waitForExistence(timeout: 12))
       XCTAssertTrue(app.staticTexts["Desktop example"].firstMatch.exists)
       XCTAssertTrue(app.buttons["remove-attachment"].firstMatch.waitForExistence(timeout: 6))
@@ -914,7 +1030,7 @@ final class Flow: XCTestCase {
     app.buttons["取消"].firstMatch.tap()
     closePreview()
     openShare("视频")
-    XCTAssertTrue(app.staticTexts["短片.mp4"].firstMatch.exists)
+    XCTAssertTrue(app.descendants(matching: .any)["短片.mp4"].firstMatch.exists)
     capture("share-video")
     app.buttons["取消"].firstMatch.tap()
     closePreview()

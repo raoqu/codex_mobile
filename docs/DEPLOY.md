@@ -11,7 +11,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.23、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.24、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.24（iOS 构建号 26）支持标准分享和快捷指令并存。标准分享先预览再点「创建会话」。可选的「用附件创建会话」动作直接打开主应用草稿，在「设置」中可查看共享表单的首次配置方法。使用原配对、默认项目和上传协议，无需更新中继。主应用包内的 Metadata.appintents 应包含 SharedConversationIntent，Share.appex 继续单独验签。
+
+模拟器的 testShareExtension 覆盖单图、视频、文件、取消与发送。testShareBatches 在系统分享面板验证多图和混合文件。testShortcutDraft 在已配对的隔离模拟器向动作传入内存图片和本地文件，验证草稿、发送、回复和原草稿保留。testShortcutLaunch 在冷启动时调用同一动作，验证两份附件进入默认项目。样例入口仅编译到 Debug 模拟器，需测试启动参数和回环测试主机。真机的快捷指令可按 README 的步骤加入共享表单。
 
 1.23（iOS 构建号 25）把「项目分布」移到「会话」末尾，默认折叠，展开后仍可长按排序。第三个标签改为「设置」，点「默认项目」在浮层中选择。默认使用「自动选择最近项目」，保留已有固定项目或关闭分享的选择。沿用主机配对、协议和中继。
 
