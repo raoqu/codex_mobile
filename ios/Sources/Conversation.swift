@@ -90,6 +90,11 @@ struct Conversation: View {
                 chat.thread == nil ? "待首次发送" : "正在同步到桌面", systemImage: "arrow.triangle.2.circlepath"
               )
             }
+            Button {
+              confirmArchive = true
+            } label: {
+              Label("归档会话", systemImage: "archivebox")
+            }.disabled(!canArchive)
             Section("同项目调度") {
               ForEach(["inherit", "serial", "parallel"], id: \.self) { mode in
                 Button {
@@ -120,12 +125,6 @@ struct Conversation: View {
             } label: {
               Label("外观", systemImage: appearance.symbol)
             }
-            Divider()
-            Button {
-              confirmArchive = true
-            } label: {
-              Label("归档会话", systemImage: "archivebox")
-            }.disabled(!canArchive)
           } label: {
             Image(systemName: "ellipsis.circle")
           }.accessibilityLabel("会话菜单")

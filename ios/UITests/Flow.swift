@@ -292,6 +292,7 @@ final class Flow: XCTestCase {
     app.buttons["会话菜单"].tap()
     let archive = app.buttons["归档会话"].firstMatch
     XCTAssertTrue(archive.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+    XCTAssertTrue(archive.isHittable)
     capture("archive-menu")
     archive.tap()
     app.alerts.firstMatch.buttons["取消"].tap()
