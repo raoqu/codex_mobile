@@ -116,6 +116,9 @@ func generateTitle(ctx context.Context, cmd *exec.Cmd, d *desktop, thread, promp
 				"sandbox": "read-only", "approvalPolicy": "never",
 			})
 		case "2":
+			if m.Result.Sandbox.Type != "readOnly" {
+				return errors.New("title thread did not confirm read-only access")
+			}
 			ephemeral = m.Result.Thread.ID
 			if ephemeral == "" || ephemeral == thread {
 				return errors.New("expected a separate title thread")

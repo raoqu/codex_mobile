@@ -289,6 +289,23 @@ final class Flow: XCTestCase {
     XCTAssertTrue(app.staticTexts["Fixture complete"].waitForExistence(timeout: 12))
     XCTAssertTrue(app.navigationBars.staticTexts["Phone title"].waitForExistence(timeout: 8))
     XCTAssertEqual(app.staticTexts.matching(identifier: "Phone task").count, 1)
+    app.buttons["会话菜单"].tap()
+    let archive = app.buttons["归档会话"].firstMatch
+    XCTAssertTrue(archive.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+    capture("archive-menu")
+    archive.tap()
+    app.alerts.firstMatch.buttons["取消"].tap()
+    XCTAssertTrue(app.navigationBars.staticTexts["Phone title"].exists)
+    app.buttons["会话菜单"].tap()
+    archive.tap()
+    app.alerts.firstMatch.buttons["归档"].tap()
+    XCTAssertTrue(app.buttons["项目组筛选"].wait(for: \.isHittable, toEqual: true, timeout: 8))
+    XCTAssertFalse(
+      app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Phone title")).firstMatch
+        .exists)
+    XCTAssertTrue(
+      app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Desktop conversation"))
+        .firstMatch.exists)
   }
 
   @MainActor

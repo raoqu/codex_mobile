@@ -11,7 +11,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.11、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.12、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.12 的会话归档需更新 Go 主机和 iOS。只需升级 Go 主机即可调整移动任务权限。两项均沿用已有配对和中继。TestMobileDesktopRoundTrip 使用隔离的 App Server 验证手机归档、桌面归档列表及取消归档后的原线程恢复。
 
 1.11 的项目组拖拽排序只需更新 iOS，沿用现有配对、Go 主机和中继。可在隔离的 UI 测试中用 testGroupOrder 验证拖动、首页菜单顺序、当前筛选和重启后的顺序。
 
@@ -28,6 +30,24 @@ scripts/sign.sh device dist/iphoneos/CodexMobile.app
 openssl dgst -sha256 -verify scripts/release.pub -signature dist/SHA256SUMS.sig dist/SHA256SUMS
 (cd dist && shasum -a 256 -c SHA256SUMS)
 ```
+
+## 移动任务权限
+
+MOBILE_SANDBOX 由每台 Mac 的登录服务设置，首次安装默认 workspace-write。升级未传此变量时沿用已安装服务的值。回滚时恢复旧版本的服务配置。开发或直接运行主机时未设置则使用 workspace-write。
+
+- workspace-write 可改项目源码。Codex 默认只读保护 .git，限制网络、钥匙串和项目外写入，因此 Git 提交、回环测试和签名部署可能失败。
+- danger-full-access 对这台 Mac 上所有可执行任务的项目生效，包括以后注册的项目、既有会话续写及启用的文件入队。所有已配对设备发起的任务都能以当前 Mac 用户权限操作项目之外的文件、访问网络和使用可用的签名身份。只在信任配对设备、项目和数据源时启用。不会授予管理员权限或改变系统隐私授权，不能替代证书、有效配对和设备解锁。
+
+确认没有运行中或排队的任务后，在 Mac 上用当前已签名构建执行以下两条部署命令中的一条。另一台主机单独部署时同样可将变量放在 `./deploy.sh host` 前。切换权限无需更改 iOS 配对。
+
+```bash
+# 启用完整访问
+MOBILE_SANDBOX=danger-full-access ./deploy.sh
+# 恢复工作区限制
+MOBILE_SANDBOX=workspace-write ./deploy.sh
+```
+
+核对运行中服务可执行 `launchctl print "gui/$(id -u)/cc.raoqu.codex-mobile.host" | grep MOBILE_SANDBOX`。权限只影响随后启动的任务。移动任务可以签名和部署其他项目。更新正在承载该任务的 Codex Mobile 主机仍需等待队列清空，在该服务之外完成切换，避免中断当前任务。
 
 ## Mac 与手机直连
 

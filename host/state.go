@@ -35,6 +35,8 @@ type Project struct {
 func (p *Project) linked() bool { return p.Desktop || p.nativeID != "" }
 
 type Chat struct {
+	archiving   bool
+	Archived    bool  `json:"archived,omitempty"`
 	Desktop     bool  `json:"desktop,omitempty"`
 	ReadOnly    bool  `json:"readOnly,omitempty"`
 	Hidden      bool  `json:"hidden,omitempty"`
@@ -112,10 +114,11 @@ type run struct {
 }
 type engine func(context.Context, *Store, *run) error
 type Store struct {
-	relay     string
-	started   bool
-	desktop   *desktop
-	syncIssue string
+	relay      string
+	fullAccess bool // launch-time Mac policy, never accepted from the mobile API
+	started    bool
+	desktop    *desktop
+	syncIssue  string
 	sync.Mutex
 	State
 	file    string
@@ -354,6 +357,9 @@ func validJobID(id string) bool {
 }
 
 func (s *Store) act(ctx context.Context, a Action) (string, error) {
+	if a.Op == "archive" {
+		return a.Chat, s.archive(ctx, a.Chat)
+	}
 	s.Lock()
 	defer s.Unlock()
 	a.Text = strings.TrimSpace(a.Text)
@@ -406,7 +412,7 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 		}
 		p.Mode = a.Text
 	default:
-		if c == nil || c.Hidden {
+		if c == nil || c.Hidden || c.archiving {
 			return "", invalid
 		}
 		switch a.Op {

@@ -156,6 +156,7 @@ func TestMobileDesktopRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.desktop = d
+		s.fullAccess = true
 		s.refreshDesktop()
 		if s.syncIssue != "" || s.project("mac-"+pid) == nil {
 			t.Fatal("project load failed", s.syncIssue)
@@ -290,7 +291,12 @@ func TestMobileDesktopRoundTrip(t *testing.T) {
 		if len(rows) != 1 || rows[0].(object)["id"] != tid || rows[0].(object)["name"] != "Desktop edit" {
 			t.Fatal("phone created a new thread or overwrote the desktop name")
 		}
-		call("thread/archive", object{"threadId": tid})
+		receipt := request("POST", "/v1/action", `{"op":"archive","chat":"`+id+`"}`)
+		receipt.Body.Close()
+		archived := call("thread/list", object{"projectId": pid, "archived": true})["data"].([]any)
+		if len(archived) != 1 || archived[0].(object)["id"] != tid || archived[0].(object)["name"] != "Desktop edit" {
+			t.Fatal("phone did not archive the correct native thread")
+		}
 		s.refreshDesktop()
 		if c := s.chat(id); c == nil || !c.Hidden || !c.ReadOnly {
 			t.Fatal("archived mobile thread was not hidden")

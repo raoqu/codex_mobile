@@ -16,6 +16,8 @@ struct Conversation: View {
   @State private var steering: String?
   @State private var queueError: String?
   @State private var confirm = false
+  @State private var confirmArchive = false
+  @State private var archiving = false
   @State private var following = true
   @FocusState private var focused: Bool
   var jobs: [Job] { client.data.jobs.filter { $0.chat == chat.id } }
@@ -33,8 +35,12 @@ struct Conversation: View {
       || ((chat.desktop == true || project?.desktop == true) && client.data.syncIssue != nil)
   }
   var onDesktop: Bool { chat.busy == true && !chat.running }
+  var canArchive: Bool {
+    client.online && !sending && !archiving && !chat.active && chat.waiting == 0
+  }
   var canSend: Bool {
-    !sending && client.online && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    !sending && !archiving && client.online
+      && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
   var body: some View {
     VStack(spacing: 0) {
@@ -47,6 +53,9 @@ struct Conversation: View {
         Text(warning).font(.caption).foregroundStyle(Color.warningText)
       }
       transcript
+      if archiving {
+        ProgressView("正在归档…").font(.footnote).padding(.vertical, 6)
+      }
       if onDesktop || unavailable {
         Label(
           onDesktop ? "桌面端正在执行，完成后可继续" : "当前会话仅供查看",
@@ -111,6 +120,12 @@ struct Conversation: View {
             } label: {
               Label("外观", systemImage: appearance.symbol)
             }
+            Divider()
+            Button {
+              confirmArchive = true
+            } label: {
+              Label("归档会话", systemImage: "archivebox")
+            }.disabled(!canArchive)
           } label: {
             Image(systemName: "ellipsis.circle")
           }.accessibilityLabel("会话菜单")
@@ -118,6 +133,29 @@ struct Conversation: View {
       }
     }
     .onAppear { if isDraft { focused = true } }
+    .alert("归档会话？", isPresented: $confirmArchive) {
+      Button("取消", role: .cancel) {}
+      Button(chat.thread == nil ? "从手机移除" : "归档") {
+        guard canArchive else { return }
+        archiving = true
+        let id = chat.id
+        Task {
+          defer { archiving = false }
+          do {
+            try await client.perform("archive", chat: id)
+          } catch is CancellationError {
+          } catch {
+            client.alert = error.localizedDescription
+          }
+        }
+      }
+    } message: {
+      if chat.thread == nil {
+        Text("「\(chat.title)」没有关联的 Codex 线程。仅从这台主机的移动会话列表移除。")
+      } else {
+        Text("「\(chat.title)」将从会话列表移除。关联的桌面会话会同步归档，可在 Codex 桌面端取消归档。")
+      }
+    }
     .confirmationDialog(
       "压缩将概括较早的上下文，可能消耗 Token。历史输出仍可查看。", isPresented: $confirm, titleVisibility: .visible
     ) {

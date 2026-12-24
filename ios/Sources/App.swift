@@ -131,6 +131,11 @@ private struct WorkspaceTabs: View {
         }
       }
       .onChange(of: path) { _, ids in client.select(ids.last?.selected ?? "") }
+      .onChange(of: client.data.chats.map(\.id)) { previous, current in
+        if case .chat(let id) = path.last, previous.contains(id), !current.contains(id) {
+          path.removeLast()
+        }
+      }
       .sheet(isPresented: $settings) { Pairing() }
       .alert(
         "新建项目分组",

@@ -74,6 +74,8 @@ func testProtocol(t *testing.T, path string, native bool) {
 	s.Projects = []*Project{{ID: "p", Mode: defaultProjectMode}}
 	s.Chats = []*Chat{c}
 	for _, text := range []string{"first-pine", "second-sky", "compact"} {
+		// The same stored thread must follow the Mac's current policy on resume.
+		s.fullAccess = text == "second-sky"
 		j := &Job{Chat: c.ID, Prompt: text, Compact: text == "compact"}
 		r := &run{path: project, thread: c.Thread, job: j, commands: make(chan control)}
 		if native {
@@ -197,4 +199,40 @@ func fixtureServer(ctx context.Context, bin, home, endpoint string) *exec.Cmd {
 	cmd.Stderr = os.Stderr
 	cmd.Dir = home
 	return cmd
+}
+
+func TestRejectUnexpectedTaskPermissions(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	dir := t.TempDir()
+	s, err := load(ctx, filepath.Join(dir, "state"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Chats = []*Chat{{ID: "c"}}
+	for _, full := range []bool{false, true} {
+		s.fullAccess = full
+		for _, thread := range []string{"", "existing"} {
+			cmd := exec.CommandContext(ctx, "python3", "-u", "-c", `
+import json,pathlib,sys
+for raw in sys.stdin:
+    m=json.loads(raw)
+    if m["method"]=="initialize": print(json.dumps({"id":1,"result":{}}))
+    if m["method"] in ("thread/start","thread/resume"):
+        wrong="workspaceWrite" if m["params"]["sandbox"]=="danger-full-access" else "dangerFullAccess"
+        print(json.dumps({"id":2,"result":{"thread":{"id":"existing"},"sandbox":{"type":wrong}}}))
+    if m["method"]=="turn/start":
+        pathlib.Path("sent").touch()
+        break
+`)
+			r := &run{path: dir, thread: thread, job: &Job{Chat: "c", Prompt: "must not send"}}
+			err := session(ctx, s, r, cmd)
+			if err == nil || !strings.Contains(err.Error(), "未确认主机配置的任务权限") {
+				t.Fatal("permission mismatch not rejected", err)
+			}
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "sent")); !os.IsNotExist(err) {
+		t.Fatal("prompt sent despite permission mismatch")
+	}
 }

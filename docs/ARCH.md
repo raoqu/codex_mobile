@@ -17,7 +17,7 @@ Codex 在任务执行期间按原生策略自动压缩。用户也可将 thread/
 
 旧版未记录项目串行是否来自手动选择。1.8 首次读取无 schedulingVersion 的状态时统一把项目改为并行，保留单会话覆盖，随后写入 schedulingVersion=1。新建项目和桌面新增项目默认并行。此后手动选择串行会跨刷新和重启保留。
 
-主机以用户身份启动 Codex，使用 workspace-write 和 never，不自动批准越权工具，未支持的交互请求返回错误。项目代码、工具配置以及本机的 Codex 插件必须可信。单任务最长两小时。停止操作用 turn/interrupt，引导用 turn/steer 加 expectedTurnId，服务端同时核对会话和正在运行的任务 ID，避免错误注入下一轮。输入框直接引导失败时保留草稿。
+主机在启动时读取 MOBILE_SANDBOX，默认 workspace-write，可由 Mac 用户明确指定 danger-full-access。对所有允许执行任务的项目，thread/start 和 thread/resume 都应用同一主机策略并校验返回的 sandbox.type，不匹配则不发送任务。workspace-write 允许编辑源码，但默认保护 .git 并限制网络。完整访问以当前 Mac 用户身份运行，可在项目以外读写及调用签名部署工具。两种模式的 approvalPolicy 都为 never，主机拒绝交互式授权请求。手机和文件入队请求不能改变策略。临时标题线程始终单独请求并核对只读权限。项目代码、工具配置以及本机的 Codex 插件必须可信。单任务最长两小时。停止操作用 turn/interrupt，引导用 turn/steer 加 expectedTurnId，服务端同时核对会话和正在运行的任务 ID，避免错误注入下一轮。输入框直接引导失败时保留草稿。
 
 队列引导使用 steerQueued，chat 指定会话，job 指定当前执行的任务，queued 指定同会话中选中的排队项。主机只使用该排队项已保存的原文，禁止把压缩任务作为引导来源或目标。当前执行进程再次检查排队状态，将该项标为 steering 并落盘后才发送 turn/steer。确认期间仍计入队列，不能重复引导或取消该项。成功时把引导写入本轮并在同一次提交中将原任务标记为 steered，保留幂等 ID，列表中仅显示本轮引导。明确拒绝时恢复原位置，未收到确认而进程退出或主机重启时将该项标为 interrupted，保留原文并提示核对，避免重复执行。
 
@@ -40,6 +40,12 @@ Codex 在任务执行期间按原生策略自动压缩。用户也可将 thread/
 - groups.go 将移动端分组名称列表 customGroups 和项目 ID 对应的分组选择 groupChoices 保存在主机 state.json 中。移动端每个项目只归属一个分组，同一主机上的设备共享设置，原始分组随来源更新。SSE 快照的 groups 包含可选分组，包括已经建好但暂时为空的分组。项目的 group 为当前展示值，覆盖时 sourceGroup 为来源值。分组、项目、会话一起参与增量索引比较。
 - iOS 首屏只请求目录和状态，每项目默认展示 3 个会话，可展开或搜索。打开会话时才拉正文，载入更早内容每次扩大 20 轮，连接期间只推送变化的任务，切换会话时释放上一会话正文。使用临时 URLSession，不把消息存入本地数据库。手机连接断开后主机仍可独立更新。
 - 归属明确且目录可用的空闲桌面会话可以提交新任务，使用桌面内置 Codex 的 thread/resume 和 excludeTurns。源数据的读取和主动续写分开，主动任务会由 Codex 自己写入原会话。桌面执行中的会话禁止从另一进程引导或打断，手机任务仍按原规则排队和引导。未分组、目录缺失、工作目录与项目不匹配的会话仅查看。两个独立进程没有分布式锁，同一会话或目录应避免在两端同时发起写任务。独立注册的项目、手机分组、待执行队列和未发送的草稿不会反向写入桌面侧栏。
+
+## 会话归档
+
+手机在已保存会话的「…」菜单确认归档，通过 archive 提交移动会话 ID。主机查找保存的线程 ID，不接受客户端指定的原生线程或目录。执行、排队、引导确认中及桌面忙碌的会话不能归档。主机在归档期间阻止对该会话发起新任务，与目录刷新串行，等待 Codex 时释放调度锁。
+
+桌面线程由同一 CODEX_HOME 下的 App Server 执行 thread/archive，不恢复会话、不发起模型请求。主机只读复核桌面索引。桌面已有归档或明确没有该 ID 时清理移动列表，索引读取失败或归档未确认时保留会话。独立注册项目使用对应 CLI 归档。旧版无线程的标题草稿仅在主机标记 archived 和 hidden，刷新及重启后仍隐藏。保留已有任务，不删除原生历史。桌面取消归档后，通过线程 ID 恢复关联。客户端收到目录移除事件时返回列表。
 
 ## iOS 外观
 
@@ -75,7 +81,7 @@ Caddy 在 443 端口处理公网 TLS，仅将专用站点的 /v1/tunnel 送到�
 
 - GET /health 返回构建提交。
 - GET /v1/stream?chat=会话ID&limit=20 返回 SSE。首次含项目、会话和选中会话最近一页任务，后续传送顺序和有变化的任务，约 140 ms 合并一次。新客户端加 delta=1，若目录未变化，reuseIndex 为 true，沿用同一连接已收到的索引。历史窗口上限 500 轮。空闲 15 秒保活。断线重订阅时重建快照，iOS 在后台暂停订阅，Mac 上的任务继续运行。
-- POST /v1/action 接收 JSON。操作 op 可为 new、createGroup、assignGroup、projectMode、mode、enqueue、up、cancel、steer、steerQueued、stop、compact。project / chat / job 为各实体 ID，text 是标题、分组名、模式或输入。createGroup 会新建分组并加入指定项目，分组名去除首尾空白后需为 1 至 32 个字符，不含控制字符，不能与已有名称重名。assignGroup 按名称选择已有分组，空字符串恢复来源分组。new 附带 prompt 时必须提供非空首条消息和客户端生成的幂等键 id，主机直接从消息提取初始标题。响应的 id 为会话 ID，job 为首条任务 ID。同一项目重试相同消息和幂等键可取回同一会话。省略 prompt 时按旧版将 text 保存为标题草稿。为兼容旧主机，iOS 首次发送时也在 text 提供缩短的首条消息。旧主机只返回会话 ID 时，iOS 用该 ID 和原幂等键另发一次 enqueue。enqueue 和 compact 的 id 为客户端生成的幂等键。最多 128 KiB。不提供任意路径注册和远程 shell 接口。
+- POST /v1/action 接收 JSON。操作 op 可为 new、archive、createGroup、assignGroup、projectMode、mode、enqueue、up、cancel、steer、steerQueued、stop、compact。project / chat / job 为各实体 ID，text 是标题、分组名、模式或输入。createGroup 会新建分组并加入指定项目，分组名去除首尾空白后需为 1 至 32 个字符，不含控制字符，不能与已有名称重名。assignGroup 按名称选择已有分组，空字符串恢复来源分组。new 附带 prompt 时必须提供非空首条消息和客户端生成的幂等键 id，主机直接从消息提取初始标题。响应的 id 为会话 ID，job 为首条任务 ID。同一项目重试相同消息和幂等键可取回同一会话。省略 prompt 时按旧版将 text 保存为标题草稿。为兼容旧主机，iOS 首次发送时也在 text 提供缩短的首条消息。旧主机只返回会话 ID 时，iOS 用该 ID 和原幂等键另发一次 enqueue。enqueue 和 compact 的 id 为客户端生成的幂等键。最多 128 KiB。不提供任意路径注册和远程 shell 接口。
 
 ## 外部数据源
 

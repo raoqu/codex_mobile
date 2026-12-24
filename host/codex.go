@@ -18,9 +18,10 @@ type message struct {
 	Method string
 	Params json.RawMessage
 	Result struct {
-		Thread struct{ ID, ProjectID string }
-		Turn   turn
-		TurnID string
+		Thread  struct{ ID, ProjectID string }
+		Sandbox struct{ Type string }
+		Turn    turn
+		TurnID  string
 	}
 	Error *struct{ Message string }
 }
@@ -44,7 +45,7 @@ type event struct {
 func input(text string) []object { return []object{{"type": "text", "text": text}} }
 
 func initializeParams(experimental bool) object {
-	params := object{"clientInfo": object{"name": "codex_mobile", "title": "Codex Mobile", "version": "1.10.0"}}
+	params := object{"clientInfo": object{"name": "codex_mobile", "title": "Codex Mobile", "version": "1.12.0"}}
 	if experimental {
 		params["capabilities"] = object{"experimentalApi": true}
 	}
@@ -67,12 +68,16 @@ func readRPC(ctx context.Context, in io.Reader, out chan<- message) {
 	}
 }
 
+func cliPath() string {
+	if bin := os.Getenv("CODEX_BIN"); bin != "" {
+		return bin
+	}
+	return "codex"
+}
+
 // Each job owns its transport. Durable context lives in Codex's thread store.
 func codex(ctx context.Context, s *Store, r *run) error {
-	bin := os.Getenv("CODEX_BIN")
-	if bin == "" {
-		bin = "codex"
-	}
+	bin := cliPath()
 	if r.desktop != nil {
 		bin = r.desktop.bin
 		if r.thread != "" {
@@ -127,6 +132,11 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 	}
 	j := r.job
 	thread := r.thread
+	// Reapply the host policy on resume, including threads last used by the desktop.
+	mode, expected := "workspace-write", "workspaceWrite"
+	if s.fullAccess {
+		mode, expected = "danger-full-access", "dangerFullAccess"
+	}
 	timer := time.NewTimer(90 * time.Second)
 	defer timer.Stop()
 	pending := map[string]control{}
@@ -240,7 +250,7 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 				if e = send(0, "initialized", object{}); e != nil {
 					return e
 				}
-				p := object{"cwd": r.path, "approvalPolicy": "never", "sandbox": "workspace-write"}
+				p := object{"cwd": r.path, "approvalPolicy": "never", "sandbox": mode}
 				if thread == "" {
 					if r.projectID != "" {
 						p["projectId"] = r.projectID
@@ -257,6 +267,9 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 					e = send(2, "thread/resume", p)
 				}
 			case "2":
+				if m.Result.Sandbox.Type != expected {
+					return fmt.Errorf("Codex 未确认主机配置的任务权限 %s，未发送任务，请检查主机策略和版本", mode)
+				}
 				if m.Result.Thread.ID == "" || (thread != "" && thread != m.Result.Thread.ID) {
 					return errors.New("Codex 返回的会话 ID 不匹配")
 				}

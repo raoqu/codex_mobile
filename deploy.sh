@@ -102,12 +102,22 @@ mkdir -p "$release" "$HOME/Library/LaunchAgents"
 install -m 755 dist/macos-arm64/host "$release/host"
 cp dist/{COMMIT,RELEASE,qr.swift} "$release/"
 codesign --verify --strict -R scripts/host.req "$release/host"
-python3 - "$root" "$label" "$release/service.plist" <<'PY'
+python3 - "$root" "$label" "$release/service.plist" "$plist" <<'PY'
 import os,plistlib,sys
-root,label,dest=sys.argv[1:]
+root,label,dest,installed=sys.argv[1:]
 env={"PATH":os.environ['HOST_NODE']+":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
      "CODEX_BIN":os.environ['HOST_CODEX'],"MOBILE_HOME":root,"MOBILE_LISTEN":os.environ['MOBILE_LISTEN']}
 env["MOBILE_DESKTOP"]=os.getenv("MOBILE_DESKTOP","1")
+# Preserve this Mac's explicit choice across upgrades, never infer it from a thread.
+sandbox=os.getenv("MOBILE_SANDBOX")
+if sandbox is None and os.path.isfile(installed):
+    with open(installed,"rb") as f:
+        sandbox=plistlib.load(f).get("EnvironmentVariables",{}).get("MOBILE_SANDBOX")
+if sandbox is None: sandbox="workspace-write"
+if sandbox not in ("workspace-write","danger-full-access"):
+    raise SystemExit("MOBILE_SANDBOX 必须为 workspace-write 或 danger-full-access")
+env["MOBILE_SANDBOX"]=sandbox
+print("移动任务权限",sandbox)
 for key in ("MOBILE_INBOX","MOBILE_DESKTOP_BIN","CODEX_HOME","MOBILE_BOOTSTRAP_ROOT"):
     if os.getenv(key): env[key]=os.environ[key]
 with open(dest,'wb') as f:plistlib.dump(dict(Label=label,ProgramArguments=[root+"/current/host"],RunAtLoad=True,KeepAlive=True,EnvironmentVariables=env,StandardErrorPath=root+"/host.log",ThrottleInterval=10),f)

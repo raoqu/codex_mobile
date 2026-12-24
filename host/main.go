@@ -446,6 +446,14 @@ func main() {
 	if len(os.Args) != 1 {
 		log.Fatal("usage: host [version | probe ADDRESS:PORT COMMIT | pair https://address:port | add GROUP NAME DIRECTORY]")
 	}
+	switch os.Getenv("MOBILE_SANDBOX") {
+	case "", "workspace-write":
+	case "danger-full-access":
+		s.fullAccess = true
+		log.Print("移动任务已启用完整访问，适用于本机所有可执行任务的项目")
+	default:
+		log.Fatal("MOBILE_SANDBOX 必须为 workspace-write 或 danger-full-access")
+	}
 	if os.Getenv("MOBILE_DESKTOP") == "1" {
 		home := os.Getenv("CODEX_HOME")
 		if home == "" {

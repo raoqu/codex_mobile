@@ -54,7 +54,12 @@ for line in sys.stdin:
         thread = params.get("threadId", thread)
         project = params.get("projectId")
         ephemeral = params.get("ephemeral", False)
-        emit(id=m["id"], result=dict(thread=dict(id=thread, projectId=project)))
+        modes = {"workspace-write": "workspaceWrite", "danger-full-access": "dangerFullAccess", "read-only": "readOnly"}
+        emit(id=m["id"], result=dict(thread=dict(id=thread, projectId=project), sandbox=dict(type=modes[params["sandbox"]])))
+    elif m["method"] == "thread/archive":
+        with sqlite3.connect(fixture_home() / "state_5.sqlite") as db:
+            db.execute("UPDATE threads SET archived=1 WHERE id=?", (params["threadId"],))
+        emit(id=m["id"], result={})
     elif m["method"] == "turn/start":
         if project == "p":
             record_thread(params["input"][0]["text"])

@@ -327,7 +327,7 @@ func (s *Store) merge(index catalog) {
 			// removed desktop project. Restore it only for the same project ID.
 			copy := *c
 			if p := s.project(c.Project); p != nil && p.Desktop {
-				copy.Hidden = !seen[c.Project]
+				copy.Hidden = copy.Archived || !seen[c.Project]
 			}
 			chats = append(chats, &copy)
 		}
