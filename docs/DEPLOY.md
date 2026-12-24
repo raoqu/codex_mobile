@@ -11,7 +11,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.24、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.25、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.25（iOS 构建号 27）修复长会话打开、缓存重进或长任务切换为总结时可能出现的整屏空白和跳动。主机协议、配对和中继均沿用原配置。
+
+模拟器测试 testTranscriptEntry 用 25 轮长短交错的桌面历史验证首次打开、向上翻阅、回到最新和缓存重进。testTranscriptCompletion 用本地替身依次生成长段输出和较短总结，检查完成后、重新打开及弹出键盘时最后一行在屏幕内。
 
 1.24（iOS 构建号 26）支持标准分享和快捷指令并存。标准分享先预览再点「创建会话」。可选的「用附件创建会话」动作直接打开主应用草稿，在「设置」中可查看共享表单的首次配置方法。使用原配对、默认项目和上传协议，无需更新中继。主应用包内的 Metadata.appintents 应包含 SharedConversationIntent，Share.appex 继续单独验签。
 
@@ -94,6 +98,8 @@ MOBILE_SANDBOX=workspace-write ./deploy.sh
 核对运行中服务可执行 `launchctl print "gui/$(id -u)/cc.raoqu.codex-mobile.host" | grep MOBILE_SANDBOX`。权限只影响随后启动的任务。移动任务可以签名和部署其他项目。更新正在承载该任务的 Codex Mobile 主机仍需等待队列清空，在该服务之外完成切换，避免中断当前任务。
 
 ## Mac 与手机直连
+
+仅更新兼容现有主机的 iOS 客户端时，先用干净提交执行 `./build.sh`，再执行 `SIMULATOR_ID=<模拟器UDID> IOS_DEVICE_ID=<真机UDID> ./deploy.sh ios`。两项设备参数可只指定其中一项。此模式验证提交、发布清单和签名，只安装到指定设备，保留配对，不切换 Mac 服务。可在主机有排队任务时使用。安装后核对应用版本，主机健康检查使用当前运行的主机提交。主机有变更时仍需在队列清空后按下方流程更新主机。
 
 在已登录图形桌面的当前用户下运行 `./deploy.sh`。默认安装 Mac 用户登录服务和 iPhone 模拟器版。设置 IOS_DEVICE_ID 后还会通过 devicectl 安装真机开发版。获取设备 ID 用 `xcrun devicectl list devices`。真机需已配对、开启开发者模式、允许开发签名，安装期间可能需要解锁。若真机安装失败，已验证的主机和模拟器仍可用。
 

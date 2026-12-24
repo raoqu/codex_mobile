@@ -7,6 +7,17 @@ label=cc.raoqu.codex-mobile.host
 domain="gui/$(id -u)"
 plist="$HOME/Library/LaunchAgents/$label.plist"
 mode="${1:-local}"
+install_ios(){
+  local pairing="${1:-}"
+  if [[ -n "$pairing" || -n "${SIMULATOR_ID:-}" ]]; then
+    scripts/sim.sh dist/iphonesimulator/CodexMobile.app "$pairing"
+    if [[ -n "$pairing" ]]; then rm -f "$pairing"; fi
+  fi
+  if [[ -n "${IOS_DEVICE_ID:-}" ]]; then
+    xcrun devicectl device install app --timeout 60 --device "$IOS_DEVICE_ID" dist/iphoneos/CodexMobile.app
+    xcrun devicectl device info apps --timeout 20 --device "$IOS_DEVICE_ID" --filter "bundleIdentifier == 'cc.raoqu.codex-mobile'" | grep 'cc.raoqu.codex-mobile'
+  fi
+}
 # bootout can return while launchd is still tearing down the old service.
 stop_agent(){
   if ! launchctl print "$domain/$label" >/dev/null 2>&1; then return 0; fi
@@ -64,9 +75,15 @@ else
     if [[ -n "${RELAY_URL:-}" ]]; then exec scripts/public-relay.sh; fi
     exec scripts/relay.sh
   fi
-  [[ "$mode" = local ]] || exit 2
+  [[ "$mode" = local || "$mode" = ios ]] || exit 2
   scripts/sign.sh device dist/iphoneos/CodexMobile.app
   scripts/sign.sh device dist/iphonesimulator/CodexMobile.app
+  if [[ "$mode" = ios ]]; then
+    # A client-only update must not restart the host or replace a simulator's pairing.
+    [[ -n "${SIMULATOR_ID:-}${IOS_DEVICE_ID:-}" ]] || { echo "请指定 SIMULATOR_ID 或 IOS_DEVICE_ID" >&2; exit 2; }
+    install_ios
+    exit 0
+  fi
 fi
 codesign --verify --strict -R scripts/host.req dist/macos-arm64/host
 [[ "$(dist/macos-arm64/host version)" = "$commit" ]] || exit 1
@@ -168,9 +185,4 @@ p=pathlib.Path('.local/sim/pair.json')
 pair=json.loads(p.read_text());pair['url']='https://'+sys.argv[1]+':'+sys.argv[2]
 p.write_text(json.dumps(pair))
 PY
-scripts/sim.sh dist/iphonesimulator/CodexMobile.app .local/sim/pair.json
-rm -f .local/sim/pair.json
-if [[ -n "${IOS_DEVICE_ID:-}" ]]; then
-  xcrun devicectl device install app --timeout 60 --device "$IOS_DEVICE_ID" dist/iphoneos/CodexMobile.app
-  xcrun devicectl device info apps --timeout 20 --device "$IOS_DEVICE_ID" --filter "bundleIdentifier == 'cc.raoqu.codex-mobile'" | grep 'cc.raoqu.codex-mobile'
-fi
+install_ios .local/sim/pair.json

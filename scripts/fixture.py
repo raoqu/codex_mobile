@@ -68,6 +68,13 @@ for line in sys.stdin:
         if ephemeral:
             time.sleep(5)
             finish('{"title":"Phone title"}')
+        elif params["input"][0].get("text") == "Long transcript":
+            report = "\n\n".join(f"**记录 {i}** 本地测试会话，验证长回复中的文字和排版。" for i in range(80))
+            event("item/agentMessage/delta", itemId="intro", delta=report)
+            event("item/agentMessage/delta", itemId="live", delta="正在生成报告")
+            threading.Timer(4, lambda: event("item/agentMessage/delta", itemId="live",
+                                            delta="\n\n" + report)).start()
+            threading.Timer(9, lambda: finish(report + "\n\n[报告](报告.txt)\n\n本轮回复结束")).start()
         else:
             event("item/agentMessage/delta", itemId="intro", delta="Streaming")
             if params["input"][0].get("text") == "Hello":

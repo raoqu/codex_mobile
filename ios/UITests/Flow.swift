@@ -753,6 +753,60 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testTranscriptEntry() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 12))
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'First task'")).firstMatch
+    let latest = app.staticTexts["Running First task"].firstMatch
+    let jump = app.buttons["回到最新"]
+    for attempt in 0...1 {
+      XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 8))
+      row.tap()
+      XCTAssertTrue(latest.wait(for: \.isHittable, toEqual: true, timeout: 8))
+      XCTAssertFalse(jump.exists)
+      capture(attempt == 0 ? "long-history" : "cached-history")
+      app.swipeDown()
+      XCTAssertTrue(jump.waitForExistence(timeout: 5))
+      XCTAssertFalse(latest.isHittable)
+      jump.tap()
+      XCTAssertTrue(latest.wait(for: \.isHittable, toEqual: true, timeout: 6))
+      XCTAssertTrue(jump.waitForNonExistence(timeout: 4))
+      app.navigationBars.buttons.firstMatch.tap()
+    }
+  }
+
+  @MainActor
+  func testTranscriptCompletion() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 12))
+    app.buttons["新建会话"].firstMatch.tap()
+    let composer = app.descendants(matching: .any)["composer"].firstMatch
+    XCTAssertTrue(composer.waitForExistence(timeout: 6))
+    composer.tap()
+    composer.typeText("Long transcript")
+    app.buttons["发送到任务队列"].tap()
+    let lastLine = app.staticTexts["本轮回复结束"].firstMatch
+    XCTAssertTrue(lastLine.wait(for: \.isHittable, toEqual: true, timeout: 20))
+    XCTAssertFalse(app.buttons["回到最新"].exists)
+    capture("long-completed")
+    app.navigationBars.buttons.firstMatch.tap()
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Long transcript'"))
+      .firstMatch
+    XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    row.tap()
+    XCTAssertTrue(lastLine.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    composer.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6))
+    XCTAssertTrue(lastLine.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    XCTAssertLessThanOrEqual(lastLine.frame.maxY, composer.frame.minY)
+    capture("long-keyboard")
+  }
+
+  @MainActor
   func testTaskNavigation() throws {
     continueAfterFailure = false
     let app = XCUIApplication()

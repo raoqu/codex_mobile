@@ -242,68 +242,62 @@ struct Conversation: View {
     }
   }
   var transcript: some View {
-    ScrollViewReader { proxy in
-      ScrollView {
-        LazyVStack(alignment: .leading, spacing: 21) {
-          if client.loadingHistory {
-            ProgressView("正在加载历史").font(.caption).frame(maxWidth: .infinity)
-          } else if client.canLoadMore {
-            Button("载入更早的任务") {
-              following = false
-              client.more()
-            }.disabled(!current).frame(maxWidth: .infinity)
-          }
-          if jobs.isEmpty && client.data.selected == chat.id && !client.loadingHistory {
-            ContentUnavailableView {
-              Label(
-                chat.desktop == true ? "暂无可见历史" : "未发送的草稿",
-                systemImage: "text.bubble")
-            } description: {
-              Text(emptyDescription)
-            } actions: {
-              if chat.desktop != true && chat.thread == nil && draft.isEmpty
-                && !unavailable
-              {
-                Button("将标题填入输入框") {
-                  draft = chat.title
-                  focused = true
-                }
+    let jobs = self.jobs
+    let turns = jobs.filter { !$0.waiting }
+    return TranscriptScroll(following: $following) {
+      VStack(alignment: .leading, spacing: 21) {
+        if client.loadingHistory {
+          ProgressView("正在加载历史").font(.caption).frame(maxWidth: .infinity)
+        } else if client.canLoadMore {
+          Button("载入更早的任务") {
+            following = false
+            client.more()
+          }.disabled(!current).frame(maxWidth: .infinity)
+        }
+        if jobs.isEmpty && client.data.selected == chat.id && !client.loadingHistory {
+          ContentUnavailableView {
+            Label(
+              chat.desktop == true ? "暂无可见历史" : "未发送的草稿",
+              systemImage: "text.bubble")
+          } description: {
+            Text(emptyDescription)
+          } actions: {
+            if chat.desktop != true && chat.thread == nil && draft.isEmpty
+              && !unavailable
+            {
+              Button("将标题填入输入框") {
+                draft = chat.title
+                focused = true
               }
-            }.padding(.top, 68)
-          } else if !jobs.isEmpty && jobs.allSatisfy(\.waiting) {
-            Label("首条消息已排队，等待执行", systemImage: "clock")
-              .font(.callout).foregroundStyle(.secondary)
-          }
-          ForEach(jobs.filter { !$0.waiting }) { j in
-            TurnView(job: j, all: history, onExpand: { following = false }) { replay = j }
-          }
-          Color.clear.frame(height: 1).id("bottom")
-        }.padding(.horizontal, 16).padding(.top, 18).frame(maxWidth: 760)
-          .onGeometryChange(for: CGFloat.self) {
-            $0.size.height
-          } action: { _ in
-            // Thumbnails can finish after the last stream update.
-            if following { proxy.scrollTo("bottom", anchor: .bottom) }
-          }
-      }.scrollDismissesKeyboard(.interactively)
-        .simultaneousGesture(DragGesture(minimumDistance: 14).onChanged { _ in following = false })
-        .onChange(of: client.data.jobs, initial: true) { _, _ in
-          if following { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+          }.padding(.top, 68)
+        } else if !jobs.isEmpty && turns.isEmpty {
+          Label("首条消息已排队，等待执行", systemImage: "clock")
+            .font(.callout).foregroundStyle(.secondary)
         }
-        .onChange(of: focused) { _, active in
-          if active && following { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
-        }
-        .overlay(alignment: .bottomTrailing) {
-          if !following {
-            Button {
-              following = true
-              withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
-            } label: {
-              Image(systemName: "arrow.down").padding(12).background(.regularMaterial, in: .circle)
-            }.padding(12).accessibilityLabel("回到最新")
+        if turns.count > 1 {
+          LazyVStack(alignment: .leading, spacing: 21) {
+            ForEach(turns.dropLast()) { turn($0) }
           }
         }
+        // The last turn can shrink by many screens when its summary replaces
+        // the live output. Always lay it out, even at the previous offset.
+        if let last = turns.last { turn(last).id(last.id) }
+      }
+      .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 22).frame(maxWidth: 760)
     }
+    .overlay(alignment: .bottomTrailing) {
+      if !following {
+        Button {
+          following = true
+        } label: {
+          Image(systemName: "arrow.down").padding(12).background(.regularMaterial, in: .circle)
+        }.padding(12).accessibilityLabel("回到最新")
+      }
+    }
+  }
+  private func turn(_ job: Job) -> some View {
+    TurnView(job: job, all: history, onExpand: { following = false }, replay: { replay = job })
   }
   var composer: some View {
     VStack(spacing: 8) {
@@ -364,6 +358,77 @@ struct Conversation: View {
       } catch is CancellationError {
       } catch { client.alert = error.localizedDescription }
     }
+  }
+}
+
+// The height of a lazy stack includes estimates for offscreen turns. Keep
+// the scroll position at the edge instead of chasing each revised estimate.
+private struct TranscriptScroll<Content: View>: View {
+  @Binding var following: Bool
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    if #available(iOS 18, *) {
+      ScrollView { content }
+        .scrollDismissesKeyboard(.interactively)
+        .modifier(TranscriptPosition(following: $following))
+    } else {
+      GeometryReader { viewport in
+        ScrollViewReader { proxy in
+          ScrollView {
+            content.frame(minHeight: viewport.size.height, alignment: .top)
+            Color.clear.frame(height: 1).id("bottom")
+          }
+          .defaultScrollAnchor(following ? .bottom : nil)
+          .scrollDismissesKeyboard(.interactively)
+          .simultaneousGesture(
+            DragGesture(minimumDistance: 14).onChanged { drag in
+              if drag.translation.height > 0 { following = false }
+            }
+          )
+          .onChange(of: following) { _, resume in
+            if resume { proxy.scrollTo("bottom", anchor: .bottom) }
+          }
+        }
+      }
+    }
+  }
+}
+
+@available(iOS 18, *)
+private struct TranscriptPosition: ViewModifier {
+  @Binding var following: Bool
+  @State private var position = ScrollPosition(edge: .bottom)
+
+  func body(content: Content) -> some View {
+    content
+      .scrollPosition($position)
+      .defaultScrollAnchor(.bottom, for: .initialOffset)
+      .defaultScrollAnchor(following ? .bottom : nil, for: .sizeChanges)
+      .defaultScrollAnchor(.top, for: .alignment)
+      // On cache hits the older turns can finish layout after the bottom
+      // anchor has been applied. Correct only a transition away from the edge.
+      .onScrollGeometryChange(for: Bool.self) { geometry in
+        geometry.contentSize.height - geometry.visibleRect.maxY > 8
+      } action: { _, away in
+        if away && following { position.scrollTo(edge: .bottom) }
+      }
+      .onScrollPhaseChange { old, phase, context in
+        if phase == .interacting {
+          following = false
+        } else if phase == .idle && (old == .interacting || old == .decelerating) {
+          let geometry = context.geometry
+          following = geometry.contentSize.height - geometry.visibleRect.maxY <= 8
+        }
+      }
+      .onChange(of: following) { _, resume in
+        if resume {
+          position.scrollTo(edge: .bottom)
+        } else if !position.isPositionedByUser {
+          // Expanding a command or loading older turns pauses automatic following.
+          position = ScrollPosition()
+        }
+      }
   }
 }
 

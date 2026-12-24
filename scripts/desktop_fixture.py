@@ -66,3 +66,18 @@ with sqlite3.connect(home / "thread_history_1.sqlite") as db:
         content = {"content": [{"type": "text", "text": "Running " + title}]}
         db.execute("INSERT INTO thread_items VALUES(?,?,'u',1,'userMessage',?)",
                    (thread, thread, json.dumps(content)))
+    # Very different turn heights exercise the initial page, cached re-entry and paging.
+    db.execute("UPDATE thread_turns SET rollout_ordinal=25 WHERE thread_id='busy-a'")
+    db.execute("UPDATE thread_history_projection_state SET next_rollout_ordinal=26 WHERE thread_id='busy-a'")
+    for number in range(1, 25):
+        turn = f"history-{number}"
+        db.execute("INSERT INTO thread_turns VALUES('busy-a',?,?,?,'completed','u','a',?)",
+                   (turn, number, 1699999900 + number, 1699999901 + number))
+        request = {"content": [{"type": "text", "text": f"历史任务 {number}"}]}
+        lines = 85 if number in (5, 6, 24) else number % 5 + 1
+        message = {"phase": "final_answer", "text": "\n\n".join(
+            f"**第 {number} 轮 · {i + 1}** 本地示例用于验证长短交错的会话内容。"
+            for i in range(lines))}
+        for key, kind, data in [("u", "userMessage", request), ("a", "agentMessage", message)]:
+            db.execute("INSERT INTO thread_items VALUES('busy-a',?,?,?,?,?)",
+                       (turn, key, 1 if key == "u" else 2, kind, json.dumps(data)))
