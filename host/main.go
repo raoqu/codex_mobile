@@ -126,21 +126,25 @@ type ChatView struct {
 	Last    string `json:"last"`
 }
 type Snapshot struct {
-	Groups    []string    `json:"groups,omitempty"`
-	Reuse     bool        `json:"reuseIndex,omitempty"`
-	SyncIssue string      `json:"syncIssue,omitempty"`
-	Projects  []Project   `json:"projects"`
-	Chats     []*ChatView `json:"chats"`
-	Selected  string      `json:"selected"`
-	Jobs      []*Job      `json:"jobs"`
-	Older     bool        `json:"older"`
-	Order     []string    `json:"order"`
+	Groups       []string          `json:"groups,omitempty"`
+	Reuse        bool              `json:"reuseIndex,omitempty"`
+	SyncIssue    string            `json:"syncIssue,omitempty"`
+	Projects     []Project         `json:"projects"`
+	Chats        []*ChatView       `json:"chats"`
+	Selected     string            `json:"selected"`
+	Jobs         []*Job            `json:"jobs"`
+	Older        bool              `json:"older"`
+	Order        []string          `json:"order"`
+	IndexVersion string            `json:"indexVersion,omitempty"`
+	Versions     map[string]string `json:"versions,omitempty"`
+	Appends      []jobAppend       `json:"appends,omitempty"`
 }
 
 type streamState struct {
-	known map[string]string
-	index [32]byte
-	delta bool
+	known  map[string]string
+	index  [32]byte
+	delta  bool
+	resume *resumeState
 }
 
 func (s *Store) history(ctx context.Context, id string, limit int) (Chat, []*Job, bool, error) {
@@ -233,7 +237,7 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 							copy.Items = append(copy.Items, it)
 						}
 					}
-					copy.signature = prior[i].signature
+					copy.signature = jobVersion(&copy)
 				}
 				prior[i] = &copy
 			} else {
@@ -279,28 +283,7 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 		v.Older = v.Older || start > 0
 		v.Jobs = v.Jobs[start:]
 	}
-	v.Order = make([]string, 0, len(v.Jobs))
-	delta := make([]*Job, 0)
-	for _, job := range v.Jobs {
-		v.Order = append(v.Order, job.ID)
-		status := job.Status
-		if job.waiting() && job.WriterRetries > 0 {
-			status += strconv.Itoa(job.WriterRetries)
-		}
-		status += job.signature
-		if job.Status == "running" || client.known[job.ID] != status {
-			delta = append(delta, job)
-		}
-		client.known[job.ID] = status
-	}
-	v.Jobs = delta
-	if len(client.known) > len(v.Order) {
-		next := map[string]string{}
-		for _, id := range v.Order {
-			next[id] = client.known[id]
-		}
-		client.known = next
-	}
+	client.selectJobs(&v)
 	if client.delta {
 		catalog, _ := json.Marshal([]any{v.Projects, v.Chats, v.Groups})
 		digest := sha256.Sum256(catalog)
@@ -311,6 +294,9 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 			v.Chats = []*ChatView{}
 		}
 		client.index = digest
+		if client.resume != nil {
+			v.IndexVersion = hex.EncodeToString(digest[:])
+		}
 	}
 	data, _ := json.Marshal(v)
 	return data
@@ -373,7 +359,7 @@ func (s *Store) api(token string) http.Handler {
 		keep := time.NewTicker(15 * time.Second)
 		defer keep.Stop()
 		rc := http.NewResponseController(w)
-		client := &streamState{known: map[string]string{}, delta: r.URL.Query().Get("delta") == "1"}
+		client := newStream(r)
 		limit = min(limit, 500)
 		if s.desktop != nil && id == "" {
 			// A pull-to-refresh or list reconnect should start with a fresh

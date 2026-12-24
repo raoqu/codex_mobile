@@ -182,6 +182,18 @@ final class Flow: XCTestCase {
     XCTAssertTrue(app.staticTexts["Earlier question"].waitForExistence(timeout: 8))
     XCTAssertTrue(app.staticTexts["Earlier answer"].waitForExistence(timeout: 8))
     XCTAssertFalse(app.staticTexts["Earlier progress"].exists)
+    app.buttons["回放缓存"].firstMatch.tap()
+    let playback = app.navigationBars["回放缓存"]
+    XCTAssertTrue(playback.waitForExistence(timeout: 5))
+    app.buttons["暂停"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["继续播放"].waitForExistence(timeout: 4))
+    app.buttons["继续播放"].tap()
+    XCTAssertTrue(app.staticTexts["Earlier progress"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["重播"].waitForExistence(timeout: 6))
+    capture("history-playback")
+    playback.buttons["完成"].tap()
+    XCTAssertTrue(playback.waitForNonExistence(timeout: 5))
+    XCTAssertFalse(app.staticTexts["Earlier progress"].exists)
     app.buttons["全过程"].firstMatch.tap()
     XCTAssertTrue(app.staticTexts["Earlier progress"].waitForExistence(timeout: 4))
   }
@@ -405,6 +417,16 @@ final class Flow: XCTestCase {
     }
     app.buttons["新建会话"].firstMatch.tap()
     sendFirstMessage(app, "Hello")
+    app.navigationBars.buttons.firstMatch.tap()
+    let reopened = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Hello"))
+      .firstMatch
+    XCTAssertTrue(reopened.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    reopened.tap()
+    XCTAssertTrue(app.staticTexts["Streaming 续传"].waitForExistence(timeout: 10))
+    // The navigation title also uses the initial prompt.
+    XCTAssertEqual(app.scrollViews.staticTexts.matching(identifier: "Hello").count, 1)
+    XCTAssertEqual(app.staticTexts.matching(identifier: "Streaming 续传").count, 1)
+    XCTAssertFalse(app.staticTexts["Streaming"].exists)
     let input = app.descendants(matching: .any)["composer"].firstMatch
     XCTAssertTrue(input.waitForExistence(timeout: 8))
     XCTAssertTrue(app.buttons["引导"].waitForExistence(timeout: 8))

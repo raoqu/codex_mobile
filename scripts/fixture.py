@@ -70,6 +70,9 @@ for line in sys.stdin:
             finish('{"title":"Phone title"}')
         else:
             event("item/agentMessage/delta", itemId="intro", delta="Streaming")
+            if params["input"][0].get("text") == "Hello":
+                threading.Timer(6, lambda: event("item/agentMessage/delta", itemId="intro",
+                                                 delta=" 续传")).start()
             threading.Timer(8 if project else 34, finish).start()
     elif m["method"] == "thread/name/set":
         with sqlite3.connect(fixture_home() / "state_5.sqlite") as db:

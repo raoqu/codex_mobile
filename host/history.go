@@ -44,8 +44,7 @@ func newPageCache(dir string) (*pageCache, error) {
 }
 func (c *pageCache) remember(key string, p *historyPage, n int) {
 	for _, job := range p.Jobs {
-		data, _ := json.Marshal(job)
-		job.signature = fmt.Sprintf("%x", sha256.Sum256(data))
+		job.signature = jobVersion(job)
 	}
 	if n > maxMemory {
 		return

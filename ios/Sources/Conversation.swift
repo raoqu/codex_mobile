@@ -14,6 +14,7 @@ struct Conversation: View {
   @State private var legacyDraft: String?
   @State private var sending = false
   @State private var history = false
+  @State private var replay: Job?
   @State private var queue = false
   @State private var steering: String?
   @State private var queueError: String?
@@ -37,19 +38,24 @@ struct Conversation: View {
       || ((chat.desktop == true || project?.desktop == true) && client.data.syncIssue != nil)
   }
   var onDesktop: Bool { chat.busy == true && !chat.running }
+  var current: Bool { client.online && !client.replaying }
   var canArchive: Bool {
-    client.online && !sending && !importing && !archiving && !chat.active && chat.waiting == 0
+    current && !sending && !importing && !archiving && !chat.active && chat.waiting == 0
   }
   var canSend: Bool {
-    !sending && !importing && !archiving && client.online
+    !sending && !importing && !archiving && current
       && (!files.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
   }
   var body: some View {
     VStack(spacing: 0) {
       if !client.online {
-        Label("主机连接中，恢复后同步进度", systemImage: "wifi.exclamationmark").font(.footnote).foregroundStyle(
-          Color.warningText
-        ).padding(.vertical, 6)
+        Label(
+          jobs.isEmpty ? "主机连接中，恢复后同步进度" : "正在显示缓存，恢复连接后同步",
+          systemImage: "wifi.exclamationmark"
+        ).font(.footnote).foregroundStyle(Color.warningText).padding(.vertical, 6)
+      } else if client.replaying {
+        Label("已显示缓存，正在同步", systemImage: "arrow.triangle.2.circlepath")
+          .font(.footnote).foregroundStyle(.secondary).padding(.vertical, 6)
       }
       if let warning = client.data.syncIssue {
         Text(warning).font(.caption).foregroundStyle(Color.warningText)
@@ -110,7 +116,7 @@ struct Conversation: View {
                 confirm = true
               } label: {
                 Label("压缩上下文", systemImage: "arrow.down.right.and.arrow.up.left")
-              }.disabled(chat.thread == nil || unavailable || onDesktop)
+              }.disabled(!current || chat.thread == nil || unavailable || onDesktop)
             }
             Section("已完成的任务") {
               Toggle("显示完整过程", isOn: $history)
@@ -158,6 +164,9 @@ struct Conversation: View {
       "压缩将概括较早的上下文，可能消耗 Token。历史输出仍可查看。", isPresented: $confirm, titleVisibility: .visible
     ) {
       Button("加入压缩任务") { client.act("compact", chat: chat.id) }
+    }
+    .sheet(item: $replay) { job in
+      CachedReplay(job: job).preferredColorScheme(appearance.scheme)
     }
     .sheet(isPresented: $queue) {
       NavigationStack {
@@ -214,7 +223,7 @@ struct Conversation: View {
               } label: {
                 Image(systemName: "trash").frame(width: 44, height: 42)
               }.disabled(pending).accessibilityLabel("取消排队")
-            }.font(.subheadline).buttonStyle(.borderless).disabled(!client.online)
+            }.font(.subheadline).buttonStyle(.borderless).disabled(!current)
           }
         }.listRowBackground(Color.paper)
       }
@@ -245,11 +254,11 @@ struct Conversation: View {
         LazyVStack(alignment: .leading, spacing: 21) {
           if !isDraft && client.loadingHistory {
             ProgressView("正在加载历史").font(.caption).frame(maxWidth: .infinity)
-          } else if !isDraft && client.data.older {
+          } else if !isDraft && client.canLoadMore {
             Button("载入更早的任务") {
               following = false
               client.more()
-            }.frame(maxWidth: .infinity)
+            }.disabled(!current).frame(maxWidth: .infinity)
           }
           if isDraft || (jobs.isEmpty && client.data.selected == chat.id && !client.loadingHistory)
           {
@@ -274,7 +283,7 @@ struct Conversation: View {
               .font(.callout).foregroundStyle(.secondary)
           }
           ForEach(jobs.filter { !$0.waiting }) { j in
-            TurnView(job: j, all: history)
+            TurnView(job: j, all: history) { replay = j }
           }
           Color.clear.frame(height: 1).id("bottom")
         }.padding(.horizontal, 16).padding(.top, 18).frame(maxWidth: 760)
@@ -321,7 +330,7 @@ struct Conversation: View {
             client.act("stop", chat: chat.id, job: r.id)
           } label: {
             Label("停止", systemImage: "stop.fill").font(.caption.bold())
-          }.disabled(r.turn == nil).tint(Color.errorText)
+          }.disabled(!current || r.turn == nil).tint(Color.errorText)
         }.padding(.horizontal, 6)
       }
       if !waiting.isEmpty {
@@ -422,6 +431,7 @@ struct Conversation: View {
 struct TurnView: View {
   let job: Job
   let all: Bool
+  let replay: () -> Void
   @State private var detail: Bool?
   var expanded: Bool { detail ?? all }
   var body: some View {
@@ -442,6 +452,11 @@ struct TurnView: View {
         ).font(.caption).foregroundStyle(
           .secondary)
         Spacer()
+        if job.items?.isEmpty == false {
+          Button(action: replay) {
+            Image(systemName: "play.circle").frame(width: 40, height: 40)
+          }.accessibilityLabel("回放缓存").accessibilityHint("按顺序播放本轮已收到的步骤")
+        }
         if job.status == "completed" && !(job.items ?? []).isEmpty {
           Button {
             detail = !expanded
@@ -508,6 +523,72 @@ struct Output: View {
         .font(.footnote).lineLimit(1).foregroundStyle(
           item.kind == "failed" ? Color.errorText : Color.secondary)
       }.padding(12).background(Color.paper, in: .rect(cornerRadius: 12))
+    }
+  }
+}
+
+// Freeze a value copy at open. The live conversation keeps receiving SSE
+// updates underneath, including completion or a correction to an earlier item.
+private struct CachedReplay: View {
+  let job: Job
+  @Environment(\.dismiss) private var dismiss
+  @State private var step = 0
+  @State private var playing = true
+
+  var body: some View {
+    let items = job.items ?? []
+    NavigationStack {
+      VStack(spacing: 0) {
+        ScrollViewReader { proxy in
+          ScrollView {
+            LazyVStack(alignment: .leading, spacing: 16) {
+              VStack(alignment: .leading, spacing: 6) {
+                SentAttachments(job: job, files: job.attachments)
+                if !job.prompt.isEmpty { Text(job.prompt).textSelection(.enabled) }
+              }.padding(14).background(Color.prompt, in: .rect(cornerRadius: 18))
+              ForEach(items.prefix(step)) { item in
+                Output(job: job, item: item)
+              }
+              Color.clear.frame(height: 1).id("end")
+            }.padding(16).frame(maxWidth: 760, alignment: .leading)
+          }.onChange(of: step) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
+        }
+        HStack(spacing: 12) {
+          Button {
+            if step == items.count { step = 0 }
+            playing.toggle()
+          } label: {
+            Image(
+              systemName: playing
+                ? "pause.fill" : step == items.count ? "arrow.counterclockwise" : "play.fill"
+            )
+            .frame(width: 44, height: 44)
+          }.accessibilityLabel(playing ? "暂停" : step == items.count ? "重播" : "继续播放")
+          Slider(
+            value: Binding(
+              get: { Double(step) },
+              set: {
+                playing = false
+                step = Int($0)
+              }),
+            in: 0...Double(items.count), step: 1
+          ).accessibilityLabel("回放进度")
+          Text("\(step) / \(items.count)").font(.caption.monospacedDigit()).foregroundStyle(
+            .secondary)
+        }.padding(.horizontal).padding(.vertical, 8).background(.bar)
+      }
+      .background(Color.canvas)
+      .navigationTitle("回放缓存").navigationBarTitleDisplayMode(.inline)
+      .toolbar { Button("完成") { dismiss() } }
+      .task(id: playing) {
+        guard playing else { return }
+        while step < items.count {
+          do { try await Task.sleep(for: .seconds(2)) } catch { return }
+          guard playing else { return }
+          step += 1
+        }
+        playing = false
+      }
     }
   }
 }

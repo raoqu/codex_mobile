@@ -2,53 +2,6 @@ import CryptoKit
 import Security
 import SwiftUI
 
-struct Project: Codable, Identifiable, Equatable {
-  let id, group, name, mode: String
-  let sourceGroup: String?
-  let desktop, readOnly: Bool?
-}
-struct Chat: Codable, Identifiable, Equatable {
-  let id, project, title, mode, last: String
-  let thread: String?
-  let desktop, readOnly, busy, pinned: Bool?
-  var active: Bool { running || busy == true }
-  let running: Bool
-  let waiting, compactions, used, window: Int
-
-  // View-only placeholder. No identifier, subscription or persistent draft.
-  static func draft(_ project: String) -> Chat {
-    Chat(
-      id: "", project: project, title: "新会话", mode: "inherit", last: "",
-      thread: nil, desktop: nil, readOnly: nil, busy: nil, pinned: nil,
-      running: false, waiting: 0, compactions: 0, used: 0, window: 0)
-  }
-}
-struct Item: Codable, Identifiable, Equatable {
-  let id, kind, text: String
-  let detail: String?
-  let attachments: [Attachment]?
-}
-struct Job: Codable, Identifiable, Equatable {
-  let id, chat, prompt, status: String
-  let compact: Bool
-  let created: Double
-  let turn, summary, error: String?
-  let writerRetries: Int?
-  let items: [Item]?
-  let attachments: [Attachment]?
-  var waiting: Bool { status == "queued" || status == "steering" }
-}
-struct Snapshot: Decodable, Equatable {
-  var projects: [Project] = []
-  var groups: [String]?
-  var chats: [Chat] = []
-  var jobs: [Job] = []
-  var selected = ""
-  var older = false
-  var order: [String] = []
-  var reuseIndex: Bool?
-  var syncIssue: String?
-}
 struct Pair: Codable, Identifiable, Equatable {
   let url, pin, token: String
   let name: String?
@@ -198,7 +151,9 @@ final class Client: ObservableObject {
   private var stream: Task<Void, Never>?
   private var session: URLSession?
   private var tunnel: Tunnel?
-  private var selected = ""
+  private var history = HistoryCache()
+  @Published private(set) var replaying = false
+  var canLoadMore: Bool { data.older && limit < 500 }
   private var limit = 20
   private var foreground = true
   private var discovering = Set<String>()
@@ -409,7 +364,8 @@ final class Client: ObservableObject {
     session = nil
     loadingHistory = false
     data = Snapshot()
-    selected = ""
+    replaying = false
+    history = HistoryCache()
     limit = 20
     shareProjectID = nil
     guard let p = pair, p.valid else { return }
@@ -434,15 +390,17 @@ final class Client: ObservableObject {
     }
   }
   func select(_ chat: String) {
-    if selected == chat { return }
-    selected = chat
-    limit = 20
-    loadingHistory = !chat.isEmpty
-    data.jobs = []
-    data.older = false
+    if data.selected == chat { return }
+    limit = history.select(chat, in: &data)
+    replaying = !data.jobs.isEmpty
+    loadingHistory = !chat.isEmpty && !replaying
     watch()
   }
+  func discardHistory() {
+    history = HistoryCache()
+  }
   func more() {
+    guard canLoadMore, !loadingHistory, !replaying, online else { return }
     loadingHistory = true
     limit += 20
     watch()
@@ -473,19 +431,25 @@ final class Client: ObservableObject {
       onRefresh?()
       return
     }
-    let key = selected
+    let key = data.selected
     let path = "/v1/stream?chat=\(key)&limit=\(limit)&delta=1"
     stream = Task {
       var finish = onRefresh
       defer { finish?() }
       var next = online ? endpoint : nil
       var triedAlternate = false
+      var allowResume = !sharing
       while !Task.isCancelled, let pair, session === self.session {
         let base = next ?? pair.url
         do {
           let address = try await transport(base, token: pair.token)
-          guard !Task.isCancelled, let url = URL(string: address + path) else { return }
+          let suffix = allowResume ? "&resume=1" : ""
+          guard !Task.isCancelled, let url = URL(string: address + path + suffix) else { return }
           var req = URLRequest(url: url)
+          if allowResume {
+            req.setValue(data.indexVersion, forHTTPHeaderField: "X-Codex-Index")
+            req.setValue(data.resumeTokens, forHTTPHeaderField: "X-Codex-Jobs")
+          }
           req.setValue("Bearer " + pair.token, forHTTPHeaderField: "Authorization")
           if !online, pair.relay != nil, !(await reachable(address, session: session)) {
             throw Failure("线路暂不可用")
@@ -493,31 +457,37 @@ final class Client: ObservableObject {
           try Task.checkCancellation()
           let (bytes, resp) = try await session.bytes(for: req)
           try Task.checkCancellation()
+          if allowResume, (resp as? HTTPURLResponse)?.statusCode == 431 {
+            allowResume = false
+            continue
+          }
           guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
             throw Failure("主机拒绝连接，请检查配对信息")
           }
           if let route = http.value(forHTTPHeaderField: "X-Codex-Mobile-Relay") {
             learnRoute(route, for: pair)
           }
-          var jobs = [String: Job]()
+          var first = true
           for try await line in bytes.lines where line.hasPrefix("data: ") {
             try Task.checkCancellation()
             var snapshot = try JSONDecoder().decode(
               Snapshot.self, from: Data(line.dropFirst(6).utf8))
-            guard session === self.session, key == selected else { return }
-            if snapshot.reuseIndex == true {
-              snapshot.projects = data.projects
-              snapshot.groups = data.groups
-              snapshot.chats = data.chats
+            guard session === self.session, key == data.selected else { return }
+            let indexChanged = snapshot.reuseIndex != true
+            try snapshot.merge(with: data, first: first, resumed: allowResume)
+            first = false
+            // A failed desktop read is not evidence that the history was deleted.
+            let stale =
+              snapshot.syncIssue != nil && snapshot.order.isEmpty && !data.jobs.isEmpty
+              && snapshot.chats.contains { $0.id == key }
+            if stale {
+              snapshot.jobs = data.jobs
+              snapshot.order = data.order
+              snapshot.versions = data.versions
+              snapshot.older = data.older
             }
-            snapshot.reuseIndex = nil
-            for job in snapshot.jobs { jobs[job.id] = job }
-            snapshot.jobs = snapshot.order.compactMap { jobs[$0] }
-            if snapshot.jobs.count != snapshot.order.count { throw Failure("历史记录有变化，正在重新同步") }
-            if jobs.count > snapshot.jobs.count {
-              let retained = Set(snapshot.order)
-              jobs = jobs.filter { retained.contains($0.key) }
-            }
+            history.update(snapshot, limit: limit, indexChanged: indexChanged)
+            if replaying != stale { replaying = stale }
             if loadingHistory { loadingHistory = false }
             let refreshProject =
               !online || data.projects != snapshot.projects
@@ -537,6 +507,11 @@ final class Client: ObservableObject {
           throw Failure("主机断开，正在重连")
         } catch {
           if Task.isCancelled || session !== self.session { return }
+          if allowResume && (error is HistoryError || error is DecodingError) {
+            // Keep the last complete view while requesting a full legacy frame.
+            allowResume = false
+            continue
+          }
           online = false
           endpoint = nil
           if base == tunnel?.route {

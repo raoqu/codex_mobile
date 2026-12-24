@@ -3,15 +3,6 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct Attachment: Codable, Equatable {
-  let name: String
-  let image: Bool
-  let size: Int
-  var ref: String?
-  var batch: String?
-  var sizeLabel: String { ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file) }
-}
-
 struct DraftFile: Identifiable {
   static let maximumCount = 8
   static let maximumSize = 20 * 1024 * 1024

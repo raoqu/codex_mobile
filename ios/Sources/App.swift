@@ -26,6 +26,11 @@ struct SerialIndicator: View {
       }
       .environmentObject(client).tint(.iris)
       .preferredColorScheme(appearance.scheme)
+      .onReceive(
+        NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)
+      ) { _ in
+        client.discardHistory()
+      }
       .onChange(of: phase) { _, p in if p != .inactive { client.visible(p == .active) } }
       .alert(
         "操作未完成",
@@ -114,7 +119,11 @@ private struct WorkspaceTabs: View {
             Conversation(initialChat: .draft(project)) { id in
               guard path.last == destination else { return }
               collapsed.remove(project)
-              path = [.chat(id)]
+              // The draft becomes this conversation in place. A second
+              // navigation animation can race the first streaming update.
+              var transaction = Transaction()
+              transaction.disablesAnimations = true
+              withTransaction(transaction) { path = [.chat(id)] }
             }
           } else {
             ContentUnavailableView("项目已移出列表", systemImage: "folder")

@@ -11,7 +11,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.17、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.18、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.18（iOS 构建号 20）在手机内存中缓存最近查看的 30 个会话，点有输出的任务旁的播放按钮可回放缓存。升级这台 Mac 和 iOS 后，重开、翻页和断线重连可按版本补齐记录，进行中的输出可只传新增片段。旧主机仍能使用本地缓存与回放，重订阅时返回完整首帧。无需重新配对或更新中继。
+
+`./dev.sh check` 中的 TestStreamResume、TestStreamAppend 和 scripts/history-check.swift 覆盖增量与回退、LRU 淘汰、分页和归档清理。模拟器运行 `./dev.sh ui`，testDesktopHistory 检查回放、暂停和恢复，testQueueAndHistory 检查正在执行的任务重开后继续追加，testTaskNavigation 检查跨入口重开。
 
 1.17（iOS 构建号 19）更新 Mac 主机和 iOS。主机升级后，原有手机可直接重开历史会话，读取项目指定目录内的截图和已打包的真机应用。旧的 `dist/iphoneos/名称.app` 链接下载当前同名 `.ipa`。构建脚本将已签名的真机包封装为 `dist/iphoneos/CodexMobile.ipa`，解包复核主应用和分享扩展的签名，并将 IPA 纳入发布校验清单。下载后可以存储到「文件」，安装仍使用已配对开发设备的部署流程。无需更改配对或重新部署中继。
 
