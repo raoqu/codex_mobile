@@ -3,12 +3,14 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import zipfile
 
 home = Path(os.environ["MOBILE_HOME"]) / "desktop"
 home.mkdir(mode=0o700)
 project = home.parent.with_name(home.parent.name + "-output")
 project.mkdir(mode=0o700)
-picture = project / "成品 图.png"
+picture = project / ".local/share/成品 图.png"
+picture.parent.mkdir(parents=True)
 picture.write_bytes((Path(__file__).resolve().parents[1] /
                      "ios/Sources/Assets.xcassets/Terminal.imageset/Terminal.png").read_bytes())
 note = project / f"编辑 提示词{home.parent.suffix}.txt"
@@ -16,6 +18,10 @@ note.write_text("Offline file contents", encoding="utf-8")
 # A type marker suffices for the file transfer test, no video codec required.
 movie = project / "短片.mp4"
 movie.write_bytes(b"\x00\x00\x00\x14ftypisom\x00\x00\x02\x00isom")
+bundle = project / "dist/iphoneos/Example.app"
+bundle.mkdir(parents=True)
+with zipfile.ZipFile(bundle.with_suffix(".ipa"), "w") as package:
+    package.writestr("Payload/Example.app/Example", b"offline fixture")
 # Stable concurrent tasks for navigation tests, independent of model timing.
 active = {"busy-a": "First task", "busy-b": "Second task"}
 with sqlite3.connect(home / "state_5.sqlite") as db:
@@ -48,7 +54,8 @@ with sqlite3.connect(home / "thread_history_1.sqlite") as db:
                           {"type": "text", "text": "Earlier question"}]}
     answer = {"phase": "final_answer", "text":
               "Earlier answer\n\n[下载高清成品](" + picture.as_uri() + ") · "
-              f"[查看编辑提示词](编辑%20提示词{home.parent.suffix}.txt) · [视频](短片.mp4)\n\n![示例](成品 图.png)"}
+              f"[查看编辑提示词](编辑%20提示词{home.parent.suffix}.txt) · [视频](短片.mp4)\n"
+              f"[真机安装包]({bundle})\n\n![示例](.local/share/成品 图.png)"}
     for key, item in [("u", prompt), ("a", answer)]:
         db.execute("UPDATE thread_items SET item_json=? WHERE item_id=?", (json.dumps(item), key))
     for thread, title in active.items():

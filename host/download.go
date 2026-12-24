@@ -219,9 +219,19 @@ func (s *Store) resolveFile(ctx context.Context, chatID, jobID, ref string) (fil
 	return fileSource{path: path, name: filepath.Base(path)}, project
 }
 
-// Restrict even a valid Markdown link to local output directories. Root.OpenFile
-// confines path resolution during races. Also reject hidden files and symlinks.
-func openUnder(root, rel string) (*os.File, error) {
+// Allow screenshots in the project's designated output folders, never the
+// whole .local tree (which can also contain pairing data and build secrets).
+func screenshotPath(rel string) bool {
+	parts := strings.Split(rel, "/")
+	if !(len(parts) == 3 && parts[1] == "share" || len(parts) == 4 && parts[2] == "verified") || parts[0] != ".local" {
+		return false
+	}
+	return slices.Contains([]string{".png", ".jpg", ".jpeg", ".webp", ".gif"}, strings.ToLower(filepath.Ext(rel)))
+}
+
+// Root.OpenFile confines path resolution during races. Also reject hidden
+// files and symlinks, including the .local directory itself if it is a link.
+func openUnder(root, rel string, projectOutput bool) (*os.File, error) {
 	if !filepath.IsAbs(root) || root == "/" || !filepath.IsLocal(rel) {
 		return nil, os.ErrPermission
 	}
@@ -230,9 +240,10 @@ func openUnder(root, rel string) (*os.File, error) {
 		return nil, err
 	}
 	defer dir.Close()
+	screenshot := projectOutput && screenshotPath(rel)
 	var part string
-	for _, component := range strings.Split(rel, "/") {
-		if strings.HasPrefix(component, ".") {
+	for i, component := range strings.Split(rel, "/") {
+		if strings.HasPrefix(component, ".") && !(i == 0 && screenshot) {
 			return nil, os.ErrPermission
 		}
 		part = filepath.Join(part, component)
@@ -240,8 +251,20 @@ func openUnder(root, rel string) (*os.File, error) {
 		if err != nil || info.Mode()&os.ModeSymlink != 0 {
 			return nil, os.ErrPermission
 		}
+		// Old replies link to the iPhone app bundle. Only offer its packaged
+		// sibling, never enumerate or recursively archive a directory.
+		if part == rel && info.IsDir() && projectOutput && filepath.Dir(rel) == "dist/iphoneos" && filepath.Ext(rel) == ".app" {
+			return openUnder(root, strings.TrimSuffix(rel, ".app")+".ipa", false)
+		}
 	}
-	return dir.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	file, err := dir.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err == nil && screenshot {
+		if _, _, err := image.DecodeConfig(io.NewSectionReader(file, 0, downloadLimit)); err != nil {
+			file.Close()
+			return nil, os.ErrPermission
+		}
+	}
+	return file, err
 }
 
 func (s *Store) openLinked(project, path string) (*os.File, error) {
@@ -277,7 +300,7 @@ func (s *Store) openLinked(project, path string) (*os.File, error) {
 	for _, root := range roots {
 		rel, err := filepath.Rel(root, path)
 		if err == nil && filepath.IsLocal(rel) {
-			return openUnder(root, rel)
+			return openUnder(root, rel, root == project)
 		}
 	}
 	return nil, os.ErrPermission
@@ -287,7 +310,7 @@ func (s *Store) openFile(f fileSource, root string) (*os.File, int64, error) {
 	var file *os.File
 	var err error
 	if f.digest != "" {
-		file, err = openUnder(root, f.path)
+		file, err = openUnder(root, f.path, false)
 	} else {
 		file, err = s.openLinked(root, f.path)
 	}
@@ -368,6 +391,7 @@ func (s *Store) download(w http.ResponseWriter, r *http.Request) {
 		file, n, err := s.openFile(f, root)
 		if err == nil {
 			defer file.Close()
+			f.name = filepath.Base(file.Name())
 			src, size = io.NewSectionReader(file, 0, n), n
 		}
 	}

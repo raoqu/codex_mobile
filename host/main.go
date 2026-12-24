@@ -237,6 +237,13 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 				}
 				prior[i] = &copy
 			} else {
+				// Translate old resume failures for existing phones without
+				// changing history or resubmitting an earlier request.
+				if j.Status == "failed" && j.Turn == "" && writerConflict(c.Thread, j.Error) {
+					copy := *j
+					copy.Error = "当时有其他窗口占用此会话。请先核对历史，再关闭占用的窗口重发，或点项目旁的「+」另开会话。"
+					j = &copy
+				}
 				v.Jobs = append(v.Jobs, j)
 			}
 		}
@@ -277,6 +284,9 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 	for _, job := range v.Jobs {
 		v.Order = append(v.Order, job.ID)
 		status := job.Status
+		if job.waiting() && job.WriterRetries > 0 {
+			status += strconv.Itoa(job.WriterRetries)
+		}
 		status += job.signature
 		if job.Status == "running" || client.known[job.ID] != status {
 			delta = append(delta, job)

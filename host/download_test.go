@@ -237,3 +237,88 @@ func TestOutputLocations(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectDeliverables(t *testing.T) {
+	s, _ := load(context.Background(), filepath.Join(t.TempDir(), "state"), nil)
+	root := t.TempDir()
+	s.Projects = []*Project{{ID: "p", Path: root}}
+	s.Chats = []*Chat{{ID: "c", Project: "p"}}
+	j := &Job{ID: "one", Chat: "c", Status: "completed"}
+	s.Jobs = []*Job{j}
+	write := func(rel string, data []byte) {
+		t.Helper()
+		path := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	request := func(path string, preview bool) *httptest.ResponseRecorder {
+		t.Helper()
+		j.Summary = "[打开](" + path + ")"
+		return getFile(s, j.Chat, j.ID, fileHash(path), preview)
+	}
+	picture := fixturePhoto(t)
+	for _, rel := range []string{".local/share/settings.png", ".local/files-test/verified/photo.png"} {
+		write(rel, picture)
+		for _, path := range []string{rel, filepath.Join(root, rel)} {
+			for _, preview := range []bool{true, false} {
+				w := request(path, preview)
+				if w.Code != 200 || !bytes.Equal(w.Body.Bytes(), picture) {
+					t.Fatalf("%s: %d", path, w.Code)
+				}
+			}
+		}
+	}
+	for _, rel := range []string{".local/dev/pair.png", ".local/share/pair.json", ".local/share/.private.png", ".local/.private/verified/test.png", ".local/share/nested/file.png", ".git/share/file.png", "other/.local/share/file.png"} {
+		write(rel, picture)
+		if request(rel, false).Code != 404 {
+			t.Error("hidden data", rel)
+		}
+	}
+	write(".local/share/fake.png", []byte("not a picture"))
+	if request(".local/share/fake.png", false).Code != 404 {
+		t.Error("unchecked image data")
+	}
+	if err := os.Symlink("settings.png", filepath.Join(root, ".local/share/alias.png")); err != nil {
+		t.Fatal(err)
+	}
+	if request(".local/share/alias.png", false).Code != 404 {
+		t.Error("screenshot alias")
+	}
+
+	const bundle = "dist/iphoneos/Example.app"
+	const ipa = "dist/iphoneos/Example.ipa"
+	write(bundle+"/private", []byte("not an archive"))
+	if request(bundle, false).Code != 404 {
+		t.Error("bundle without package")
+	}
+	payload := bytes.Repeat([]byte("package"), 100000)
+	write(ipa, payload)
+	for _, path := range []string{bundle, filepath.Join(root, bundle), ipa} {
+		w := request(path, false)
+		_, params, err := mime.ParseMediaType(w.Header().Get("Content-Disposition"))
+		if w.Code != 200 || !bytes.Equal(w.Body.Bytes(), payload) || err != nil || params["filename"] != "Example.ipa" {
+			t.Fatalf("bad package: %d %v %v", w.Code, params, err)
+		}
+	}
+	if getFile(s, j.Chat, j.ID, fileHash(bundle), false).Code != 404 {
+		t.Error("unlisted bundle")
+	}
+	write("elsewhere/Example.app/private", nil)
+	write("elsewhere/Example.ipa", payload)
+	if request("elsewhere/Example.app", false).Code != 404 {
+		t.Error("arbitrary directory")
+	}
+	if err := os.Remove(filepath.Join(root, ipa)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("Example.app/private", filepath.Join(root, ipa)); err != nil {
+		t.Fatal(err)
+	}
+	if request(bundle, false).Code != 404 {
+		t.Error("package alias")
+	}
+}

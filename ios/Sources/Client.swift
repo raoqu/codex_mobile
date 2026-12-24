@@ -33,6 +33,7 @@ struct Job: Codable, Identifiable, Equatable {
   let compact: Bool
   let created: Double
   let turn, summary, error: String?
+  let writerRetries: Int?
   let items: [Item]?
   let attachments: [Attachment]?
   var waiting: Bool { status == "queued" || status == "steering" }
@@ -638,7 +639,11 @@ final class Client: ObservableObject {
     switch http.statusCode {
     case 200: break
     case 401: throw Failure("请重新配对主机")
-    case 404: throw Failure("请确认文件仍在 Mac 的可访问目录中，并已将主机升级到 1.15 或更高版本。")
+    case 404:
+      if file.name.lowercased().hasSuffix(".app") {
+        throw Failure("Mac 上的 .app 是应用目录。请在主机上构建同名 .ipa，或直接打开 .ipa 链接。")
+      }
+      throw Failure("已连接 Mac，但找不到此文件或没有读取权限。请检查原文件和共享目录。")
     case 413: throw Failure("单个文件最多接收 128 MiB")
     default: throw Failure("主机无法提供此文件，请稍后重试")
     }

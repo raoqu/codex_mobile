@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -31,23 +32,28 @@ func TestTunnel(t *testing.T) {
 		t.Fatal(err)
 	}
 	roots := x509.NewCertPool()
+	// A file response must span many messages without hitting the per-frame
+	// limit or changing binary data inside the paired TLS connection.
+	payload := func(key string) []byte { return bytes.Repeat([]byte(key+"\x00\xff"), 32768) }
 	for _, key := range []string{one, two} {
 		host := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get("Authorization") != "Bearer inner" {
 				t.Error("missing inner auth")
 			}
-			io.WriteString(w, key)
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Write(payload(key))
 		}))
 		defer host.Close()
 		roots.AddCert(host.Certificate())
 		// Use isolated loopback fixtures after checking the configuration.
 		routes[digest(key)] = host.Listener.Addr().String()
 	}
-	s := httptest.NewServer(handler)
+	s := httptest.NewTLSServer(handler)
 	defer s.Close()
 	for _, key := range []string{"", "inner", strings.Repeat("c", 64), one, two} {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		ws, res, err := websocket.Dial(ctx, "ws"+s.URL[4:]+"/v1/tunnel", &websocket.DialOptions{
+			HTTPClient: s.Client(),
 			HTTPHeader: http.Header{"Authorization": {"Bearer " + key}},
 		})
 		if key != one && key != two {
@@ -67,7 +73,7 @@ func TestTunnel(t *testing.T) {
 				return websocket.NetConn(ctx, ws, websocket.MessageBinary), nil
 			},
 		}}
-		req, _ := http.NewRequestWithContext(ctx, "GET", "https://fixture.invalid/check", nil)
+		req, _ := http.NewRequestWithContext(ctx, "GET", "https://fixture.invalid/v1/file?chat=c&job=j&ref=f", nil)
 		req.Header.Set("Authorization", "Bearer inner")
 		resp, err := client.Do(req)
 		if err != nil {
@@ -79,8 +85,8 @@ func TestTunnel(t *testing.T) {
 		client.CloseIdleConnections()
 		ws.CloseNow()
 		cancel()
-		if err != nil || string(b) != key {
-			t.Fatal("wrong host")
+		if err != nil || resp.StatusCode != 200 || !bytes.Equal(b, payload(key)) {
+			t.Fatal("wrong host or incomplete file", resp.StatusCode, len(b), err)
 		}
 	}
 }

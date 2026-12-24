@@ -263,6 +263,11 @@ func TestMobileDesktopRoundTrip(t *testing.T) {
 		call("thread/resume", object{"threadId": tid, "cwd": root, "excludeTurns": true})
 		call("thread/name/set", object{"threadId": tid, "name": "Desktop edit"})
 		call("turn/start", object{"threadId": tid, "input": input("second-on-desktop")})
+		// The desktop still owns the thread even though the turn has completed.
+		r := &run{job: &Job{Chat: id, Prompt: "not submitted"}, thread: tid, path: root, projectID: pid, desktop: d}
+		if err := session(ctx, s, r, fixtureServer(ctx, bundledCLI, home, srv.URL)); err != errWriterBusy || r.job.Turn != "" || calls.Load() != 2 {
+			t.Fatalf("expected a safe busy rejection before submitting a turn: %v, calls=%d", err, calls.Load())
+		}
 	})
 	s = boot()
 	if c := s.chat(id); c == nil || c.Title != "Desktop edit" || c.Mode != "parallel" || c.Thread != tid {

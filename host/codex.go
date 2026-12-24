@@ -46,7 +46,7 @@ type event struct {
 func input(text string) []object { return []object{{"type": "text", "text": text}} }
 
 func initializeParams(experimental bool) object {
-	params := object{"clientInfo": object{"name": "codex_mobile", "title": "Codex Mobile", "version": "1.16.0"}}
+	params := object{"clientInfo": object{"name": "codex_mobile", "title": "Codex Mobile", "version": "1.17.0"}}
 	if experimental {
 		params["capabilities"] = object{"experimentalApi": true}
 	}
@@ -76,6 +76,10 @@ func cliPath() string {
 	return "codex"
 }
 
+func writerConflict(thread, message string) bool {
+	return thread != "" && message == "thread "+thread+" already has an active writer"
+}
+
 // Each job owns its transport. Durable context lives in Codex's thread store.
 func codex(ctx context.Context, s *Store, r *run) error {
 	bin := cliPath()
@@ -84,8 +88,11 @@ func codex(ctx context.Context, s *Store, r *run) error {
 		if r.thread != "" {
 			var status string
 			e := r.desktop.history.QueryRowContext(ctx, "SELECT coalesce((SELECT status FROM thread_turns WHERE thread_id=? ORDER BY rollout_ordinal DESC LIMIT 1),'')", r.thread).Scan(&status)
-			if e != nil || status == "inProgress" {
-				return errors.New("桌面会话忙或无法确认状态，请稍后重试")
+			if e != nil {
+				return errors.New("无法确认桌面会话状态，请稍后重试")
+			}
+			if status == "inProgress" {
+				return errWriterBusy
 			}
 		}
 	}
@@ -137,6 +144,7 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 		return e
 	}
 	thread := r.thread
+	resuming := false
 	// Reapply the host policy on resume, including threads last used by the desktop.
 	mode, expected := "workspace-write", "workspaceWrite"
 	if s.fullAccess {
@@ -253,6 +261,11 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 				continue
 			}
 			if m.Error != nil {
+				// Only an explicit rejection of thread/resume is safe to retry.
+				// A turn/start error or lost reply may follow an accepted prompt.
+				if id == "2" && resuming && j.Turn == "" && writerConflict(r.thread, m.Error.Message) {
+					return errWriterBusy
+				}
 				return errors.New(m.Error.Message)
 			}
 			switch id {
@@ -274,9 +287,11 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 					if r.desktop != nil {
 						p["excludeTurns"] = true
 					}
+					resuming = true
 					e = send(2, "thread/resume", p)
 				}
 			case "2":
+				resuming = false
 				if m.Result.Sandbox.Type != expected || string(m.Result.ApprovalPolicy) != `"never"` {
 					return fmt.Errorf("Codex 未确认主机配置的任务权限 %s，未发送任务，请检查主机策略和版本", mode)
 				}

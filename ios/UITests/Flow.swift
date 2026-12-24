@@ -117,6 +117,13 @@ final class Flow: XCTestCase {
     let loaded = photos.matching(NSPredicate(format: "value == '缩略图已加载'"))
     XCTAssertTrue(loaded.element(boundBy: 1).waitForExistence(timeout: 8))
     capture("received-images")
+    let package = app.buttons["真机安装包"].firstMatch
+    XCTAssertTrue(package.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    package.tap()
+    XCTAssertTrue(app.navigationBars["Example.ipa"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["存储到文件"].firstMatch.exists)
+    capture("received-ipa")
+    app.buttons["完成"].firstMatch.tap()
     photos.element(boundBy: 1).tap()
     let save = app.buttons["保存到相册"].firstMatch
     XCTAssertTrue(save.waitForExistence(timeout: 8))
@@ -536,6 +543,19 @@ final class Flow: XCTestCase {
       XCTAssertTrue(app.navigationBars.staticTexts[title].waitForExistence(timeout: 5))
       XCTAssertTrue(app.staticTexts["Running " + title].waitForExistence(timeout: 5))
       if index == 0 {
+        let input = app.descendants(matching: .any)["composer"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap()
+        input.typeText("After desktop")
+        app.buttons["发送到任务队列"].tap()
+        let queue = app.buttons["waiting"]
+        XCTAssertTrue(queue.waitForExistence(timeout: 5))
+        queue.tap()
+        XCTAssertTrue(app.staticTexts["After desktop"].waitForExistence(timeout: 5))
+        app.buttons["取消排队"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["队列已清空"].waitForExistence(timeout: 5))
+        app.buttons["完成"].firstMatch.tap()
+        XCTAssertTrue(queue.waitForNonExistence(timeout: 5))
         app.navigationBars.buttons.firstMatch.tap()
       } else {
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.5))

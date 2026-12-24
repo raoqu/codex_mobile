@@ -58,13 +58,10 @@ struct Conversation: View {
       if archiving {
         ProgressView("正在归档…").font(.footnote).padding(.vertical, 6)
       }
-      if onDesktop || unavailable {
-        Label(
-          onDesktop ? "桌面端正在执行，完成后可继续" : "当前会话仅供查看",
-          systemImage: onDesktop ? "desktopcomputer" : "eye"
-        )
-        .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding()
-        .background(.bar)
+      if unavailable {
+        Label("当前会话仅供查看", systemImage: "eye")
+          .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding()
+          .background(.bar)
       } else {
         composer
       }
@@ -189,6 +186,9 @@ struct Conversation: View {
           VStack(alignment: .leading, spacing: 4) {
             Text(j.prompt).lineLimit(4)
             SentAttachments(job: j, files: j.attachments)
+            if (j.writerRetries ?? 0) > 0 {
+              Text("等待 Mac 释放会话，主机会自动重试。").font(.caption).foregroundStyle(.secondary)
+            }
             HStack(spacing: 6) {
               if pending {
                 ProgressView().controlSize(.small)
@@ -306,7 +306,13 @@ struct Conversation: View {
   }
   var composer: some View {
     VStack(spacing: 8) {
-      if let r = running {
+      if onDesktop {
+        Label("桌面端正在执行，发送后将排队", systemImage: "desktopcomputer")
+          .font(.footnote).foregroundStyle(.secondary)
+      } else if running == nil && (waiting.first?.writerRetries ?? 0) > 0 {
+        Label("等待 Mac 释放会话，可在队列中取消", systemImage: "clock")
+          .font(.footnote).foregroundStyle(.secondary)
+      } else if let r = running {
         HStack(spacing: 8) {
           ProgressView().controlSize(.small)
           Text(r.compact ? "压缩中" : (r.turn == nil ? "恢复会话中" : "执行中")).font(.caption.weight(.medium))
@@ -337,7 +343,10 @@ struct Conversation: View {
       HStack(alignment: .bottom, spacing: 6) {
         AttachmentPicker(files: $files, loading: $importing).disabled(sending)
           .onChange(of: files.map(\.id)) { _, _ in requestID = UUID().uuidString }
-        TextField(running == nil ? "发送任务…" : "排队或引导当前任务…", text: $draft, axis: .vertical).lineLimit(
+        TextField(
+          onDesktop ? "加入队列…" : running == nil ? "发送任务…" : "排队或引导当前任务…", text: $draft,
+          axis: .vertical
+        ).lineLimit(
           1...6
         ).accessibilityIdentifier("composer").focused($focused).disabled(isDraft && sending)
           .padding(.vertical, 9)
@@ -352,7 +361,7 @@ struct Conversation: View {
           Group {
             if sending {
               ProgressView().tint(Color.onIris)
-            } else if running == nil && waiting.isEmpty {
+            } else if !onDesktop && running == nil && waiting.isEmpty {
               Image(systemName: "arrow.up").font(.headline)
             } else {
               Text("排队").font(.subheadline.bold())
@@ -360,7 +369,7 @@ struct Conversation: View {
           }.foregroundStyle(canSend ? Color.onIris : Color.secondary).frame(
             minWidth: 38, minHeight: 38
           ).padding(
-            .horizontal, running == nil && waiting.isEmpty ? 0 : 8
+            .horizontal, !onDesktop && running == nil && waiting.isEmpty ? 0 : 8
           )
           .background(canSend ? Color.iris : Color.secondary.opacity(0.16), in: Capsule())
         }.disabled(!canSend).accessibilityLabel("发送到任务队列")

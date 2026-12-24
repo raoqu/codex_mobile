@@ -61,19 +61,21 @@ type Item struct {
 	Detail      string       `json:"detail,omitempty"`
 }
 type Job struct {
-	Attachments []Attachment `json:"attachments,omitempty"`
-	signature   string
-	ID          string `json:"id"`
-	Chat        string `json:"chat"`
-	StartsChat  bool   `json:"startsChat,omitempty"`
-	Prompt      string `json:"prompt"`
-	Status      string `json:"status"`
-	Compact     bool   `json:"compact"`
-	Created     int64  `json:"created"`
-	Turn        string `json:"turn,omitempty"`
-	Summary     string `json:"summary,omitempty"`
-	Error       string `json:"error,omitempty"`
-	Items       []Item `json:"items,omitempty"`
+	Attachments   []Attachment `json:"attachments,omitempty"`
+	WriterRetries int          `json:"writerRetries,omitempty"`
+	retryAt       time.Time
+	signature     string
+	ID            string `json:"id"`
+	Chat          string `json:"chat"`
+	StartsChat    bool   `json:"startsChat,omitempty"`
+	Prompt        string `json:"prompt"`
+	Status        string `json:"status"`
+	Compact       bool   `json:"compact"`
+	Created       int64  `json:"created"`
+	Turn          string `json:"turn,omitempty"`
+	Summary       string `json:"summary,omitempty"`
+	Error         string `json:"error,omitempty"`
+	Items         []Item `json:"items,omitempty"`
 }
 
 func (j *Job) waiting() bool { return j.Status == "queued" || j.Status == "steering" }
@@ -244,7 +246,7 @@ func (s *Store) add(group, name, path string) error {
 	return s.save()
 }
 func conflict(p *Project, a, b *Chat) bool {
-	if a.ID == b.ID {
+	if a.ID == b.ID || a.Thread != "" && a.Thread == b.Thread {
 		return true
 	}
 	if a.Project != b.Project {
@@ -278,7 +280,7 @@ func (s *Store) schedule() {
 			blocked = append(blocked, c)
 			continue
 		}
-		busy := slices.ContainsFunc(blocked, func(b *Chat) bool { return conflict(p, c, b) })
+		busy := time.Now().Before(j.retryAt) || slices.ContainsFunc(blocked, func(b *Chat) bool { return conflict(p, c, b) })
 		for _, other := range s.Chats {
 			if other.Busy && !other.Hidden && conflict(p, c, other) {
 				busy = true
@@ -296,6 +298,7 @@ func (s *Store) schedule() {
 			continue
 		}
 		j.Status = "running"
+		j.retryAt = time.Time{}
 		r := &run{job: j, path: p.Path, thread: c.Thread, commands: make(chan control), done: make(chan struct{})}
 		if c.Desktop || p.linked() {
 			r.desktop = s.desktop
@@ -315,7 +318,21 @@ func (s *Store) work(r *run) {
 	s.Lock()
 	defer s.Unlock()
 	j := r.job
-	if e != nil {
+	if e == errWriterBusy && r.thread != "" && j.Turn == "" && ctx.Err() == nil && j.WriterRetries >= 0 && j.WriterRetries < len(writerDelays) {
+		// Release the worker and keep this input in its original queue slot.
+		// The next attempt must pass all scheduling and desktop checks again.
+		delay := writerDelays[j.WriterRetries]
+		j.WriterRetries++
+		j.Status = "queued"
+		j.retryAt = time.Now().Add(delay)
+		time.AfterFunc(delay, func() {
+			s.Lock()
+			defer s.Unlock()
+			if j.Status == "queued" {
+				s.schedule()
+			}
+		})
+	} else if e != nil {
 		j.Status = "failed"
 		j.Error = e.Error()
 		if errors.Is(e, errStopped) || ctx.Err() != nil {
@@ -354,6 +371,11 @@ func (s *Store) work(r *run) {
 }
 
 var errStopped = errors.New("已停止")
+var errWriterBusy = errors.New("其他窗口仍占用这个会话，本条消息尚未发送。请关闭 Mac 上的该会话后重发，或点项目旁的「+」并行开启新会话。")
+var writerDelays = [...]time.Duration{
+	2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second,
+	30 * time.Second, 30 * time.Second, 30 * time.Second,
+}
 var invalid = errors.New("操作无效或任务状态已变化")
 
 func validJobID(id string) bool {
@@ -430,7 +452,7 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 			if c.ReadOnly || project == nil || project.ReadOnly || project.Hidden || (c.Desktop || project.linked()) && (s.desktop == nil || s.syncIssue != "") {
 				return "", errors.New("桌面会话当前仅供查看")
 			}
-			if c.Desktop && c.Busy && s.active[c.ID] == nil {
+			if a.Op == "compact" && c.Desktop && c.Busy && s.active[c.ID] == nil {
 				return "", errors.New("桌面端正在执行，请等待本轮结束")
 			}
 			if a.Op == "compact" {

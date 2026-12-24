@@ -114,8 +114,11 @@ func TestDesktopSync(t *testing.T) {
 	if len(page.Jobs) != 1 || page.Jobs[0].Summary != "edited" || s.chat("mac-a").Title != "Renamed" || !s.chat("mac-a").Busy {
 		t.Fatal("refresh failed")
 	}
-	if _, e = s.act(ctx, Action{Op: "enqueue", Chat: "mac-a", Text: "x"}); e == nil {
-		t.Fatal("busy thread accepted")
+	if _, e = s.act(ctx, Action{Op: "enqueue", Chat: "mac-a", Text: "x"}); e != nil || len(s.active) != 0 || len(s.Jobs) != 1 || !s.Jobs[0].waiting() {
+		t.Fatal("desktop turn should allow queuing only", e)
+	}
+	if _, e = s.act(ctx, Action{Op: "compact", Chat: "mac-a"}); e == nil {
+		t.Fatal("busy desktop thread accepted compaction")
 	}
 	if _, e = s.act(ctx, Action{Op: "enqueue", Chat: "mac-other", Text: "x"}); e == nil {
 		t.Fatal("projectless thread accepted")
@@ -249,7 +252,19 @@ func TestPromoteActiveMobileChat(t *testing.T) {
 		t.Fatal("queue not retained", err)
 	}
 	delete(s.active, "phone")
-	if _, err := s.act(ctx, Action{Op: "enqueue", Chat: "phone", Text: "conflict"}); err == nil {
-		t.Fatal("desktop execution was not protected")
+	j.Status = "completed"
+	if _, err := s.act(ctx, Action{Op: "enqueue", Chat: "phone", Text: "after desktop"}); err != nil || len(s.active) != 0 || !s.Jobs[2].waiting() {
+		t.Fatal("desktop execution was not protected", err)
+	}
+	var order []string
+	s.execute = func(_ context.Context, _ *Store, r *run) error {
+		order = append(order, r.job.Prompt)
+		return nil
+	}
+	s.started = true
+	s.merge(catalog{projects: []*Project{{ID: "mac-p", Desktop: true}}, chats: []*Chat{{ID: "mac-t", Thread: "t", Project: "mac-p", Desktop: true}}})
+	s.workers.Wait()
+	if strings.Join(order, ",") != "follow up,after desktop" {
+		t.Fatal("queue did not resume after desktop became idle", order)
 	}
 }
