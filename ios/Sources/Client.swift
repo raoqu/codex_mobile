@@ -8,6 +8,7 @@ struct Pair: Codable, Identifiable, Equatable {
   var relay: String?
   var id: String { pin }
   var groupFilterKey: String { "groupFilter." + pin }
+  var favoritesKey: String { "favoriteProjects." + pin }
   var label: String {
     if let name, !name.isEmpty { return name }
     return URL(string: url)?.host ?? url
@@ -326,6 +327,7 @@ final class Client: ObservableObject {
     try Vault.replace(list)
     for host in hosts where !list.contains(where: { $0.pin == host.pin }) {
       UserDefaults.standard.removeObject(forKey: host.groupFilterKey)
+      UserDefaults.standard.removeObject(forKey: host.favoritesKey)
       UserDefaults.standard.removeObject(forKey: ShareDestination.preference(for: host.pin))
       UserDefaults.standard.removeObject(forKey: CompletionHistory.key(host.pin))
       UserDefaults.standard.removeObject(forKey: ShareDestination.recent(for: host.pin))

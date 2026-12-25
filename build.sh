@@ -37,7 +37,7 @@ done
 cp docs/DEPLOY.md .env.example scripts/release.pub scripts/qr.swift "$stage/"
 echo "$revision" > "$stage/COMMIT"
 cat > "$stage/RELEASE" <<META
-Codex Mobile 1.41 ($revision)
+Codex Mobile 1.42 ($revision)
 macOS arm64, iOS arm64, iOS Simulator arm64, Linux amd64/arm64
 Apple SHA1 F819C0842C0FAC385565783C2CE60FB902D8F241
 Release public key SHA256 $(shasum -a 256 scripts/release.pub | awk '{print $1}')

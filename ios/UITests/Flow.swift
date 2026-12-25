@@ -482,6 +482,67 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testProjectFavorites() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    let picker = app.buttons["项目组筛选"]
+    let local = app.buttons["codex-mobile 项目菜单"]
+    let desktop = app.buttons["Desktop example 项目菜单"]
+    let star = app.buttons["收藏 codex-mobile"]
+    let unstar = app.buttons["取消收藏 codex-mobile"]
+    XCTAssertTrue(star.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    XCTAssertLessThan(app.buttons["新建会话"].firstMatch.frame.midX, star.frame.midX)
+    XCTAssertLessThan(star.frame.midX, local.frame.midX)
+    XCTAssertEqual(star.frame.midY, local.frame.midY, accuracy: 1)
+    star.tap()
+    XCTAssertTrue(unstar.waitForExistence(timeout: 4))
+    app.buttons["收藏 Desktop example"].tap()
+    let removeDesktop = app.buttons["取消收藏 Desktop example"]
+    XCTAssertTrue(removeDesktop.waitForExistence(timeout: 4))
+    capture("project-stars")
+
+    picker.tap()
+    let favorites = app.buttons["收藏"].firstMatch
+    XCTAssertTrue(favorites.waitForExistence(timeout: 4))
+    XCTAssertLessThan(favorites.frame.midY, app.buttons["全部"].firstMatch.frame.midY)
+    capture("favorites-menu")
+    favorites.tap()
+    XCTAssertEqual(picker.value as? String, "收藏")
+    XCTAssertFalse(app.staticTexts["UI 验证"].exists)
+    XCTAssertFalse(app.staticTexts["Codex 项目"].exists)
+    XCTAssertEqual(local.value as? String, "UI 验证")
+    XCTAssertEqual(desktop.value as? String, "Codex 项目")
+    capture("favorites-list")
+
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(removeDesktop.waitForExistence(timeout: 10))
+    XCTAssertTrue(unstar.exists)
+    XCTAssertEqual(picker.value as? String, "收藏")
+
+    removeDesktop.tap()
+    XCTAssertTrue(desktop.waitForNonExistence(timeout: 4))
+    XCTAssertTrue(local.exists)
+    app.buttons["展开搜索"].tap()
+    let field = app.textFields["搜索项目或会话"]
+    XCTAssertTrue(field.waitForExistence(timeout: 4))
+    field.typeText("conversation")
+    XCTAssertTrue(local.waitForNonExistence(timeout: 4))
+    XCTAssertFalse(desktop.exists)
+    app.buttons["收起搜索"].tap()
+    XCTAssertTrue(unstar.wait(for: \.isHittable, toEqual: true, timeout: 4))
+    unstar.tap()
+    XCTAssertTrue(app.staticTexts["暂无收藏项目"].waitForExistence(timeout: 4))
+    XCTAssertEqual(picker.value as? String, "收藏")
+    capture("favorites-empty")
+    picker.tap()
+    app.buttons["全部"].firstMatch.tap()
+    XCTAssertTrue(star.waitForExistence(timeout: 4))
+    XCTAssertTrue(app.buttons["收藏 Desktop example"].exists)
+  }
+
+  @MainActor
   func testGroupOrder() throws {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -524,6 +585,7 @@ final class Flow: XCTestCase {
     let all = app.buttons["全部"].firstMatch
     let first = app.buttons["Codex 项目"].firstMatch
     XCTAssertTrue(first.waitForExistence(timeout: 4))
+    XCTAssertLessThan(app.buttons["收藏"].firstMatch.frame.midY, all.frame.midY)
     XCTAssertLessThan(all.frame.midY, first.frame.midY)
     XCTAssertLessThan(first.frame.midY, app.buttons["UI 验证"].firstMatch.frame.midY)
     capture("group-order")
@@ -610,6 +672,9 @@ final class Flow: XCTestCase {
     group.tap()
     app.buttons["UI 验证"].firstMatch.tap()
     XCTAssertEqual(group.value as? String, "UI 验证")
+    app.buttons["收藏 codex-mobile"].tap()
+    let unstar = app.buttons["取消收藏 codex-mobile"]
+    XCTAssertTrue(unstar.waitForExistence(timeout: 4))
     let settings = app.buttons["连接设置"]
     settings.tap()
     XCTAssertTrue(app.buttons["连接 Studio"].waitForExistence(timeout: 5))
@@ -618,6 +683,7 @@ final class Flow: XCTestCase {
     app.buttons["连接 Notebook"].tap()
     XCTAssertTrue(second.waitForExistence(timeout: 8))
     XCTAssertFalse(first.exists)
+    XCTAssertTrue(app.buttons["收藏 sample"].exists)
     XCTAssertEqual(group.value as? String, "全部")
     XCTAssertEqual(settings.value as? String, "Notebook 中继已连接")
     group.tap()
@@ -674,6 +740,8 @@ final class Flow: XCTestCase {
     app.buttons["连接 Studio"].tap()
     XCTAssertTrue(first.waitForExistence(timeout: 8))
     XCTAssertFalse(second.exists)
+    XCTAssertTrue(unstar.wait(for: \.isHittable, toEqual: true, timeout: 4))
+    unstar.tap()
     XCTAssertEqual(group.value as? String, "UI 验证")
     XCTAssertFalse(app.buttons["Desktop example"].exists)
     group.tap()

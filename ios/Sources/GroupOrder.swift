@@ -1,5 +1,30 @@
 import SwiftUI
 
+// The host requires nonempty group names. Keep existing names in AppStorage,
+// reserve the empty string for favorites and use nil for all projects.
+enum GroupFilter: RawRepresentable, Hashable {
+  case favorites
+  case group(String)
+
+  init(rawValue: String) {
+    self = rawValue.isEmpty ? .favorites : .group(rawValue)
+  }
+
+  var rawValue: String {
+    switch self {
+    case .favorites: ""
+    case .group(let name): name
+    }
+  }
+
+  var title: String {
+    switch self {
+    case .favorites: "收藏"
+    case .group(let name): name == "全部" || name == "收藏" ? "\(name)（项目组）" : name
+    }
+  }
+}
+
 struct GroupOrder {
   let all: [String]
   let visible: [String]

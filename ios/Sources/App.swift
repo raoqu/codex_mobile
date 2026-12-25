@@ -102,13 +102,18 @@ private struct Workspaces: View {
 private struct Workspace: View {
   @Binding var selection: WorkspaceSelection
   @EnvironmentObject var client: Client
-  @AppStorage private var selectedGroup: String?
+  @AppStorage private var selectedGroup: GroupFilter?
+  @State private var favorites: Set<String>
+  private let favoritesKey: String
   @State private var preferredGroups: [String]
   private let orderKey: String
 
   init(host: Pair, selection: Binding<WorkspaceSelection>) {
     _selection = selection
     _selectedGroup = AppStorage(host.groupFilterKey)
+    favoritesKey = host.favoritesKey
+    _favorites = State(
+      initialValue: Set(UserDefaults.standard.stringArray(forKey: favoritesKey) ?? []))
     orderKey = "groupOrder.\(host.pin)"
     _preferredGroups = State(
       initialValue: UserDefaults.standard.stringArray(forKey: orderKey) ?? [])
@@ -120,13 +125,23 @@ private struct Workspace: View {
       preferred: preferredGroups)
     // Only a successful catalog sync can confirm that a group was removed.
     let syncedGroups = client.online && client.data.syncIssue == nil ? order.all : nil
-    WorkspaceTabs(selection: $selection, selectedGroup: $selectedGroup, order: order) { names in
+    WorkspaceTabs(
+      selection: $selection, selectedGroup: $selectedGroup, favorites: favorites,
+      toggleFavorite: toggleFavorite, order: order
+    ) { names in
       preferredGroups = names
       UserDefaults.standard.set(names, forKey: orderKey)
     }
     .onChange(of: syncedGroups, initial: true) { _, names in
-      if let names, let selectedGroup, !names.contains(selectedGroup) { self.selectedGroup = nil }
+      if let names, case .group(let name) = selectedGroup, !names.contains(name) {
+        selectedGroup = nil
+      }
     }
+  }
+
+  private func toggleFavorite(_ id: String) {
+    if favorites.remove(id) == nil { favorites.insert(id) }
+    UserDefaults.standard.set(Array(favorites), forKey: favoritesKey)
   }
 }
 
@@ -143,7 +158,10 @@ private struct WorkspaceTabs: View {
   @State private var collapsed = Set<String>()
   @State private var showAll = Set<String>()
   @State private var title = ""
-  @Binding var selectedGroup: String?
+  @Binding var selectedGroup: GroupFilter?
+  let favorites: Set<String>
+  let toggleFavorite: (String) -> Void
+  private var showingFavorites: Bool { selectedGroup == .favorites }
   @State private var searchExpanded = false
   @State private var filter = ""
   @FocusState private var searching: Bool
@@ -308,10 +326,19 @@ private struct WorkspaceTabs: View {
   private var projectRows: [ProjectRow] {
     let chats = Dictionary(grouping: client.data.chats, by: \.project)
     let projects = Dictionary(grouping: client.data.projects, by: \.group)
+    let sections: [[Project]]
+    switch selectedGroup {
+    case .favorites:
+      sections = [groups.flatMap { projects[$0] ?? [] }.filter { favorites.contains($0.id) }]
+    case .group(let name):
+      sections = [projects[name] ?? []]
+    case nil:
+      sections = groups.compactMap { projects[$0] }
+    }
     var rows = [ProjectRow]()
-    for group in groups where selectedGroup == nil || selectedGroup == group {
+    for section in sections {
       var visible = [(Project, [Chat])]()
-      for project in projects[group] ?? [] {
+      for project in section {
         let all = chats[project.id] ?? []
         if filter.isEmpty || project.name.localizedCaseInsensitiveContains(filter) {
           visible.append((project, all))
@@ -329,33 +356,32 @@ private struct WorkspaceTabs: View {
     return rows
   }
 
-  private func groupLabel(_ name: String?) -> String {
-    guard let name else { return "全部" }
-    return name == "全部" ? "全部（项目组）" : name
-  }
+  private var groupLabel: String { selectedGroup?.title ?? "全部" }
 
   private var groupFilter: some View {
     Menu {
       Picker("项目组", selection: $selectedGroup) {
-        Text("全部").tag(nil as String?)
-        if let selectedGroup, !groups.contains(selectedGroup) {
-          Text(groupLabel(selectedGroup)).tag(Optional(selectedGroup)).disabled(true)
+        Label("收藏", systemImage: "star.fill").tag(Optional(GroupFilter.favorites))
+        Text("全部").tag(nil as GroupFilter?)
+        if case .group(let name) = selectedGroup, !groups.contains(name) {
+          Text(groupLabel).tag(selectedGroup).disabled(true)
         }
         ForEach(groups, id: \.self) { name in
-          Text(groupLabel(name)).tag(Optional(name))
+          Text(GroupFilter.group(name).title).tag(Optional(GroupFilter.group(name)))
         }
       }
     } label: {
       HStack(spacing: 7) {
-        Image(systemName: "square.stack.3d.up").foregroundStyle(Color.iris)
-        Text(groupLabel(selectedGroup)).fontWeight(.medium).lineLimit(1)
+        Image(systemName: showingFavorites ? "star.fill" : "square.stack.3d.up")
+          .foregroundStyle(Color.iris)
+        Text(groupLabel).fontWeight(.medium).lineLimit(1)
         Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
       }
       .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
       .contentShape(Rectangle())
     }
     .menuOrder(.fixed)
-    .buttonStyle(.plain).accessibilityLabel("项目组筛选").accessibilityValue(groupLabel(selectedGroup))
+    .buttonStyle(.plain).accessibilityLabel("项目组筛选").accessibilityValue(groupLabel)
     .id(groups)
   }
 
@@ -441,8 +467,10 @@ private struct WorkspaceTabs: View {
             if let count = row.groupCount {
               let group = row.project.group
               HStack(spacing: 6) {
-                Image(systemName: group == "置顶项目" ? "pin.fill" : "square.stack.3d.up")
-                Text(group)
+                Image(
+                  systemName: showingFavorites
+                    ? "star.fill" : group == "置顶项目" ? "pin.fill" : "square.stack.3d.up")
+                Text(showingFavorites ? groupLabel : group)
                 Text("\(count)").foregroundStyle(.tertiary)
               }.font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 7)
             }
@@ -458,6 +486,9 @@ private struct WorkspaceTabs: View {
           }
         } else if rows.isEmpty && !filter.isEmpty {
           ContentUnavailableView.search(text: filter)
+        } else if rows.isEmpty && showingFavorites {
+          ContentUnavailableView(
+            "暂无收藏项目", systemImage: "star", description: Text("切换到「全部」，点项目右侧的星标即可收藏。"))
         } else if rows.isEmpty {
           ContentUnavailableView("该项目组暂无项目", systemImage: "folder")
         }
@@ -509,6 +540,7 @@ private struct WorkspaceTabs: View {
   }
 
   func block(_ p: Project, chats: [Chat]) -> some View {
+    let favorite = favorites.contains(p.id)
     let open = !chats.isEmpty && (!collapsed.contains(p.id) || !filter.isEmpty)
     let full = showAll.contains(p.id) || !filter.isEmpty
     let visible = full ? chats : Array(chats.prefix(3))
@@ -540,6 +572,13 @@ private struct WorkspaceTabs: View {
               Rectangle())
           }.accessibilityLabel("新建会话").accessibilityIdentifier("new-chat-\(p.id)")
         }
+        Button {
+          toggleFavorite(p.id)
+        } label: {
+          Image(systemName: favorite ? "star.fill" : "star").font(.headline)
+            .foregroundStyle(favorite ? Color.orange : Color.secondary)
+            .frame(width: 44, height: 46).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(favorite ? "取消收藏 \(p.name)" : "收藏 \(p.name)")
         projectMenu(p)
       }.padding(.leading, 14).padding(.trailing, 2)
       if open {
