@@ -123,6 +123,7 @@ struct PromptText: View {
 struct Prose: View {
   let job: Job
   let text: String
+  var streaming = false
   @State private var selected: ChatFile?
 
   private struct LinkLabel {
@@ -194,7 +195,7 @@ struct Prose: View {
   }
 
   var body: some View {
-    let blocks = MessageBlock.parse(text)
+    let blocks = MessageBlock.parse(text, streaming: streaming)
     VStack(alignment: .leading, spacing: 12) {
       ForEach(blocks.indices, id: \.self) { i in
         let block = blocks[i]
@@ -227,6 +228,11 @@ struct Prose: View {
 
   @ViewBuilder private func content(_ content: MessageBlock.Content) -> some View {
     switch content {
+    case .browserActivity(let title):
+      Label(title.map { "浏览器 · " + $0 } ?? "浏览器", systemImage: "safari")
+        .font(.subheadline).foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+        .textSelection(.enabled)
     case .paragraph(let value):
       inline(value)
     case .heading(let level, let value):

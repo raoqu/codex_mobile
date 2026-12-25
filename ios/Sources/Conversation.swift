@@ -595,7 +595,11 @@ struct Output: View {
   @State private var open = false
   var body: some View {
     switch item.kind {
-    case "message": Prose(job: job, text: item.text)
+    case "message":
+      Prose(
+        job: job, text: item.text,
+        streaming: (job.status == "running" || job.status == "desktop")
+          && item.id == job.items?.last?.id)
     case "image":
       if !item.text.isEmpty { Prose(job: job, text: item.text) }
       SentAttachments(job: job, files: item.attachments, compact: false)

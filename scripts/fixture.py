@@ -104,6 +104,11 @@ for line in sys.stdin:
                 threadId=thread, turnId="round", itemId="ask", questions=[
                     dict(id="note", question="请补充说明。" + "下面是待核对的内容。" * 16, options=None)]))
             threading.Thread(target=stream_progress, daemon=True).start()
+        elif params["input"][0].get("text") == "Browser example":
+            event("item/agentMessage/delta", itemId="browser", delta='::browser-complete{title="Detected')
+            threading.Timer(3, lambda: event("item/agentMessage/delta", itemId="browser",
+                                             delta=' workspace startup failure"}')).start()
+            threading.Timer(6, finish).start()
         elif params["input"][0].get("text") == "Tool batch":
             for i in range(2):
                 event("item/completed", item=dict(id=f"search-{i}", type="mcpToolCall",

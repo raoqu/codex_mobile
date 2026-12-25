@@ -64,6 +64,36 @@ precondition(String(literal.characters) == "[原文](示例 文件.txt)" && lite
 precondition(code == "## 代码\n[原文](示例 文件.txt)")
 print("Markdown 标题、表格、列表、代码与附件检查通过")
 
+let browser = #"::browser-complete{title="Detected workspace startup failure"}"#
+let quoted = #"::browser-complete{ title = "已检查 \"示例\" 和 [链接](https://example.org)" }"#
+guard
+  case .browserActivity("Detected workspace startup failure") = MessageBlock.parse(browser)[0]
+    .content,
+  case .browserActivity(#"已检查 "示例" 和 [链接](https://example.org)"#) =
+    MessageBlock.parse("\r\n  " + quoted + "\r\n")[0].content
+else { fatalError("浏览器标题应按原文显示") }
+for length in 2..<browser.count {
+  let delta = String(browser.prefix(length))
+  guard case .browserActivity(nil) = MessageBlock.parse(delta, streaming: true)[0].content
+  else { fatalError("分段接收时不应显示浏览器标记") }
+}
+for example in [
+  "说明 " + browser, browser + " 示例", browser + "\n正文", "    " + browser + "\n",
+  "`" + browser + "`", "```\n" + browser + "\n```",
+  #"::browser-complete{title=" "}"#, #"::browser-complete{title="A" extra="B"}"#,
+  #"::browser-complete{title="invalid\q"}"#, #"::other{title="示例"}"#,
+] {
+  for streaming in [true, false] {
+    if case .browserActivity = MessageBlock.parse(example, streaming: streaming)[0].content {
+      fatalError("错误识别浏览器标记 " + example)
+    }
+  }
+}
+guard case .paragraph(let incomplete) = MessageBlock.parse(String(browser.dropLast()))[0].content
+else { fatalError("已结束消息中不完整的标记应保留原文") }
+precondition(String(incomplete.characters) == browser.dropLast())
+print("浏览器活动标题、流式片段与代码示例检查通过")
+
 let fileName = "译本 [1] #20% (新)_a_b_.pdf"
 let path = "/tmp/资料/" + fileName
 let citation = #":codex-file-citation{path="\#(path)" purpose="output"}"#

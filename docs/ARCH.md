@@ -64,6 +64,8 @@ History.swift 在主应用内存中按最近访问顺序保留当前主机的 30
 
 助手的实时输出、总结、历史和回放共用 MessageFiles.swift 中的 Prose。MessageMarkdown.swift 用 Foundation 的 Markdown 解析器读取段落、分级标题、列表、引用、分隔线、代码块和表格。按 presentationIntent 聚合同一段或单元格内的行内格式，保留换行和链接。表格按原行列位置排版，空单元格不挤占后续内容，窄屏可横向滚动。代码块按原文显示，代码中的示例链接不触发预览。文件按钮、图片和本地链接仍由原有的 ChatFile 和 FileViewer 处理。主机保存和传输的消息原文不变。
 
+MessageBlock 在 Markdown 解析前识别独占一条助手消息的 `::browser-complete{title="…"}`。Prose 用浏览器图标和「浏览器 · 标题」展示活动，标题按纯文本显示，支持转义引号。执行中最后一条消息的标记尚未传完时先显示「浏览器」。代码示例、夹在正文中的标记和已结束消息中的残缺标记沿用普通 Markdown 渲染。
+
 InlineSyntax.swift 按 Foundation 的 Markdown 源位置匹配普通文本中的 `:codex-file-citation{path="…" purpose="output"}`，把文件名和编码后的路径交给同一套链接渲染。独立引用显示文件按钮，句中和表格里的引用保留原位置。跳过代码、已有链接和图片。对 `\(…\)`、`$…$` 和形如 `(W_i=1)` 的简单等式，只在可用 Unicode 表示时转换上下标，不解析完整 TeX。
 
 桌面历史提问、引导和回放共用 PromptText。仅在完整匹配文件列表、路径与文件名一致且有请求正文时折叠桌面的 `# Files mentioned by the user:` 和 `## My request:` 包装。每条文件记录后可有一行 `Image attachment: true`。当同一条消息的图片附件数与标记数一致时，仅显示缩略图，省去重复的图片文件名。数量不符时保留文件名标签，普通文件始终保留标签，可长按复制路径。正文中的同名标记、普通消息和未识别的模板原样显示。此处理只影响 iOS 显示，不改动历史、模型输入或文件访问权限。

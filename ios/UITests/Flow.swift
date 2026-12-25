@@ -872,6 +872,30 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testBrowserActivity() throws {
+    let app = openExample("Browser example")
+    let title = app.staticTexts["浏览器 · Detected workspace startup failure"].firstMatch
+    let raw = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '::browser-complete'"))
+    XCTAssertTrue(app.staticTexts["浏览器"].waitForExistence(timeout: 5))
+    XCTAssertFalse(raw.firstMatch.exists)
+    XCTAssertTrue(title.waitForExistence(timeout: 6))
+    XCTAssertTrue(app.staticTexts["Fixture complete"].waitForExistence(timeout: 8))
+    XCTAssertFalse(title.exists)
+    app.buttons["全过程"].tap()
+    XCTAssertTrue(title.wait(for: \.isHittable, toEqual: true, timeout: 4))
+    XCTAssertFalse(raw.firstMatch.exists)
+    XCTAssertLessThanOrEqual(title.frame.maxX, app.frame.maxX)
+    capture("browser-activity")
+    app.buttons["仅总结"].tap()
+    app.buttons["回放缓存"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["重播"].waitForExistence(timeout: 10))
+    XCTAssertTrue(title.isHittable)
+    XCTAssertFalse(raw.firstMatch.exists)
+    app.navigationBars["回放缓存"].buttons["完成"].tap()
+    archiveExample(app)
+  }
+
+  @MainActor
   func testToolGroups() throws {
     let app = openExample("Tool batch")
     XCTAssertTrue(app.staticTexts["Fixture complete"].waitForExistence(timeout: 8))

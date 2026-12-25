@@ -2,6 +2,7 @@ import Foundation
 
 struct MessageBlock {
   enum Content {
+    case browserActivity(String?)
     case paragraph(AttributedString)
     case heading(Int, AttributedString)
     case code(String)
@@ -30,7 +31,29 @@ struct MessageBlock {
   var listDepth = 0
   var marker: String?
 
-  static func parse(_ text: String) -> [MessageBlock] {
+  // This directive occupies a whole assistant message. Read it before Markdown
+  // can consume escapes or turn a title into a link, image or file preview.
+  private static func browserActivity(_ text: String, streaming: Bool) -> Content? {
+    guard let line = text.drop(while: \.isNewline).wholeMatch(of: #/ {0,3}(::[^\r\n]*)\s*/#)?.1
+    else { return nil }
+    if let match = line.wholeMatch(of: #/::browser-complete\{\h*title\h*=\h*("[^\r\n]*")\h*\}\h*/#),
+      let value = try? JSONDecoder().decode(String.self, from: Data(match.1.utf8))
+    {
+      let title = value.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !title.isEmpty { return .browserActivity(title) }
+    }
+    // A delta can end inside the directive. Only the active tail may be partial.
+    let prefix = #"::browser-complete{title=""#
+    if streaming, prefix.hasPrefix(line) || (line.hasPrefix(prefix) && !line.contains("}")) {
+      return .browserActivity(nil)
+    }
+    return nil
+  }
+
+  static func parse(_ text: String, streaming: Bool = false) -> [MessageBlock] {
+    if let activity = browserActivity(text, streaming: streaming) {
+      return [MessageBlock(content: activity)]
+    }
     guard let value = try? AttributedString(markdown: source(InlineSyntax.normalize(text))),
       !value.characters.isEmpty
     else {
