@@ -11,7 +11,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.35、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.36、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.36（iOS 构建号 41）为会话被占用且主机明确提示尚未发送的消息增加「重试」。使用下文的 `./deploy.sh ios` 单独更新手机，沿用现有主机、配对和中继。重新打开已有会话也能重试。带附件的消息需要主机仍能提供原件，会产生重新下载和上传的流量。
+
+`./dev.sh check` 的 TestWriterConflict 和 scripts/history-check.swift 覆盖自动重试、手动重试条件、去重和送达不明确的情况。模拟器 testRetryUnsent 使用本地替身模拟恢复会话时被拒绝，验证排队、重开会话、原文重发、草稿保留和重复消息消除。
 
 1.35（iOS 构建号 40）将自动归档改为每台 Mac 一条统一规则。更新 Mac 主机和 iOS，沿用配对和中继。队列清空后按下文部署，复核签名、固定启动路径、提交和 TLS 探测。仅升级手机时会提示升级主机，旧手机无法更改全局规则。
 

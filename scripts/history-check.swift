@@ -1,6 +1,39 @@
 // Run together with History.swift and ReplyPrompt.swift, using only synthetic data.
 import Foundation
 
+func testRetryUnsent() {
+  func failed(
+    id: String = "original", status: String = "failed", compact: Bool = false,
+    turn: String? = nil, retries: Int? = 7,
+    error: String = "其他窗口仍占用这个会话，本条消息尚未发送。请关闭 Mac 上的该会话后重发。"
+  ) -> Job {
+    Job(
+      id: id, chat: "chat", prompt: "两行\n原文", status: status, compact: compact, created: 0,
+      turn: turn, error: error, writerRetries: retries, attachments: nil)
+  }
+  let first = failed()
+  let key = first.retryID!
+  precondition(key != first.id && key == failed().retryID && key.utf8.count <= 128)
+  for status in ["interrupted", "queued", "running", "completed", "canceled"] {
+    precondition(failed(status: status).retryID == nil)
+  }
+  precondition(failed(compact: true).retryID == nil && failed(turn: "started").retryID == nil)
+  precondition(failed(retries: nil).retryID == nil)
+  precondition(failed(error: "Codex 在 90 秒内未确认任务。消息可能已送达，请先核对会话，避免重复执行。").retryID == nil)
+  precondition(failed(error: "当时有其他窗口占用此会话。请先核对历史。").retryID == nil)
+  let second = failed(id: key)
+  precondition(second.retryID != nil && second.retryID != key)
+  precondition([first, failed(id: key, status: "queued")].transcriptTurns.isEmpty)
+  precondition([first, second].transcriptTurns == [second])
+  let latest = failed(id: second.retryID!, status: "completed")
+  precondition([first, second, latest].transcriptTurns == [latest])
+  let unrelated = failed(id: "other")
+  precondition([first, unrelated].transcriptTurns == [first, unrelated])
+}
+
+testRetryUnsent()
+print("会话占用重试、重复提交与不确定送达状态检查通过")
+
 func testAutoArchive() throws {
   let frame = #"""
     {"selected":"","projects":[],"chats":[],"indexVersion":"catalog",

@@ -614,6 +614,33 @@ final class Client: ObservableObject {
       files: [], answers: answers)
   }
 
+  func retry(_ job: Job) async throws {
+    guard let key = job.retryID, let origin = session else { return }
+    let attachments = job.attachments ?? []
+    var files: [DraftFile] = []
+    if !attachments.isEmpty {
+      files = try await DraftFile.batch(Array(attachments.enumerated())) { index, attachment in
+        guard origin === session, data.selected == job.chat else { throw CancellationError() }
+        guard let file = ChatFile(job: job, attachment: attachment, index: index) else {
+          throw Failure("无法找回原附件「\(attachment.name)」，消息未重发。")
+        }
+        let original = try await receive(file, preview: false)
+        return try await Task.detached {
+          let data = try Data(contentsOf: original.url)
+          guard data.count == attachment.size, data.count <= DraftFile.maximumSize else {
+            throw Failure("原附件「\(attachment.name)」不完整，消息未重发。")
+          }
+          return DraftFile(
+            name: attachment.name, data: data, thumbnail: nil, isModelImage: attachment.image)
+        }.value
+      }
+    }
+    guard origin === session, data.selected == job.chat, online, !replaying,
+      data.jobs.contains(job), !data.order.contains(key)
+    else { throw CancellationError() }
+    try await perform("enqueue", chat: job.chat, text: job.prompt, id: key, files: files)
+  }
+
   func setAutoArchive(enabled: Bool, keep: Int) async throws {
     _ = try await post(
       ["op": "autoArchive"], files: [],

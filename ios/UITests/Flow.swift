@@ -953,6 +953,35 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testRetryUnsent() throws {
+    let app = openExample("Retry setup")
+    XCTAssertTrue(app.staticTexts["等待下一条消息"].waitForExistence(timeout: 8))
+    let input = app.descendants(matching: .any)["composer"].firstMatch
+    input.tap()
+    input.typeText("Retry original")
+    app.buttons["发送到任务队列"].tap()
+    let retry = app.buttons["重试"]
+    XCTAssertTrue(app.buttons["waiting"].waitForExistence(timeout: 5))
+    XCTAssertFalse(retry.exists)
+    XCTAssertTrue(retry.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    capture("retry-unsent")
+    app.navigationBars.buttons.firstMatch.tap()
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Retry setup'")).firstMatch
+    XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    row.tap()
+    XCTAssertTrue(retry.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+    input.tap()
+    input.typeText("Keep this draft")
+    retry.tap()
+    XCTAssertTrue(app.staticTexts["已收到原消息"].waitForExistence(timeout: 8))
+    XCTAssertEqual(input.value as? String, "Keep this draft")
+    XCTAssertFalse(retry.exists)
+    XCTAssertEqual(app.scrollViews.staticTexts.matching(identifier: "Retry original").count, 1)
+    capture("retry-sent")
+    archiveExample(app)
+  }
+
+  @MainActor
   func testBrowserActivity() throws {
     let app = openExample("Browser example")
     let title = app.staticTexts["浏览器 · Detected workspace startup failure"].firstMatch

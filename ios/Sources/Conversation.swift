@@ -11,6 +11,7 @@ struct Conversation: View {
   @State private var requestID = UUID().uuidString
   @State private var lastSentID: String?
   @State private var sending = false
+  @State private var retrying: String?
   @State private var history = false
   @State private var replay: Job?
   @State private var queue = false
@@ -36,11 +37,12 @@ struct Conversation: View {
   }
   var onDesktop: Bool { chat.busy == true && !chat.running }
   var current: Bool { client.online && !client.replaying }
+  var canSubmit: Bool { current && !sending && !importing && !archiving && retrying == nil }
   var canArchive: Bool {
-    current && !sending && !importing && !archiving && !chat.active && chat.waiting == 0
+    canSubmit && !chat.active && chat.waiting == 0
   }
   var canSend: Bool {
-    !sending && !importing && !archiving && current
+    canSubmit
       && (!files.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
   }
   var body: some View {
@@ -244,7 +246,7 @@ struct Conversation: View {
   }
   var transcript: some View {
     let jobs = self.jobs
-    let turns = jobs.filter { !$0.waiting }
+    let turns = jobs.transcriptTurns
     let target = running ?? turns.last
     let prompt = unavailable || onDesktop ? nil : target.flatMap(ReplyPrompt.init)
     let messages = TranscriptScroll(following: $following) {
@@ -310,7 +312,7 @@ struct Conversation: View {
         if let prompt, let target {
           ReplyCard(
             prompt: prompt, job: target,
-            enabled: current && !archiving && !importing
+            enabled: canSubmit
               && (target.status != "running" || target.turn != nil),
             sending: $sending, following: $following
           )
@@ -322,10 +324,39 @@ struct Conversation: View {
       }
     }
   }
-  private func turn(_ job: Job, prompt: ReplyPrompt? = nil) -> some View {
+  @ViewBuilder private func turn(_ job: Job, prompt: ReplyPrompt? = nil) -> some View {
     TurnView(
       job: job, all: history, onExpand: { following = false }, replay: { replay = job },
       replaced: prompt?.replacesMessage == true ? prompt?.id : nil)
+    if job.retryID != nil && !unavailable {
+      Button {
+        retry(job)
+      } label: {
+        if retrying == job.id {
+          HStack {
+            ProgressView().controlSize(.small)
+            Text("正在重试…")
+          }
+        } else {
+          Label("重试", systemImage: "arrow.clockwise")
+        }
+      }
+      .font(.subheadline.weight(.semibold)).buttonStyle(.bordered).tint(Color.iris)
+      .controlSize(.large).disabled(!canSubmit)
+      .accessibilityHint("在当前会话重新发送这条消息和原附件")
+    }
+  }
+  private func retry(_ job: Job) {
+    guard canSubmit, !unavailable, chat.id == job.chat else { return }
+    retrying = job.id
+    Task {
+      defer { retrying = nil }
+      do {
+        try await client.retry(job)
+        following = true
+      } catch is CancellationError {
+      } catch { client.alert = error.localizedDescription }
+    }
   }
   var composer: some View {
     VStack(spacing: 8) {

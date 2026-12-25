@@ -78,6 +78,17 @@ for line in sys.stdin:
             secondary=dict(usedPercent=used, windowDurationMins=10080, resetsAt=now + 174600)))))
     elif m["method"] in ("thread/start", "thread/resume"):
         thread = params.get("threadId", thread)
+        if m["method"] == "thread/resume" and (lock := fixture_home() / f"writer-{thread}").exists():
+            # Exercise a real backoff, then reproduce the terminal rejection
+            # at resume without spending two minutes on the remaining delays.
+            if lock.read_text() == "busy":
+                lock.write_text("last")
+                error = f"thread {thread} already has an active writer"
+            else:
+                lock.unlink()
+                error = "其他窗口仍占用这个会话，本条消息尚未发送。请关闭 Mac 上的该会话后重发，或点项目旁的「+」并行开启新会话。"
+            emit(id=m["id"], error=dict(message=error))
+            continue
         project = params.get("projectId")
         ephemeral = params.get("ephemeral", False)
         modes = {"workspace-write": "workspaceWrite", "danger-full-access": "dangerFullAccess", "read-only": "readOnly"}
@@ -98,6 +109,11 @@ for line in sys.stdin:
         if ephemeral:
             time.sleep(5)
             finish('{"title":"Phone title"}')
+        elif params["input"][0].get("text") == "Retry setup":
+            (fixture_home() / f"writer-{thread}").write_text("busy")
+            finish("等待下一条消息")
+        elif params["input"][0].get("text") == "Retry original":
+            finish("已收到原消息")
         elif params["input"][0].get("text") == "Interactive example":
             emit(id="letter-request", method="item/tool/requestUserInput", params=dict(
                 threadId=thread, turnId="round", itemId="ask", questions=[

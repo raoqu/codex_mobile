@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 struct Attachment: Codable, Equatable {
@@ -233,6 +234,26 @@ struct Job: Codable, Identifiable, Equatable {
   var items: [Item]?
   let attachments: [Attachment]?
   var waiting: Bool { status == "queued" || status == "steering" }
+
+  // A missing turn alone is ambiguous. Only the host's explicit pre-submit
+  // writer rejection after automatic retries is safe to send again.
+  var retryID: String? {
+    guard status == "failed", !compact, turn == nil, (writerRetries ?? 0) > 0,
+      error?.hasPrefix("其他窗口仍占用这个会话，本条消息尚未发送。") == true
+    else { return nil }
+    // One successor per failed attempt, even across devices and lost replies.
+    let digest = SHA256.hash(data: Data(id.utf8))
+    return "retry-" + digest.map { String(format: "%02x", $0) }.joined()
+  }
+}
+
+extension Array where Element == Job {
+  var transcriptTurns: [Job] {
+    // Keep the host's history intact. Once a retry is in the queue or the
+    // transcript, show it in place of the superseded failure.
+    let ids = Set(map(\.id))
+    return filter { !$0.waiting && $0.retryID.map(ids.contains) != true }
+  }
 }
 struct WeeklyQuota: Decodable, Equatable {
   let remainingPercent: Int
