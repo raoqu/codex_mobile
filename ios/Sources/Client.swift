@@ -310,6 +310,11 @@ final class Client: ObservableObject {
   func activate(_ host: Pair) throws {
     try addHosts([host])
   }
+  func cycleHost() throws {
+    guard hosts.count > 1, let current = pair else { return }
+    // Moving the next host to the front would alternate between just two hosts.
+    try switchTo(Array(hosts.dropFirst()) + [current])
+  }
   func forget(_ host: Pair) throws {
     try switchTo(hosts.filter { $0.pin != host.pin })
   }

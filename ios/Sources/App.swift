@@ -27,7 +27,7 @@ struct Mark: View {
   var body: some Scene {
     WindowGroup {
       Group {
-        if let host = client.pair { Workspace(host: host).id(host.pin) } else { Pairing() }
+        if let host = client.pair { Workspaces(host: host) } else { Pairing() }
       }
       .environmentObject(client).tint(.iris)
       .preferredColorScheme(appearance.scheme)
@@ -59,13 +59,55 @@ enum Destination: Hashable {
   }
 }
 
-struct Workspace: View {
+// Keep the selected page across host changes, but give each host a new navigation
+// stack, group bindings, search state and sheet lifetime.
+private struct WorkspaceSelection {
+  var tab = 0
+  var swipedTo: String?
+  var toast: String?
+}
+
+private struct Workspaces: View {
+  let host: Pair
+  @State private var selection = WorkspaceSelection()
+
+  var body: some View {
+    Workspace(host: host, selection: $selection).id(host.pin)
+      // The overlay survives navigation stack replacement, including a new
+      // swipe while the previous name is fading out.
+      .overlay {
+        if let name = selection.toast {
+          Text(name).font(.largeTitle.bold()).foregroundStyle(.white)
+            .multilineTextAlignment(.center).lineLimit(3).minimumScaleFactor(0.6)
+            .padding(.horizontal, 28).padding(.vertical, 18)
+            .background(.black.opacity(0.74), in: .rect(cornerRadius: 22))
+            .padding(.horizontal, 24).allowsHitTesting(false)
+            .accessibilityIdentifier("host-toast").id(name).transition(.opacity)
+        }
+      }
+      .task(id: host.pin) {
+        guard selection.swipedTo == host.pin else {
+          selection.toast = nil
+          return
+        }
+        selection.swipedTo = nil
+        withAnimation(.easeIn(duration: 0.18)) { selection.toast = host.label }
+        UIAccessibility.post(notification: .announcement, argument: host.label)
+        do { try await Task.sleep(for: .seconds(1.25)) } catch { return }
+        withAnimation(.easeOut(duration: 0.35)) { selection.toast = nil }
+      }
+  }
+}
+
+private struct Workspace: View {
+  @Binding var selection: WorkspaceSelection
   @EnvironmentObject var client: Client
   @AppStorage private var selectedGroup: String?
   @State private var preferredGroups: [String]
   private let orderKey: String
 
-  init(host: Pair) {
+  init(host: Pair, selection: Binding<WorkspaceSelection>) {
+    _selection = selection
     _selectedGroup = AppStorage(host.groupFilterKey)
     orderKey = "groupOrder.\(host.pin)"
     _preferredGroups = State(
@@ -78,7 +120,7 @@ struct Workspace: View {
       preferred: preferredGroups)
     // Only a successful catalog sync can confirm that a group was removed.
     let syncedGroups = client.online && client.data.syncIssue == nil ? order.all : nil
-    WorkspaceTabs(selectedGroup: $selectedGroup, order: order) { names in
+    WorkspaceTabs(selection: $selection, selectedGroup: $selectedGroup, order: order) { names in
       preferredGroups = names
       UserDefaults.standard.set(names, forKey: orderKey)
     }
@@ -93,7 +135,9 @@ private struct WorkspaceTabs: View {
   @ObservedObject private var shortcuts = ShortcutInbox.shared
   @Environment(\.scenePhase) private var phase
   @State private var path = [Destination]()
-  @State private var tab = 0
+  @Binding var selection: WorkspaceSelection
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  private var showingHost: Bool { selection.toast != nil }
   @State private var settings = false
   @State private var grouping: Project?
   @State private var collapsed = Set<String>()
@@ -109,7 +153,7 @@ private struct WorkspaceTabs: View {
 
   var body: some View {
     NavigationStack(path: $path) {
-      TabView(selection: $tab) {
+      TabView(selection: $selection.tab) {
         projects.tag(0)
         Sessions(order: order, saveOrder: saveOrder, openChat: openChat).tag(1)
         WorkspaceSettings(order: order) { settings = true }.tag(2)
@@ -124,7 +168,12 @@ private struct WorkspaceTabs: View {
           .background(.bar).overlay(alignment: .top) { Divider() }
       }
       .background(Color.canvas).toolbar(.hidden, for: .navigationBar)
-      .onChange(of: tab) { _, _ in searching = false }
+      .background {
+        if client.hosts.count > 1 && path.isEmpty && !settings && grouping == nil {
+          HostSwipe(action: cycleHost)
+        }
+      }
+      .onChange(of: selection.tab) { _, _ in searching = false }
       .navigationDestination(for: Destination.self) { destination in
         switch destination {
         case .draft(let project, let imported):
@@ -193,6 +242,16 @@ private struct WorkspaceTabs: View {
     #endif
   }
 
+  private func cycleHost() {
+    guard path.isEmpty, !settings, phase == .active, client.hosts.count > 1 else { return }
+    do {
+      try client.cycleHost()
+      selection.swipedTo = client.pair?.pin
+    } catch {
+      client.alert = error.localizedDescription
+    }
+  }
+
   // Project and session rows open a single detail above the selected tab. Ignore extra
   // taps during a push so Back can never reveal another conversation.
   private func openChat(_ id: String) {
@@ -201,9 +260,9 @@ private struct WorkspaceTabs: View {
   }
 
   func tabButton(_ index: Int, _ label: String, _ symbol: String) -> some View {
-    let selected = tab == index
+    let selected = selection.tab == index
     return Button {
-      withAnimation(.snappy) { tab = index }
+      withAnimation(.snappy) { selection.tab = index }
     } label: {
       VStack(spacing: 3) {
         Image(systemName: selected ? symbol + ".fill" : symbol).font(.title3)
@@ -339,7 +398,10 @@ private struct WorkspaceTabs: View {
           .frame(maxWidth: 96).fixedSize(horizontal: true, vertical: false)
         Image(systemName: "chevron.down").font(.caption2)
       }.font(.caption.weight(.medium)).padding(.horizontal, 12)
-        .frame(minHeight: 44).background(Color.paper, in: Capsule())
+        .frame(minHeight: 44).background(showingHost ? Color.highlight : Color.paper, in: Capsule())
+        .overlay { Capsule().stroke(Color.iris.opacity(showingHost ? 0.55 : 0), lineWidth: 1) }
+        .scaleEffect(showingHost && !reduceMotion ? 1.04 : 1, anchor: .trailing)
+        .animation(.snappy(duration: 0.32), value: showingHost)
     }.buttonStyle(.plain).accessibilityLabel("连接设置")
       .accessibilityValue(
         (client.pair?.label ?? "")

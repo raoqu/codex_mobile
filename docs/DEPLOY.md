@@ -11,7 +11,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.32、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.33、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.33（iOS 构建号 37）在项目、会话和设置页支持双指左滑循环切换已配对主机，保留当前标签。使用 `./deploy.sh ios` 更新客户端，保留配对，无需更换主机或中继。
+
+模拟器 CycleHostTests/testCycle 用两台测试主机检查三个标签页的双指切换、主机名提示、右上角标识和单指翻页。双指轨迹由 Xcode 的 XCTest 测试运行器内部接口合成，仅编入模拟器测试目标。testHostSwitch 和 testTabsAndGroups 检查手动选择、分组和翻页。
 
 1.32（iOS 构建号 36）在「设置」中显示当前主机的 Codex 周剩余额度和重置时间。同步升级 Mac 主机和 iOS，保留已有配对，无需更新中继。Mac 的 Codex CLI 需登录提供周额度的账号。连接旧主机、未返回周额度或首次查询尚未成功时显示「周额度暂不可用」。主机每小时刷新，失败后每 2 分钟重试。可检查安装目录下的 `weekly-quota.json` 和 host.log。无需另装 codex_usage 或配置定时任务。
 
