@@ -12,6 +12,7 @@ import uuid
 thread = str(uuid.uuid4())
 project = None
 ephemeral = False
+answered = threading.Event()
 
 
 def emit(**message):
@@ -25,6 +26,13 @@ def event(method, **data):
 def finish(text="Fixture complete"):
     event("item/completed", item=dict(type="agentMessage", phase="final_answer", text=text, id="end"))
     event("turn/completed", turn=dict(id="round", status="completed"))
+
+
+def stream_progress():
+    for step in range(60):
+        if answered.wait(0.45):
+            return
+        event("item/agentMessage/delta", itemId="progress", delta=f"\n\n已检查第 {step + 1} 项")
 
 
 def fixture_home():
@@ -48,6 +56,12 @@ def record_thread(prompt):
 for line in sys.stdin:
     m = json.loads(line)
     if "id" not in m:
+        continue
+    if m["id"] == "stream-request":
+        answered.set()
+        assert m["result"]["answers"] == {"note": {"answers": ["Still here"]}}
+        event("serverRequest/resolved", requestId=m["id"])
+        finish("已收到完整回复")
         continue
     if m["id"] == "letter-request":
         answers = m["result"]["answers"]
@@ -84,6 +98,20 @@ for line in sys.stdin:
                     dict(id="letter", header="字母", question="请选择一个字母。",
                          options=[dict(label=c, description="") for c in "ABC"]),
                     dict(id="note", header="附言", question="还想说什么？", options=None)]))
+        elif params["input"][0].get("text") == "Streaming question":
+            event("item/agentMessage/delta", itemId="progress", delta="正在检查")
+            emit(id="stream-request", method="item/tool/requestUserInput", params=dict(
+                threadId=thread, turnId="round", itemId="ask", questions=[
+                    dict(id="note", question="请补充说明。" + "下面是待核对的内容。" * 16, options=None)]))
+            threading.Thread(target=stream_progress, daemon=True).start()
+        elif params["input"][0].get("text") == "Tool batch":
+            for i in range(2):
+                event("item/completed", item=dict(id=f"search-{i}", type="mcpToolCall",
+                                                  server="codex_apps", tool="search_service.web_run"))
+            event("item/completed", item=dict(id="cmd", type="commandExecution", command="pwd"))
+            event("item/completed", item=dict(id="lookup", type="dynamicToolCall", tool="lookup"))
+            event("item/completed", item=dict(id="web", type="webSearch", query="offline example"))
+            finish()
         elif params["input"][0].get("text") == "Async example":
             event("item/completed", turnId="round", item=dict(
                 id="colors", type="agentMessage", text="喜欢哪种颜色？", delivery="async",

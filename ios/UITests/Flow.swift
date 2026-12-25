@@ -838,7 +838,7 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
-  private func openQuestion(_ prompt: String) -> XCUIApplication {
+  private func openExample(_ prompt: String) -> XCUIApplication {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launch()
@@ -849,6 +849,12 @@ final class Flow: XCTestCase {
     input.tap()
     input.typeText(prompt)
     app.buttons["发送到任务队列"].tap()
+    return app
+  }
+
+  @MainActor
+  private func openQuestion(_ prompt: String) -> XCUIApplication {
+    let app = openExample(prompt)
     XCTAssertTrue(app.buttons["submit-reply"].waitForExistence(timeout: 8))
     return app
   }
@@ -856,13 +862,73 @@ final class Flow: XCTestCase {
   // The suite shares a fixture catalog. Leave the project's three visible
   // slots free for subsequent navigation and queue tests.
   @MainActor
-  private func archiveQuestion(_ app: XCUIApplication) {
+  private func archiveExample(_ app: XCUIApplication) {
     app.buttons["会话菜单"].tap()
     let archive = app.buttons["归档会话"].firstMatch
     XCTAssertTrue(archive.wait(for: \.isEnabled, toEqual: true, timeout: 6))
     archive.tap()
     app.alerts.firstMatch.buttons["归档"].tap()
     XCTAssertTrue(app.buttons["项目组筛选"].wait(for: \.isHittable, toEqual: true, timeout: 8))
+  }
+
+  @MainActor
+  func testToolGroups() throws {
+    let app = openExample("Tool batch")
+    XCTAssertTrue(app.staticTexts["Fixture complete"].waitForExistence(timeout: 8))
+    app.buttons["全过程"].tap()
+    let groups = app.buttons.matching(NSPredicate(format: "label == '调用了 2 次工具'"))
+    let first = groups.element(boundBy: 0)
+    XCTAssertTrue(first.waitForExistence(timeout: 4))
+    XCTAssertEqual(groups.count, 2)
+    XCTAssertTrue(app.buttons["执行了 1 条命令"].exists)
+    let calls = app.buttons.matching(NSPredicate(format: "label CONTAINS 'search_service.web_run'"))
+    XCTAssertEqual(calls.count, 0)
+    first.tap()
+    XCTAssertEqual(calls.count, 2)
+    XCTAssertEqual(groups.element(boundBy: 1).value as? String, "已折叠")
+    calls.firstMatch.tap()
+    XCTAssertTrue(app.staticTexts["codex_apps search_service.web_run"].waitForExistence(timeout: 4))
+    capture("tools-expanded")
+    first.tap()
+    XCTAssertEqual(calls.count, 0)
+    // The accessibility tree also includes the conversation behind the replay sheet.
+    app.buttons["仅总结"].tap()
+    XCTAssertEqual(groups.count, 0)
+    app.buttons["回放缓存"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["重播"].waitForExistence(timeout: 18))
+    XCTAssertEqual(groups.count, 2)
+    groups.element(boundBy: 1).tap()
+    XCTAssertTrue(app.buttons["搜索 offline example"].exists)
+    capture("tools-replay")
+    app.navigationBars["回放缓存"].buttons["完成"].tap()
+    archiveExample(app)
+  }
+
+  @MainActor
+  func testReplyWhileStreaming() throws {
+    let app = openQuestion("Streaming question")
+    let note = app.descendants(matching: .any)["reply-text-note"].firstMatch
+    let submit = app.buttons["submit-reply"]
+    note.tap()
+    note.typeText("Still")
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+    XCTAssertTrue(note.wait(for: \.isHittable, toEqual: true, timeout: 4))
+    let y = note.frame.midY
+    let updates = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '已检查第'"))
+    let before = updates.count
+    for _ in 0..<5 {
+      Thread.sleep(forTimeInterval: 0.5)
+      XCTAssertEqual(note.frame.midY, y, accuracy: 1)
+      XCTAssertLessThanOrEqual(note.frame.maxY, submit.frame.minY)
+      XCTAssertTrue(submit.isHittable)
+    }
+    XCTAssertGreaterThan(updates.count, before)
+    capture("streaming-question")
+    note.typeText(" here")
+    submit.tap()
+    XCTAssertTrue(app.staticTexts["已收到完整回复"].waitForExistence(timeout: 8))
+    XCTAssertFalse(submit.exists)
+    archiveExample(app)
   }
 
   @MainActor
@@ -894,7 +960,7 @@ final class Flow: XCTestCase {
     app.buttons["全过程"].tap()
     XCTAssertTrue(app.staticTexts["回复 · B\nHi"].waitForExistence(timeout: 5))
     XCTAssertFalse(reply.exists)
-    archiveQuestion(app)
+    archiveExample(app)
   }
 
   @MainActor
@@ -904,7 +970,7 @@ final class Flow: XCTestCase {
     app.buttons["submit-reply"].tap()
     XCTAssertTrue(app.staticTexts["本轮收到 Blue"].waitForExistence(timeout: 8))
     XCTAssertFalse(app.buttons["submit-reply"].exists)
-    archiveQuestion(app)
+    archiveExample(app)
   }
 
   @MainActor
@@ -915,7 +981,7 @@ final class Flow: XCTestCase {
     app.buttons["submit-reply"].tap()
     XCTAssertTrue(app.staticTexts["下一轮收到 B"].waitForExistence(timeout: 8))
     XCTAssertFalse(app.buttons["submit-reply"].exists)
-    archiveQuestion(app)
+    archiveExample(app)
   }
 
   @MainActor

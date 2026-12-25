@@ -246,7 +246,7 @@ struct Conversation: View {
     let turns = jobs.filter { !$0.waiting }
     let target = running ?? turns.last
     let prompt = unavailable || onDesktop ? nil : target.flatMap(ReplyPrompt.init)
-    return TranscriptScroll(following: $following) {
+    let messages = TranscriptScroll(following: $following) {
       VStack(alignment: .leading, spacing: 21) {
         if client.loadingHistory {
           ProgressView("正在加载历史").font(.caption).frame(maxWidth: .infinity)
@@ -289,14 +289,6 @@ struct Conversation: View {
         if let last = turns.last {
           turn(last, prompt: last.id == target?.id ? prompt : nil).id(last.id)
         }
-        if let prompt, let target {
-          ReplyCard(
-            prompt: prompt, job: target,
-            enabled: current && !archiving && !importing
-              && (target.status != "running" || target.turn != nil),
-            sending: $sending, following: $following
-          ).id(prompt)
-        }
       }
       .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 22).frame(maxWidth: 760)
     }
@@ -307,6 +299,25 @@ struct Conversation: View {
         } label: {
           Image(systemName: "arrow.down").padding(12).background(.regularMaterial, in: .circle)
         }.padding(12).accessibilityLabel("回到最新")
+      }
+    }
+    // Only the transcript follows streaming output. Keep the focused field
+    // and its scroll position independent of both the transcript and its overlay.
+    return GeometryReader { viewport in
+      VStack(spacing: 0) {
+        messages.frame(minHeight: viewport.size.height * 0.3)
+        if let prompt, let target {
+          ReplyCard(
+            prompt: prompt, job: target,
+            enabled: current && !archiving && !importing
+              && (target.status != "running" || target.turn != nil),
+            sending: $sending, following: $following
+          )
+          .id(prompt).id(target.id)
+          .padding(.horizontal, 16).padding(.bottom, 8)
+          .frame(maxWidth: 760)
+          .layoutPriority(1)
+        }
       }
     }
   }
@@ -455,7 +466,7 @@ private struct TranscriptPosition: ViewModifier {
         if resume {
           position.scrollTo(edge: .bottom)
         } else if !position.isPositionedByUser {
-          // Expanding a command or loading older turns pauses automatic following.
+          // Expanding a group or loading older turns pauses automatic following.
           position = ScrollPosition()
         }
       }
@@ -543,15 +554,15 @@ private struct GroupedOutput: View {
   @State private var expanded = false
 
   var body: some View {
-    if group.first.isCommand {
-      let label = group.commandLabel(jobStatus: job.status)
+    if let label = group.label(jobStatus: job.status) {
       VStack(alignment: .leading, spacing: 6) {
         Button {
           if !expanded { onExpand() }
           expanded.toggle()
         } label: {
           HStack(spacing: 7) {
-            Image(systemName: "terminal")
+            Image(
+              systemName: group.first.groupKind == .tool ? "wrench.and.screwdriver" : "terminal")
             Text(label)
             Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
               .rotationEffect(.degrees(expanded ? 90 : 0))

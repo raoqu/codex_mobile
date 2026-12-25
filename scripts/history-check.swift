@@ -215,7 +215,7 @@ func testDesktopCompletionBaseline() throws {
   precondition(lists().unread.map(\.id) == ["3"])
 }
 
-func testCommandGroups() {
+func testOutputGroups() {
   func item(_ id: String, _ kind: String, _ status: String? = nil) -> Item {
     Item(id: id, kind: kind, text: id, attachments: nil, status: status)
   }
@@ -228,15 +228,35 @@ func testCommandGroups() {
   let groups = OutputGroup.split(items[...])
   precondition(groups.map { $0.items.count } == [2, 1, 1, 1, 1, 2])
   precondition(OutputGroup.split(items.prefix(1)).first?.id == groups[0].id)
-  precondition(groups[0].commandLabel(jobStatus: "running") == "正在执行 2 条命令")
-  precondition(groups[0].commandLabel(jobStatus: "desktop") == "正在执行 2 条命令")
-  precondition(groups[0].commandLabel(jobStatus: "completed") == "执行了 2 条命令")
-  precondition(groups[2].commandLabel(jobStatus: "running") == "执行了 1 条命令")
+  precondition(groups[0].label(jobStatus: "running") == "正在执行 2 条命令")
+  precondition(groups[0].label(jobStatus: "desktop") == "正在执行 2 条命令")
+  precondition(groups[0].label(jobStatus: "completed") == "执行了 2 条命令")
+  precondition(groups[2].label(jobStatus: "running") == "执行了 1 条命令")
+  precondition(groups[3].label(jobStatus: "running") == "调用了 1 次工具")
+
+  var legacy = item("echo Hi", "tool")
+  legacy.detail = "Hi"
+  let calls = [
+    item("a", "tool"), item("b", "tool", "inProgress"), item("c", "tool"),
+    legacy, item("d", "tool"), item("question", "question"), item("e", "tool"),
+    item("photo", "image"), item("plan", "plan"), item("f", "tool"),
+  ]
+  let mixed = OutputGroup.split(calls[...])
+  precondition(mixed.map(\.id) == ["a", "echo Hi", "d", "question", "e", "photo", "plan", "f"])
+  precondition(mixed.flatMap(\.items) == calls)
+  precondition(mixed[0].label(jobStatus: "running") == "正在调用工具 · 3 次")
+  precondition(mixed[0].label(jobStatus: "completed") == "调用了 3 次工具")
+  precondition(mixed[1].label(jobStatus: "completed") == "执行了 1 条命令")
+  precondition(mixed[3].label(jobStatus: "running") == nil)
+  for step in 1...3 {
+    let replay = OutputGroup.split(calls.prefix(step))
+    precondition(replay.map(\.id) == ["a"] && replay[0].items.count == step)
+  }
 }
 
 try testDesktopCompletionBaseline()
-testCommandGroups()
-print("桌面历史迁移、全部已读、跨轮次提醒与连续命令分组检查通过")
+testOutputGroups()
+print("桌面历史迁移、全部已读、跨轮次提醒与命令、工具分组检查通过")
 
 func testReplyPrompts() {
   let text = "请选择一个字母，我会告诉你它的下一个字母。\n- A\n- B\n- C"

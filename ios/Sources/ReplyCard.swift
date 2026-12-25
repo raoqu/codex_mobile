@@ -11,6 +11,7 @@ struct ReplyCard: View {
   @State private var drafts: [String: String] = [:]
   @State private var requestID = UUID().uuidString
   @State private var submitted = false
+  @State private var questionsHeight: CGFloat?
   @FocusState private var editing: String?
 
   private var answers: [String: String] {
@@ -23,6 +24,33 @@ struct ReplyCard: View {
   }
 
   var body: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      ScrollView {
+        questions
+          .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+          } action: {
+            questionsHeight = $0
+          }
+      }
+      .frame(maxHeight: questionsHeight)
+      .defaultScrollAnchor(editing == prompt.questions.last?.id ? .bottom : nil)
+      .scrollBounceBehavior(.basedOnSize)
+      .scrollDismissesKeyboard(.interactively)
+      Button(action: submit) {
+        Label(submitted ? "已回复" : "回复", systemImage: submitted ? "checkmark" : "arrow.up")
+          .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 34)
+      }
+      .buttonStyle(.borderedProminent).tint(Color.iris)
+      .disabled(!enabled || answers.count != prompt.questions.count)
+      .accessibilityIdentifier("submit-reply")
+    }
+    .padding(14).background(Color.paper, in: .rect(cornerRadius: 18))
+    .disabled(sending || submitted)
+    .onChange(of: answers) { _, _ in requestID = UUID().uuidString }
+  }
+
+  private var questions: some View {
     VStack(alignment: .leading, spacing: 16) {
       ForEach(prompt.questions) { question in
         VStack(alignment: .leading, spacing: 10) {
@@ -65,17 +93,7 @@ struct ReplyCard: View {
         }
         if question.id != prompt.questions.last?.id { Divider() }
       }
-      Button(action: submit) {
-        Label(submitted ? "已回复" : "回复", systemImage: submitted ? "checkmark" : "arrow.up")
-          .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 34)
-      }
-      .buttonStyle(.borderedProminent).tint(Color.iris)
-      .disabled(!enabled || answers.count != prompt.questions.count)
-      .accessibilityIdentifier("submit-reply")
     }
-    .padding(14).background(Color.paper, in: .rect(cornerRadius: 18))
-    .disabled(sending || submitted)
-    .onChange(of: answers) { _, _ in requestID = UUID().uuidString }
   }
 
   private func choice(_ option: InputQuestion.Option, for question: InputQuestion, compact: Bool)

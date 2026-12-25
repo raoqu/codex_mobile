@@ -168,16 +168,19 @@ struct Item: Codable, Identifiable, Equatable {
   var status: String?
   var questions: [InputQuestion]?
 
-  var isCommand: Bool {
-    if kind == "command" || kind == "failed" { return true }
+  var groupKind: OutputGroup.Kind? {
+    if kind == "command" || kind == "failed" { return .command }
+    guard kind == "tool" else { return nil }
     // Older mobile turns shared "tool" with web searches and MCP calls.
-    return kind == "tool" && (detail != nil || text.contains(" -lc ") || text.contains(" -c "))
+    if detail != nil || text.contains(" -lc ") || text.contains(" -c ") { return .command }
+    return .tool
   }
 }
 
-// Keep the first item ID as the group grows. A streaming update must not
-// reset the expanded state or move commands across a message or another tool.
+// Keep expansion state as a run grows. Ungrouped items always break the run.
 struct OutputGroup: Identifiable {
+  enum Kind { case command, tool }
+
   let items: ArraySlice<Item>
   var first: Item { items[items.startIndex] }
   var id: String { first.id }
@@ -187,8 +190,8 @@ struct OutputGroup: Identifiable {
     var start = items.startIndex
     while start < items.endIndex {
       var end = start + 1
-      if items[start].isCommand {
-        while end < items.endIndex && items[end].isCommand { end += 1 }
+      if let kind = items[start].groupKind {
+        while end < items.endIndex && items[end].groupKind == kind { end += 1 }
       }
       groups.append(Self(items: items[start..<end]))
       start = end
@@ -196,10 +199,14 @@ struct OutputGroup: Identifiable {
     return groups
   }
 
-  func commandLabel(jobStatus: String) -> String {
+  func label(jobStatus: String) -> String? {
+    guard let kind = first.groupKind else { return nil }
     let live = jobStatus == "running" || jobStatus == "desktop"
     let running = live && items.contains { $0.status == "running" || $0.status == "inProgress" }
-    return (running ? "正在执行" : "执行了") + " \(items.count) 条命令"
+    switch kind {
+    case .command: return (running ? "正在执行" : "执行了") + " \(items.count) 条命令"
+    case .tool: return running ? "正在调用工具 · \(items.count) 次" : "调用了 \(items.count) 次工具"
+    }
   }
 }
 

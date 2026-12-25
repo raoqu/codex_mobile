@@ -11,7 +11,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.30、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.31、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.31（iOS 构建号 34）将交互回复卡片移出实时消息滚动区，按调用次数折叠连续工具。用 `./deploy.sh ios` 单独更新客户端，沿用配对、主机和中继。模拟器 testReplyWhileStreaming 检查键盘弹出后持续追加消息时的输入框位置和回复内容，testToolGroups 检查全过程和回放的分组与逐条展开。
 
 1.30（iOS 构建号 33）同时更新 Mac 主机和 iOS。仅升级 iOS 无法让 1.28 之前的主机提供 Codex 文件引用。部署后可直接重开历史消息，无需重跑原任务或更新中继。新版主机将「下载」「文稿」「桌面」的目录访问等待与 Codex 启动分开计时。手机提示等待时，请在 Mac 上核对 host 的访问请求。允许后任务继续，点「停止」可取消等待。文件接收失败时授权后点「重试」。
 
