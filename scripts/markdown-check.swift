@@ -94,6 +94,53 @@ else { fatalError("已结束消息中不完整的标记应保留原文") }
 precondition(String(incomplete.characters) == browser.dropLast())
 print("浏览器活动标题、流式片段与代码示例检查通过")
 
+for name in ["迭代计划.md", "文档.MD", "README.Markdown"] {
+  precondition(MarkdownDocument.supports(name))
+}
+for name in ["文档.md.txt", "Markdown", "notes.log"] {
+  precondition(!MarkdownDocument.supports(name))
+}
+let document = MarkdownDocument(
+  """
+  # 测试计划
+
+  **版本 1.1**
+
+  | 阶段 | 周次 | 优先级 | 目标 | 负责人 | 状态 |
+  |---|---|---|---|---|---|
+  | [发布](#阶段二-发布验收) | 3 | P0 | 验收 | 测试 | 进行中 |
+
+  ## 阶段二 发布验收
+
+  ```md
+  # 源码
+  ```
+
+  ## 阶段二 发布验收
+  """)
+guard case .heading(1, _) = document.blocks[0].content,
+  case .paragraph(let version) = document.blocks[1].content,
+  case .table(let milestones) = document.blocks[2].content,
+  let section = milestones.rows[1].cells[0]?.link,
+  case .code("# 源码") = document.blocks[4].content
+else { fatalError("文件预览的标题、表格链接或代码有误") }
+precondition(version.inlinePresentationIntent == .stronglyEmphasized)
+precondition(milestones.columns.count == 6 && document.destination(section) == 3)
+precondition(document.destination(URL(string: "#阶段二-发布验收-1")!) == 5)
+precondition(document.destination(URL(string: "other.md#阶段二-发布验收")!) == nil)
+precondition(document.destination(URL(string: "#源码")!) == nil)
+let references = document.inline(
+  try AttributedString(
+    markdown: "[网页](https://example.org) [发布](#阶段二-发布验收) [文件](file:///tmp/a) ![图](b.jpg)"))
+precondition(String(references.characters) == "网页 发布 文件 图")
+precondition(references.runs.compactMap(\.link) == [URL(string: "https://example.org")!, section])
+precondition(references.runs.allSatisfy { $0.imageURL == nil })
+guard case .paragraph(let directive) = MarkdownDocument(browser).blocks[0].content else {
+  fatalError("文件正文不能触发会话活动")
+}
+precondition(String(directive.characters) == browser)
+print("Markdown 文件名、排版、表格跳转和正文隔离检查通过")
+
 let fileName = "译本 [1] #20% (新)_a_b_.pdf"
 let path = "/tmp/资料/" + fileName
 let citation = #":codex-file-citation{path="\#(path)" purpose="output"}"#

@@ -11,7 +11,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.38.1、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.39、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.39（iOS 构建号 46）支持从会话、系统分享和附件草稿预览 Markdown 文件。用 `./deploy.sh ios` 更新客户端和内嵌分享扩展，沿用现有配对、主机和中继。重开之前的文件链接即可查看。
+
+`./dev.sh check` 中的 scripts/markdown-check.swift 检查扩展名、标题、表格、章节链接和代码。模拟器 testMarkdownFile 从合成会话打开中文文档，验证宽表、章节跳转、系统分享及草稿预览。testMarkdownBatch 检查多文档分享时的预览和附件顺序。testMarkdown、testReceivedFiles 和 testShareBatches 覆盖消息排版、普通文件导出及图片混合分享。
 
 1.38.1（iOS 构建号 45）修复重开长会话时历史回复叠在最新进度上的问题。用 `./deploy.sh ios` 单独更新客户端，沿用配对、主机和中继。模拟器 testTranscriptEntry 用带目录代码块的长回复和多组命令进度检查首次进入、缓存重开、上翻与回到最新。testTranscriptCompletion 检查任务结束和弹出键盘后的定位。
 

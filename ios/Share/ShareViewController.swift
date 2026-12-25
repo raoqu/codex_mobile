@@ -93,34 +93,21 @@ private struct ShareEntry: View {
           ContentUnavailableView(
             "无法接收分享", systemImage: "square.and.arrow.down", description: Text(error))
         } else if let destination, let client {
-          ScrollView {
-            VStack(spacing: 0) {
-              SharePreview(files: files)
-                .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 24)
-              Divider()
-              ForEach(ShareAction.allCases) { action in
-                NavigationLink(value: action) {
-                  HStack(spacing: 14) {
-                    Image(systemName: action.symbol).font(.title2.weight(.medium))
-                      .foregroundStyle(Color.iris).frame(width: 28)
-                    VStack(alignment: .leading, spacing: 4) {
-                      Text(action.title).font(.body.weight(.medium))
-                      Text("\(destination.project.name) · \(destination.pair.label)")
-                        .font(.footnote).foregroundStyle(.secondary).lineLimit(2)
-                    }
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.right").font(.callout.weight(.semibold))
-                      .foregroundStyle(.tertiary)
-                  }
-                  .padding(.horizontal, 18).padding(.vertical, 14)
-                  .contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel(action.title)
-                  .accessibilityValue(destination.project.name)
-                Divider().padding(.leading, 60)
-              }
-            }.frame(maxWidth: 600)
+          VStack(spacing: 0) {
+            if let text = singleDocument?.markdown {
+              MarkdownPreview(text: text).accessibilityIdentifier("markdown-share")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+              actions(destination)
+            } else {
+              ScrollView {
+                VStack(spacing: 0) {
+                  SharePreview(files: files)
+                    .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 24)
+                  actions(destination)
+                }.frame(maxWidth: 600)
+              }.scrollBounceBehavior(.basedOnSize)
+            }
           }
-          .scrollBounceBehavior(.basedOnSize)
           .navigationDestination(for: ShareAction.self) { action in
             switch action {
             case .create:
@@ -137,7 +124,9 @@ private struct ShareEntry: View {
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(Color(uiColor: .systemBackground))
-      .navigationTitle("Codex Mobile").navigationBarTitleDisplayMode(.inline)
+      .navigationTitle(singleDocument?.displayName ?? "Codex Mobile").navigationBarTitleDisplayMode(
+        .inline
+      )
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("关闭") { finish(false) } }
       }
@@ -156,6 +145,37 @@ private struct ShareEntry: View {
       } catch { self.error = error.localizedDescription }
     }
   }
+
+  private var singleDocument: DraftFile? {
+    guard files.count == 1, let file = files.first, file.markdown != nil else { return nil }
+    return file
+  }
+
+  private func actions(_ destination: ShareDestination) -> some View {
+    VStack(spacing: 0) {
+      Divider()
+      ForEach(ShareAction.allCases) { action in
+        NavigationLink(value: action) {
+          HStack(spacing: 14) {
+            Image(systemName: action.symbol).font(.title2.weight(.medium))
+              .foregroundStyle(Color.iris).frame(width: 28)
+            VStack(alignment: .leading, spacing: 4) {
+              Text(action.title).font(.body.weight(.medium))
+              Text("\(destination.project.name) · \(destination.pair.label)")
+                .font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer(minLength: 4)
+            Image(systemName: "chevron.right").font(.callout.weight(.semibold))
+              .foregroundStyle(.tertiary)
+          }
+          .padding(.horizontal, 18).padding(.vertical, 14)
+          .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(action.title)
+          .accessibilityValue(destination.project.name)
+        Divider().padding(.leading, 60)
+      }
+    }
+  }
 }
 
 private struct SharePreview: View {
@@ -168,32 +188,39 @@ private struct SharePreview: View {
     } else if files.allSatisfy({ $0.thumbnail == nil }) {
       VStack(spacing: 0) {
         ForEach(files) { file in
-          HStack(spacing: 12) {
-            Image(systemName: file.icon).font(.title).foregroundStyle(file.tint)
-              .frame(width: 52, height: 52)
-              .background(file.tint.opacity(0.12), in: .rect(cornerRadius: 10))
-            VStack(alignment: .leading, spacing: 6) {
-              Text(file.displayName).lineLimit(1).truncationMode(.middle)
-              Text(
-                [file.suffix, file.info.sizeLabel].filter { !$0.isEmpty }.joined(separator: "  ")
-              )
-              .foregroundStyle(.secondary).font(.footnote)
-            }
-            Spacer(minLength: 0)
-          }.padding(.vertical, 9)
+          DraftPreviewButton(file: file) {
+            HStack(spacing: 12) {
+              Image(systemName: file.icon).font(.title).foregroundStyle(file.tint)
+                .frame(width: 52, height: 52)
+                .background(file.tint.opacity(0.12), in: .rect(cornerRadius: 10))
+              VStack(alignment: .leading, spacing: 6) {
+                Text(file.displayName).lineLimit(1).truncationMode(.middle)
+                Text(
+                  [file.suffix, file.info.sizeLabel].filter { !$0.isEmpty }.joined(separator: "  ")
+                )
+                .foregroundStyle(.secondary).font(.footnote)
+              }
+              Spacer(minLength: 0)
+              if file.markdown != nil {
+                Image(systemName: "eye").foregroundStyle(Color.iris)
+              }
+            }.padding(.vertical, 9)
+          }
         }
       }.accessibilityElement(children: .contain).accessibilityIdentifier("share-documents")
     } else {
       LazyVGrid(columns: columns, spacing: 8) {
         ForEach(files) { file in
-          Color.clear.aspectRatio(1, contentMode: .fit).overlay {
-            if let image = file.thumbnail {
-              Image(uiImage: image).resizable().scaledToFill()
-            } else {
-              DraftTile(file: file)
-            }
-          }.clipped().accessibilityElement(children: .ignore)
-            .accessibilityLabel(file.displayName).accessibilityIdentifier("share-grid-item")
+          DraftPreviewButton(file: file) {
+            Color.clear.aspectRatio(1, contentMode: .fit).overlay {
+              if let image = file.thumbnail {
+                Image(uiImage: image).resizable().scaledToFill()
+              } else {
+                DraftTile(file: file)
+              }
+            }.clipped().accessibilityElement(children: .ignore)
+              .accessibilityLabel(file.displayName)
+          }.accessibilityIdentifier("share-grid-item")
         }
       }
     }

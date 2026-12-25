@@ -16,6 +16,52 @@ picture.write_bytes((Path(__file__).resolve().parents[1] /
                      "ios/Sources/Assets.xcassets/Terminal.imageset/Terminal.png").read_bytes())
 note = project / f"编辑 提示词{home.parent.suffix}.txt"
 note.write_text("Offline file contents", encoding="utf-8")
+plan = project / "迭代计划.md"
+plan.write_text("""# 产品迭代计划
+
+**版本 1.1 · 进行中**
+
+本轮先向两个团队开放文档预览。收集一周反馈后，再决定是否扩大试用范围。
+
+## 里程碑与排期
+
+| 阶段 | 建议周次 | 优先级 | 目标 | 负责人 | 状态 |
+| --- | :---: | :---: | --- | --- | --- |
+| [需求](#阶段一-需求梳理) | 1 | P0 | 确认试用范围 | 产品 | 已完成 |
+| 联调 | 2 | P0 | 核对文件格式 | 研发 | 进行中 |
+| [发布](#阶段二-发布验收) | 3–4 | P0 | 完成上线检查 | 客户端 | 待验收 |
+| 复盘 | 5 | P1 | 汇总用户反馈 | 运营 | 未开始 |
+
+## 阶段一 需求梳理
+
+- 确认首批试用团队和各自的联系人。
+- 整理常见文档，覆盖表格、引用和代码块。
+- 评估工作量，确定每周的验收时间。
+
+> 评审时请带上手机，核对长表格在小屏幕上的阅读体验。
+
+### 验收清单
+
+1. 打开文档，检查一级和二级标题。
+2. 左右滑动表格，查看最后一列。
+3. 对比原件，确认代码中的标记保持原样。
+
+```md
+## 示例源码
+```
+
+## 阶段二 发布验收
+
+检查发布结果，确认功能可用。
+
+### 试用安排
+
+两个试用团队各指定一位成员记录问题，写明设备、系统版本和复现步骤。
+
+### 复盘
+
+按影响范围整理问题，确认下一版的修复顺序。
+""", encoding="utf-8")
 # A type marker suffices for the file transfer test, no video codec required.
 movie = project / "短片.mp4"
 movie.write_bytes(b"\x00\x00\x00\x14ftypisom\x00\x00\x02\x00isom")
@@ -66,7 +112,7 @@ with sqlite3.connect(home / "thread_history_1.sqlite") as db:
     answer = {"phase": "final_answer", "text":
               "Earlier answer\n\n[下载高清成品](" + picture.as_uri() + ") · "
               f"[查看编辑提示词](编辑%20提示词{home.parent.suffix}.txt) · [视频](短片.mp4)\n"
-              f"[真机安装包]({bundle})\n\n![示例](.local/share/成品 图.png)"}
+              f"[真机安装包]({bundle}) · [查看计划]({plan.name})\n\n![示例](.local/share/成品 图.png)"}
     for key, item in [("u", prompt), ("a", answer)]:
         db.execute("UPDATE thread_items SET item_json=? WHERE item_id=?", (json.dumps(item), key))
     for thread, title in active.items():

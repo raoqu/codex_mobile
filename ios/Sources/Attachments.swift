@@ -11,6 +11,7 @@ struct DraftFile: Identifiable {
   let name: String
   let data: Data
   let thumbnail: UIImage?
+  var markdown: String?
   var originalName: String?
   var displayName: String { originalName ?? name }
   var info: Attachment { Attachment(name: name, image: isModelImage, size: data.count) }
@@ -92,7 +93,12 @@ struct DraftFile: Identifiable {
       preview = try? thumbnail(source, limit: 384)
       if modelImage, preview == nil { throw Failure("无法读取图片，请重新选择") }
     }
-    return DraftFile(name: name, data: data, thumbnail: preview, isModelImage: modelImage)
+    let markdown =
+      preview == nil && data.count <= MarkdownDocument.previewLimit
+        && MarkdownDocument.supports(name)
+      ? String(data: data, encoding: .utf8) : nil
+    return DraftFile(
+      name: name, data: data, thumbnail: preview, markdown: markdown, isModelImage: modelImage)
   }
 
   // Materialize each item before its provider releases the URL. Publish only
@@ -305,23 +311,50 @@ struct DraftTile: View {
   }
 }
 
+struct DraftPreviewButton<Label: View>: View {
+  let file: DraftFile
+  @ViewBuilder let label: () -> Label
+  @State private var showing = false
+
+  var body: some View {
+    if file.thumbnail != nil || file.markdown != nil {
+      Button {
+        showing = true
+      } label: {
+        label().contentShape(Rectangle())
+      }
+      .buttonStyle(.plain).accessibilityLabel("预览 " + file.displayName)
+      .sheet(isPresented: $showing) {
+        NavigationStack {
+          Group {
+            if let text = file.markdown {
+              MarkdownPreview(text: text).accessibilityIdentifier("markdown-draft")
+            } else {
+              DraftPhoto(file: file)
+            }
+          }
+          .navigationTitle(file.displayName).navigationBarTitleDisplayMode(.inline)
+          .toolbar {
+            Button("完成") { showing = false }.accessibilityIdentifier("draft-preview-done")
+          }
+        }
+      }
+    } else {
+      label()
+    }
+  }
+}
+
 struct DraftAttachments: View {
   @Binding var files: [DraftFile]
   let sending: Bool
-  @State private var photo: DraftFile?
   var body: some View {
     ScrollViewReader { scroll in
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 9) {
           ForEach(files) { file in
             ZStack(alignment: .topTrailing) {
-              if file.thumbnail != nil {
-                Button {
-                  photo = file
-                } label: {
-                  DraftTile(file: file)
-                }.buttonStyle(.plain).accessibilityLabel("预览 " + file.displayName)
-              } else {
+              DraftPreviewButton(file: file) {
                 DraftTile(file: file).accessibilityElement(children: .ignore)
                   .accessibilityLabel(file.displayName)
               }
@@ -345,12 +378,5 @@ struct DraftAttachments: View {
         }
     }
     .accessibilityLabel(sending ? "正在发送附件" : "未上传的附件")
-    .sheet(item: $photo) { file in
-      NavigationStack {
-        DraftPhoto(file: file)
-          .navigationTitle(file.displayName).navigationBarTitleDisplayMode(.inline)
-          .toolbar { Button("完成") { photo = nil } }
-      }
-    }
   }
 }

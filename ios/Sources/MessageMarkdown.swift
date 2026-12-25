@@ -54,7 +54,11 @@ struct MessageBlock {
     if let activity = browserActivity(text, streaming: streaming) {
       return [MessageBlock(content: activity)]
     }
-    guard let value = try? AttributedString(markdown: source(InlineSyntax.normalize(text))),
+    return markdown(source(InlineSyntax.normalize(text)))
+  }
+
+  static func markdown(_ text: String) -> [MessageBlock] {
+    guard let value = try? AttributedString(markdown: text),
       !value.characters.isEmpty
     else {
       return [MessageBlock(content: .paragraph(AttributedString(text)))]
@@ -157,5 +161,56 @@ struct MessageBlock {
       start = range.upperBound
     }
     return output + normalized(text[start...])
+  }
+}
+
+struct MarkdownDocument {
+  static let previewLimit = 2 * 1024 * 1024
+
+  static func supports(_ name: String) -> Bool {
+    ["md", "markdown"].contains((name as NSString).pathExtension.lowercased())
+  }
+
+  let blocks: [MessageBlock]
+  private var headings: [String: Int] = [:]
+
+  init(_ text: String) {
+    blocks = MessageBlock.markdown(text)
+    var duplicates: [String: Int] = [:]
+    for (index, block) in blocks.enumerated() {
+      guard case .heading(_, let title) = block.content else { continue }
+      let slug = String(title.characters).lowercased()
+        .filter { $0.isLetter || $0.isNumber || $0.isWhitespace || $0 == "-" || $0 == "_" }
+        .replacingOccurrences(of: " ", with: "-")
+      var suffix = duplicates[slug, default: 0]
+      var key = slug
+      while headings[key] != nil {
+        suffix += 1
+        key = slug + "-" + String(suffix)
+      }
+      duplicates[slug] = suffix
+      headings[key] = index
+    }
+  }
+
+  func destination(_ url: URL) -> Int? {
+    guard url.absoluteString.hasPrefix("#"), let fragment = url.fragment(percentEncoded: false)
+    else { return nil }
+    return fragment.isEmpty ? 0 : headings[fragment.lowercased()]
+  }
+
+  // A downloaded document cannot grant access to other files. Keep image
+  // descriptions and unsupported link labels as text, including in tables.
+  func inline(_ value: AttributedString) -> AttributedString {
+    var result = value
+    for run in value.runs {
+      if run.imageURL != nil { result[run.range].imageURL = nil }
+      if let url = run.link, destination(url) == nil,
+        !["http", "https", "mailto"].contains(url.scheme?.lowercased())
+      {
+        result[run.range].link = nil
+      }
+    }
+    return result
   }
 }

@@ -150,6 +150,65 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testMarkdownFile() throws {
+    #if !targetEnvironment(simulator)
+      throw XCTSkip("仅在隔离模拟器中分享测试文件")
+    #endif
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Desktop conversation'"))
+      .firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 8))
+    row.tap()
+    let plan = app.buttons["查看计划"].firstMatch
+    XCTAssertTrue(plan.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    plan.tap()
+    // The system keeps the originating document in the accessibility tree
+    // behind both the share extension and the draft's preview sheet.
+    func checkPreview(_ name: String) {
+      let page = app.scrollViews[name].firstMatch
+      let title = page.staticTexts["产品迭代计划"].firstMatch
+      XCTAssertTrue(title.waitForExistence(timeout: 8))
+      XCTAssertTrue(page.frame.intersects(title.frame))
+      XCTAssertTrue(page.staticTexts["版本 1.1 · 进行中"].firstMatch.exists)
+      let first = page.staticTexts["阶段"].firstMatch
+      XCTAssertGreaterThan(title.frame.height, first.frame.height)
+      XCTAssertGreaterThan(page.staticTexts["建议周次"].firstMatch.frame.minX, first.frame.maxX)
+      XCTAssertFalse(page.staticTexts["# 产品迭代计划"].exists)
+      capture(name)
+    }
+    checkPreview("markdown-file")
+    XCTAssertTrue(app.buttons["存储到文件"].firstMatch.isHittable)
+    let last = app.staticTexts["待验收"].firstMatch
+    if !last.isHittable {
+      app.staticTexts["建议周次"].firstMatch.swipeLeft()
+      XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      capture("markdown-file-wide")
+      last.swipeRight()
+    }
+    let link = app.links["发布"].firstMatch
+    XCTAssertTrue(link.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    link.tap()
+    let target = app.staticTexts["阶段二 发布验收"].firstMatch
+    XCTAssertTrue(target.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertFalse(app.staticTexts["产品迭代计划"].firstMatch.isHittable)
+    app.buttons["分享或用其他应用打开"].firstMatch.tap()
+    let create = openShareEntry(app)
+    checkPreview("markdown-share")
+    create.tap()
+    let preview = app.buttons["预览 迭代计划.md"].firstMatch
+    XCTAssertTrue(preview.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    preview.tap()
+    checkPreview("markdown-draft")
+    app.buttons["draft-preview-done"].firstMatch.tap()
+    XCTAssertTrue(preview.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertTrue(app.buttons["share-send"].firstMatch.isEnabled)
+    app.buttons["取消"].firstMatch.tap()
+  }
+
+  @MainActor
   func testReceivedFiles() throws {
     #if !targetEnvironment(simulator)
       throw XCTSkip("仅使用隔离的模拟器相册和文件目录")
@@ -1418,6 +1477,36 @@ final class Flow: XCTestCase {
     let create = app.buttons["创建会话"].firstMatch
     XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 60))
     return create
+  }
+
+  @MainActor
+  func testMarkdownBatch() throws {
+    #if !targetEnvironment(simulator)
+      throw XCTSkip("仅在模拟器使用分享样例")
+    #endif
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["--share-fixtures"]
+    app.launch()
+    let share = app.buttons["文档样例"].firstMatch
+    XCTAssertTrue(share.wait(for: \.isHittable, toEqual: true, timeout: 12))
+    share.tap()
+    let create = openShareEntry(app)
+    XCTAssertFalse(app.buttons["预览 说明.txt"].exists)
+    let preview = app.buttons["预览 排期.markdown"].firstMatch
+    XCTAssertTrue(preview.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    preview.tap()
+    XCTAssertTrue(app.staticTexts["下周排期"].firstMatch.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["周一评审"].firstMatch.isHittable)
+    app.buttons["draft-preview-done"].firstMatch.tap()
+    XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    create.tap()
+    let remove = app.buttons.matching(identifier: "remove-attachment")
+    XCTAssertTrue(remove.firstMatch.waitForExistence(timeout: 8))
+    XCTAssertEqual(remove.count, 2)
+    XCTAssertTrue(remove.element(boundBy: 0).label.contains("说明.txt"))
+    XCTAssertTrue(remove.element(boundBy: 1).label.contains("排期.markdown"))
+    app.buttons["取消"].firstMatch.tap()
   }
 
   @MainActor

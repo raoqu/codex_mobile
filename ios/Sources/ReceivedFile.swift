@@ -81,9 +81,10 @@ final class ReceivedFile {
       isPhoto = false
     }
     let type = UTType(filenameExtension: url.pathExtension)
-    if !preview && size <= 2 * 1024 * 1024
+    if !preview && size <= MarkdownDocument.previewLimit
       && (type?.conforms(to: .plainText) == true || type?.conforms(to: .sourceCode) == true
-        || ["md", "markdown", "json", "yaml", "yml", "log"].contains(url.pathExtension.lowercased()))
+        || MarkdownDocument.supports(name)
+        || ["json", "yaml", "yml", "log"].contains(url.pathExtension.lowercased()))
     {
       text = try? String(contentsOf: url, encoding: .utf8)
     } else {
@@ -233,7 +234,9 @@ struct FileViewer: View {
 
   @ViewBuilder
   private func preview(_ received: ReceivedFile) -> some View {
-    if let text = received.text {
+    if let text = received.text, MarkdownDocument.supports(received.url.lastPathComponent) {
+      MarkdownPreview(text: text).accessibilityIdentifier("markdown-file")
+    } else if let text = received.text {
       ScrollView {
         Text(verbatim: text).font(.body).textSelection(.enabled)
           .frame(maxWidth: .infinity, alignment: .leading).padding()

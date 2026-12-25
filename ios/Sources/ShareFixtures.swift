@@ -8,6 +8,7 @@
     let path: [Destination]
     @State private var images: [URL] = []
     @State private var note: URL?
+    @State private var markdown: URL?
 
     static func launchShortcut() async throws {
       guard let target = try ShareDestination.read(),
@@ -28,11 +29,12 @@
         client.data.projects.contains(where: { $0.group == "UI 验证" })
       {
         Group {
-          if let note, let first = images.first {
+          if let note, let markdown, let first = images.first {
             if path.isEmpty {
               HStack {
                 ShareLink("多图样例", items: images)
                 ShareLink("混合样例", items: [first, note])
+                ShareLink("文档样例", items: [note, markdown])
               }.buttonStyle(.borderedProminent)
             } else if case .draft(_, nil) = path.last {
               Button("导入快捷指令样例") {
@@ -62,6 +64,7 @@
             let first = directory.appending(path: "示例.png")
             let second = directory.appending(path: "图标.png")
             let text = directory.appending(path: "说明.txt")
+            let plan = directory.appending(path: "排期.markdown")
             try UIImage(named: "Terminal")!.pngData()!.write(to: first)
             try UIImage(
               systemName: "photo.fill",
@@ -69,8 +72,10 @@
                 .systemIndigo, renderingMode: .alwaysOriginal
               ).pngData()!.write(to: second)
             try Data("Local test".utf8).write(to: text)
+            try Data("# 下周排期\n\n**周一评审**".utf8).write(to: plan)
             images = [first, second]
             note = text
+            markdown = plan
           } catch { client.alert = error.localizedDescription }
         }
       }
