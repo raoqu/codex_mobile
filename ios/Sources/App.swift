@@ -193,7 +193,10 @@ private struct WorkspaceTabs: View {
           }
         case .chat(let id):
           if let c = client.data.chats.first(where: { $0.id == id }) {
-            Conversation(initialChat: c).id(id)
+            Conversation(initialChat: c) { branch in
+              guard path.last == destination else { return }
+              path.append(.chat(branch))
+            }.id(id)
           } else if client.data.selected == id && !client.loadingHistory {
             ContentUnavailableView(
               "会话已移出列表", systemImage: "archivebox", description: Text("会话可能已在桌面端归档。"))

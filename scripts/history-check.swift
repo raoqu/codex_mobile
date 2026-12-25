@@ -4,12 +4,12 @@ import Foundation
 func testRetryUnsent() {
   func failed(
     id: String = "original", status: String = "failed", compact: Bool = false,
-    turn: String? = nil, retries: Int? = 7,
+    turn: String? = nil, retries: Int? = 7, attachments: [Attachment]? = nil,
     error: String = "其他窗口仍占用这个会话，本条消息尚未发送。请关闭 Mac 上的该会话后重发。"
   ) -> Job {
     Job(
       id: id, chat: "chat", prompt: "两行\n原文", status: status, compact: compact, created: 0,
-      turn: turn, error: error, writerRetries: retries, attachments: nil)
+      turn: turn, error: error, writerRetries: retries, attachments: attachments)
   }
   let first = failed()
   let key = first.retryID!
@@ -27,8 +27,25 @@ func testRetryUnsent() {
   precondition([first, second].transcriptTurns == [second])
   let latest = failed(id: second.retryID!, status: "completed")
   precondition([first, second, latest].transcriptTurns == [latest])
-  let unrelated = failed(id: "other")
-  precondition([first, unrelated].transcriptTurns == [first, unrelated])
+  let duplicate = failed(id: "other")
+  precondition([first, duplicate].transcriptTurns == [duplicate])
+  precondition([first, duplicate, failed(id: key, status: "queued")].transcriptTurns.isEmpty)
+  let canceled = failed(id: key, status: "canceled")
+  let remaining = failed(id: duplicate.retryID!)
+  precondition([first, duplicate, remaining, canceled].transcriptTurns == [remaining, canceled])
+  let file = Attachment(name: "a", image: false, size: 1, batch: "a", digest: "abc")
+  var copy = file
+  copy.batch = "b"
+  let withFile = failed(id: "file", attachments: [file])
+  precondition(withFile.sameInput(as: failed(attachments: [copy])))
+  copy.digest = "def"
+  precondition(!withFile.sameInput(as: failed(attachments: [copy])))
+  precondition([first, withFile].transcriptTurns == [first, withFile])
+  var offered = failed(retries: nil)
+  offered.retry = "fork"
+  precondition(offered.retryID == key)
+  offered.branch = "child"
+  precondition(offered.retryID == nil)
 }
 
 testRetryUnsent()

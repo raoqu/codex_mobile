@@ -11,7 +11,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.37.1、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.38、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.38（iOS 构建号 44）修复桌面会话占用后重复排队，增加「在分支中继续」。可先用 `./deploy.sh ios` 更新客户端，保留配对。等 Mac 任务和队列清空后从服务外执行 `./deploy.sh host`，核对固定路径、签名、提交和 TLS 健康检查。旧主机只支持原会话重试，更新后已有的未发送消息也可使用分支。无需更新中继。
+
+`./dev.sh check` 的 TestRetry、TestWriterConflict 和 TestMobileDesktopRoundTrip 检查多个失败记录、并发重试、附件、旧客户端和桌面持锁期间的原生分支与上下文。模拟器 testRetryInBranch 和 testRetryUnsent 检查取消确认、原会话与分支重发、返回分支和草稿保留。
 
 1.37.1（iOS 构建号 43）移除「任务队列」的「完成」按钮，缩小标题与首条任务以及各条任务之间的间距。用 `./deploy.sh ios` 更新客户端，保留现有配对。模拟器 testTaskNavigation 检查队列间距及下滑关闭后重新打开的任务顺序，testQueueAndHistory 检查引导、取消和清空后下滑关闭。
 
@@ -219,7 +223,7 @@ ssh -o BatchMode=yes -o StrictHostKeyChecking=yes ultra 'cat "$HOME/Library/Appl
 
 项目根目录使用符号链接时，旧版主机可能把手机创建的会话误标为「仅供查看」。待该 Mac 的任务和队列清空后，用 `./deploy.sh host` 更新主机。同步完成后可在原会话继续输入，无需重新注册项目、重发任务、升级 iOS 或更新中继。`TestMobileSymlinkRoot` 使用临时目录和合成索引检查原会话排队、链接失效、目标变更和目录不匹配。
 
-部署时默认 MOBILE_DESKTOP=1，读取当前用户 CODEX_HOME，默认 ~/.codex。主机使用桌面内置程序 /Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex 来续接桌面会话。安装位置不同时，可设置 MOBILE_DESKTOP_BIN 后重新部署。未找到正确的桌面程序时历史仍可查看。点「+」进入空白会话后，直接返回不会保存。首次发送并开始执行时才写入桌面线程。桌面项目会在首轮额外发起一次临时的短标题生成请求，可能产生用量。生成前或失败时显示首条消息。手机可在桌面执行时排队，若完成后仍提示占用，请关闭 Mac 上对应的会话窗口。主机每约 2 秒同步桌面索引。下拉刷新或重新连接项目列表时会先读取索引。桌面移除项目后，手机草稿随项目隐藏，独立手动注册的目录保留。若桌面列表没有即时变化，可重新打开项目。开发环境默认关闭同步，按需运行 `MOBILE_DESKTOP=1 ./dev.sh`。UI 测试始终使用隔离项目目录和合成数据库。
+部署时默认 MOBILE_DESKTOP=1，读取当前用户 CODEX_HOME，默认 ~/.codex。主机使用桌面内置程序 /Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex 来续接桌面会话。安装位置不同时，可设置 MOBILE_DESKTOP_BIN 后重新部署。未找到正确的桌面程序时历史仍可查看。点「+」进入空白会话后，直接返回不会保存。首次发送并开始执行时才写入桌面线程。桌面项目会在首轮额外发起一次临时的短标题生成请求，可能产生用量。生成前或失败时显示首条消息。手机可在桌面执行时排队，切换桌面会话后，后台进程仍可能持有写锁。确认其他任务已完成再退出占用会话的桌面应用，或在手机上选择「在分支中继续」。主机每约 2 秒同步桌面索引。下拉刷新或重新连接项目列表时会先读取索引。桌面移除项目后，手机草稿随项目隐藏，独立手动注册的目录保留。若桌面列表没有即时变化，可重新打开项目。开发环境默认关闭同步，按需运行 `MOBILE_DESKTOP=1 ./dev.sh`。UI 测试始终使用隔离项目目录和合成数据库。
 
 1.8 的队列引导和默认并行需要更新每台 Go 主机及 iOS。无需改动中继。升级会保留原有身份和配对。旧版项目的调度默认值会一次性迁移为并行，单会话覆盖保留。若项目需要串行，在「⋮」中选择「切换为串行」。查看手机时可下拉刷新，若报告索引不可用，检查 host.log、CODEX_HOME 位置、当前用户对三个 SQLite 文件及 WAL 的读取权限。无需将数据库复制到手机。桌面历史可能包含敏感信息，配对仅限自己的设备。需要关闭桌面同步时使用 `MOBILE_DESKTOP=0 ./deploy.sh`。要清除磁盘历史缓存，可在停止服务后移走安装目录中的 desktop-pages 子目录。切勿删除桌面 SQLite、配对身份或移动任务状态文件。
 

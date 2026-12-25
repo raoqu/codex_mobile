@@ -965,6 +965,50 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testRetryInBranch() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
+    app.buttons["new-chat-mac-p"].tap()
+    let input = app.descendants(matching: .any)["composer"].firstMatch
+    XCTAssertTrue(input.waitForExistence(timeout: 6))
+    input.tap()
+    input.typeText("Branch setup")
+    let send = app.buttons["发送到任务队列"]
+    send.tap()
+    XCTAssertTrue(app.staticTexts["等待下一条消息"].waitForExistence(timeout: 8))
+    input.tap()
+    input.typeText("Keep context")
+    send.tap()
+    let branch = app.buttons["在分支中继续"]
+    XCTAssertTrue(branch.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    app.buttons["重试"].tap()
+    XCTAssertTrue(branch.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    XCTAssertFalse(app.buttons["waiting"].exists)
+    XCTAssertEqual(app.scrollViews.staticTexts.matching(identifier: "Keep context").count, 1)
+    capture("retry-branch")
+    branch.tap()
+    app.buttons["取消"].firstMatch.tap()
+    input.tap()
+    input.typeText("Draft")
+    branch.tap()
+    app.buttons["创建分支并发送"].tap()
+    XCTAssertTrue(app.staticTexts["分支收到原消息"].waitForExistence(timeout: 10))
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(app.buttons["查看分支"].waitForExistence(timeout: 6))
+    XCTAssertEqual(input.value as? String, "Draft")
+    XCTAssertFalse(app.buttons["重试"].exists)
+    app.buttons["查看分支"].tap()
+    XCTAssertTrue(app.staticTexts["分支收到原消息"].waitForExistence(timeout: 6))
+    app.buttons["会话菜单"].tap()
+    app.buttons["归档会话"].firstMatch.tap()
+    app.alerts.firstMatch.buttons["归档"].tap()
+    XCTAssertTrue(app.staticTexts["等待下一条消息"].waitForExistence(timeout: 6))
+    archiveExample(app)
+  }
+
+  @MainActor
   func testRetryUnsent() throws {
     let app = openExample("Retry setup")
     XCTAssertTrue(app.staticTexts["等待下一条消息"].waitForExistence(timeout: 8))

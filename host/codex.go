@@ -94,13 +94,20 @@ func codex(ctx context.Context, s *Store, r *run) error {
 	bin := cliPath()
 	if r.desktop != nil {
 		bin = r.desktop.bin
-		if r.thread != "" {
+		thread := r.thread
+		if r.forkThread != "" {
+			thread = r.forkThread
+		}
+		if thread != "" {
 			var status string
-			e := r.desktop.history.QueryRowContext(ctx, "SELECT coalesce((SELECT status FROM thread_turns WHERE thread_id=? ORDER BY rollout_ordinal DESC LIMIT 1),'')", r.thread).Scan(&status)
+			e := r.desktop.history.QueryRowContext(ctx, "SELECT coalesce((SELECT status FROM thread_turns WHERE thread_id=? ORDER BY rollout_ordinal DESC LIMIT 1),'')", thread).Scan(&status)
 			if e != nil {
 				return errors.New("无法确认桌面会话状态，请稍后重试")
 			}
 			if status == "inProgress" {
+				if r.forkThread != "" {
+					return errors.New("原会话正在执行，未创建分支")
+				}
 				return errWriterBusy
 			}
 		}
@@ -308,7 +315,11 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 				p := object{"cwd": r.path, "approvalPolicy": "never", "sandbox": mode,
 					"config": object{"features.default_mode_request_user_input": true}}
 				timer.Reset(startupTimeout)
-				if thread == "" {
+				if r.forkThread != "" {
+					stage = "创建会话分支"
+					p["threadId"], p["threadSource"], p["excludeTurns"] = r.forkThread, "user", true
+					e = send(2, "thread/fork", p)
+				} else if thread == "" {
 					stage = "创建会话"
 					if r.projectID != "" {
 						p["projectId"] = r.projectID
@@ -331,7 +342,7 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 				if m.Result.Sandbox.Type != expected || string(m.Result.ApprovalPolicy) != `"never"` {
 					return fmt.Errorf("Codex 未确认主机配置的任务权限 %s，未发送任务，请检查主机策略和版本", mode)
 				}
-				if m.Result.Thread.ID == "" || (thread != "" && thread != m.Result.Thread.ID) {
+				if m.Result.Thread.ID == "" || m.Result.Thread.ID == r.forkThread || (thread != "" && thread != m.Result.Thread.ID) {
 					return errors.New("Codex 返回的会话 ID 不匹配")
 				}
 				native := m.Result.Thread
@@ -339,6 +350,15 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 					return errors.New("Codex 项目归属已变化，请刷新后再发送")
 				}
 				thread = native.ID
+				// A fork is already durable. Bind it before the optional rename
+				// so a lost rename reply cannot create another child later.
+				if r.forkThread != "" {
+					s.Lock()
+					c := s.chat(j.Chat)
+					c.Thread, c.ForkFrom = thread, ""
+					s.commit()
+					s.Unlock()
+				}
 				if r.thread == "" && r.projectID != "" && !j.StartsChat {
 					stage = "设置会话标题"
 					timer.Reset(startupTimeout)
@@ -350,10 +370,12 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 				}
 				fallthrough
 			case "4":
-				s.Lock()
-				s.chat(j.Chat).Thread = thread
-				s.commit()
-				s.Unlock()
+				if r.forkThread == "" {
+					s.Lock()
+					s.chat(j.Chat).Thread = thread
+					s.commit()
+					s.Unlock()
+				}
 				submitted = true
 				timer.Reset(startupTimeout)
 				p := object{"threadId": thread}

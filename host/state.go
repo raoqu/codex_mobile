@@ -50,6 +50,7 @@ type Chat struct {
 	Title       string `json:"title"`
 	Mode        string `json:"mode"`
 	Thread      string `json:"thread,omitempty"`
+	ForkFrom    string `json:"forkFrom,omitempty"` // parent chat until the native fork is bound
 	Compactions int    `json:"compactions"`
 	Used        int64  `json:"used"`
 	Window      int64  `json:"window"`
@@ -67,6 +68,8 @@ type Job struct {
 	Attachments   []Attachment `json:"attachments,omitempty"`
 	FolderWait    string       `json:"waitingForFolder,omitempty"`
 	WriterRetries int          `json:"writerRetries,omitempty"`
+	Retry         string       `json:"retry,omitempty"` // "original" after rejection, "fork" when branching is also available
+	Branch        string       `json:"branch,omitempty"`
 	retryAt       time.Time
 	signature     string
 	ID            string `json:"id"`
@@ -125,6 +128,7 @@ type run struct {
 	desktop          *desktop
 	job              *Job
 	path, thread     string
+	forkThread       string
 	projectID, title string
 	stopWaiting      context.CancelCauseFunc
 	commands         chan control
@@ -271,7 +275,7 @@ func (s *Store) add(group, name, path string) error {
 	return s.save()
 }
 func conflict(p *Project, a, b *Chat) bool {
-	if a.ID == b.ID || a.Thread != "" && a.Thread == b.Thread {
+	if a.ID == b.ID || a.Thread != "" && a.Thread == b.Thread || a.ForkFrom == b.ID || b.ForkFrom == a.ID {
 		return true
 	}
 	if a.Project != b.Project {
@@ -322,9 +326,22 @@ func (s *Store) schedule() {
 			blocked = append(blocked, c)
 			continue
 		}
+		r := &run{job: j, path: p.Path, thread: c.Thread, commands: make(chan control), done: make(chan struct{})}
+		if c.ForkFrom != "" {
+			parent := s.chat(c.ForkFrom)
+			if parent == nil || parent.Project != p.ID || !parent.Desktop || parent.Hidden || parent.ReadOnly || parent.Thread == "" || p.nativeID == "" {
+				j.Status, j.Error = "canceled", "原会话已不可用，未创建分支。"
+				s.commit()
+				continue
+			}
+			if parent.archiving {
+				blocked = append(blocked, c)
+				continue
+			}
+			r.forkThread = parent.Thread
+		}
 		j.Status = "running"
 		j.retryAt = time.Time{}
-		r := &run{job: j, path: p.Path, thread: c.Thread, commands: make(chan control), done: make(chan struct{})}
 		if c.Desktop || p.linked() {
 			r.desktop = s.desktop
 			r.projectID, r.title = p.nativeID, c.Title
@@ -344,7 +361,8 @@ func (s *Store) work(r *run) {
 	defer s.Unlock()
 	j := r.job
 	j.expireQuestions()
-	if e == errWriterBusy && r.thread != "" && j.Turn == "" && ctx.Err() == nil && j.WriterRetries >= 0 && j.WriterRetries < len(writerDelays) {
+	rejected := e == errWriterBusy && r.thread != "" && j.Turn == "" && ctx.Err() == nil
+	if rejected && !isRetryID(j.ID) && j.WriterRetries >= 0 && j.WriterRetries < len(writerDelays) {
 		// Release the worker and keep this input in its original queue slot.
 		// The next attempt must pass all scheduling and desktop checks again.
 		delay := writerDelays[j.WriterRetries]
@@ -361,6 +379,9 @@ func (s *Store) work(r *run) {
 	} else if e != nil {
 		j.Status = "failed"
 		j.Error = e.Error()
+		if rejected && !j.Compact {
+			j.Retry = "original"
+		}
 		if errors.Is(e, errStopped) || ctx.Err() != nil {
 			j.Status = "interrupted"
 		}
@@ -404,7 +425,7 @@ func (s *Store) work(r *run) {
 }
 
 var errStopped = errors.New("已停止")
-var errWriterBusy = errors.New("其他窗口仍占用这个会话，本条消息尚未发送。请关闭 Mac 上的该会话后重发，或点项目旁的「+」并行开启新会话。")
+var errWriterBusy = errors.New("其他窗口仍占用这个会话，本条消息尚未发送。切换会话可能不会释放占用。请在 Mac 上完全退出占用会话的应用后重试。")
 var writerDelays = [...]time.Duration{
 	2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second,
 	30 * time.Second, 30 * time.Second, 30 * time.Second,
@@ -482,6 +503,15 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 			return "", invalid
 		}
 		switch a.Op {
+		case "retry", "forkRetry":
+			if i < 0 {
+				return "", invalid
+			}
+			var err error
+			id, err = s.retry(c, s.Jobs[i], a.Op == "forkRetry")
+			if err != nil {
+				return "", err
+			}
 		case "mode":
 			if !slices.Contains([]string{"parallel", "serial", "inherit"}, a.Text) {
 				return "", invalid
@@ -514,6 +544,18 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 						return id, nil
 					}
 					return "", invalid
+				}
+			}
+			if a.Op == "enqueue" {
+				source, err := s.checkEnqueue(a)
+				if err != nil {
+					return "", err
+				}
+				if source != nil {
+					if _, err := s.retry(c, source, false); err != nil {
+						return "", err
+					}
+					break
 				}
 			}
 			s.Jobs = append(s.Jobs, &Job{ID: id, Chat: c.ID, Prompt: a.Text, Attachments: a.upload.take(), Created: time.Now().Unix(), Status: "queued", Compact: a.Op == "compact"})

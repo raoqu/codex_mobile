@@ -614,8 +614,17 @@ final class Client: ObservableObject {
       files: [], answers: answers)
   }
 
-  func retry(_ job: Job) async throws {
-    guard let key = job.retryID, let origin = session else { return }
+  func retry(_ job: Job, fork: Bool) async throws -> String? {
+    guard let key = job.retryID, let origin = session, data.selected == job.chat,
+      !replaying, data.jobs.transcriptTurns.contains(job), !fork || job.retry == "fork"
+    else { throw CancellationError() }
+    if job.retry != nil {
+      let chat = try await perform(
+        fork ? "forkRetry" : "retry", chat: job.chat, job: job.id, id: key)
+      guard !chat.isEmpty, (chat != job.chat) == fork else { throw Failure("请刷新后核对重试结果") }
+      return fork ? chat : nil
+    }
+    // Compatibility with hosts that only support enqueue.
     let attachments = job.attachments ?? []
     var files: [DraftFile] = []
     if !attachments.isEmpty {
@@ -636,9 +645,10 @@ final class Client: ObservableObject {
       }
     }
     guard origin === session, data.selected == job.chat, online, !replaying,
-      data.jobs.contains(job), !data.order.contains(key)
+      data.jobs.transcriptTurns.contains(job), !data.order.contains(key)
     else { throw CancellationError() }
     try await perform("enqueue", chat: job.chat, text: job.prompt, id: key, files: files)
+    return nil
   }
 
   func setAutoArchive(enabled: Bool, keep: Int) async throws {

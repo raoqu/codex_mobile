@@ -7,6 +7,7 @@ struct Attachment: Codable, Equatable {
   let size: Int
   var ref: String?
   var batch: String?
+  var digest: String?
   var sizeLabel: String { ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file) }
 }
 
@@ -248,28 +249,62 @@ struct Job: Codable, Identifiable, Equatable {
   var summary: String?
   var waitingForFolder: String?
   let writerRetries: Int?
+  var retry: String?
+  var branch: String?
   var items: [Item]?
   let attachments: [Attachment]?
   var waiting: Bool { status == "queued" || status == "steering" }
 
-  // A missing turn alone is ambiguous. Only the host's explicit pre-submit
-  // writer rejection after automatic retries is safe to send again.
+  var retryMessage: String {
+    let reason = id.hasPrefix("retry-") ? "重试时 Mac 仍占用会话，消息未发送。" : "Mac 仍占用会话，消息未发送。"
+    let guidance =
+      retry == "fork"
+      ? "可在分支中保留上下文继续，或完全退出桌面应用后重试。"
+      : "切换会话可能不会释放占用，请完全退出桌面应用后重试。"
+    return reason + guidance
+  }
+
+  // A missing turn alone is ambiguous. Require a pre-submit rejection.
   var retryID: String? {
-    guard status == "failed", !compact, turn == nil, (writerRetries ?? 0) > 0,
-      error?.hasPrefix("其他窗口仍占用这个会话，本条消息尚未发送。") == true
+    guard status == "failed", !compact, turn == nil, branch == nil,
+      retry == "original" || retry == "fork"
+        || (retry == nil && (writerRetries ?? 0) > 0
+          && error?.hasPrefix("其他窗口仍占用这个会话，本条消息尚未发送。") == true)
     else { return nil }
     // One successor per failed attempt, even across devices and lost replies.
     let digest = SHA256.hash(data: Data(id.utf8))
     return "retry-" + digest.map { String(format: "%02x", $0) }.joined()
   }
+
+  func sameInput(as other: Job) -> Bool {
+    guard chat == other.chat, prompt == other.prompt, !compact, !other.compact else { return false }
+    return (attachments ?? []).elementsEqual(other.attachments ?? []) { a, b in
+      a.name == b.name && a.image == b.image && a.size == b.size
+        && (a.digest?.isEmpty == false
+          ? a.digest == b.digest : a.batch != nil && a.batch == b.batch)
+    }
+  }
 }
 
 extension Array where Element == Job {
   var transcriptTurns: [Job] {
-    // Keep the host's history intact. Once a retry is in the queue or the
-    // transcript, show it in place of the superseded failure.
+    // Older hosts can have distinct failed requests for the same input.
+    // Never hide queued jobs: the user must be able to cancel every one.
     let ids = Set(map(\.id))
-    return filter { !$0.waiting && $0.retryID.map(ids.contains) != true }
+    return indices.compactMap { index in
+      let job = self[index]
+      if job.waiting { return nil }
+      guard let key = job.retryID else { return job }
+      if ids.contains(key) { return nil }
+      if job.retry == nil
+        && self[(index + 1)...].contains(where: {
+          $0.status != "canceled" && job.sameInput(as: $0)
+        })
+      {
+        return nil
+      }
+      return job
+    }
   }
 }
 struct WeeklyQuota: Decodable, Equatable {

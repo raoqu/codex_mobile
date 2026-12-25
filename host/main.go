@@ -285,6 +285,12 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 				}
 				prior[i] = &copy
 			} else {
+				if j.unsent() {
+					j = s.retryView(j, &c.Chat)
+					if j == nil {
+						continue
+					}
+				}
 				// Translate old resume failures for existing phones without
 				// changing history or resubmitting an earlier request.
 				if j.Status == "failed" && j.Turn == "" && writerConflict(c.Thread, j.Error) {

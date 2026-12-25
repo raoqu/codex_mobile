@@ -64,6 +64,9 @@ func TestMobileDesktopRoundTrip(t *testing.T) {
 			return
 		}
 		n := calls.Add(1)
+		if n == 5 && (!strings.Contains(string(b), "third-on-phone") || !strings.Contains(string(b), "continue-in-branch")) {
+			t.Error("fork lost recent history or retry input")
+		}
 		if n == 4 {
 			if !strings.Contains(string(b), "new-desktop-chat") || strings.Contains(string(b), "first-on-phone") {
 				t.Error("expected a separate desktop thread")
@@ -356,4 +359,34 @@ func TestMobileDesktopRoundTrip(t *testing.T) {
 		calls.Load() != 4 || titles.Load() != 1 {
 		t.Fatal("restore after disabling the rule lost a conversation or called the model")
 	}
+
+	// A deselected desktop conversation may keep its writer indefinitely.
+	// Resume must fail before submission, but a user-requested native fork
+	// can continue with the full history without touching the parent's lock.
+	desktopClient(func(call func(string, object) object) {
+		call("thread/resume", object{"threadId": tid, "cwd": root, "excludeTurns": true})
+		failed := &Job{ID: "blocked", Chat: id, Status: "failed", Prompt: "continue-in-branch", Error: errWriterBusy.Error(), WriterRetries: 7}
+		s.Jobs = append(s.Jobs, failed)
+		if _, err := s.act(ctx, Action{Op: "retry", Chat: id, Job: failed.ID}); err != nil {
+			t.Fatal(err)
+		}
+		s.workers.Wait()
+		last := s.Jobs[len(s.Jobs)-1]
+		if !last.unsent() || last.waiting() || calls.Load() != 4 || last.ID != failed.retryID() {
+			t.Fatal("still locked, expected immediate rejection before turn/start")
+		}
+		a := Action{Op: "forkRetry", Chat: id, Job: last.ID}
+		branch, err := s.act(ctx, a)
+		if err != nil || branch == id || branch == "" {
+			t.Fatal("fork", branch, err)
+		}
+		finish()
+		if c := s.chat(branch); c == nil || c.Thread == tid || c.Thread == "" || c.Title != "分支 · Desktop edit" || c.Project != s.chat(id).Project || s.chat(id).Thread != tid {
+			t.Fatalf("invalid branch %+v", c)
+		}
+		s = boot()
+		if again, err := s.act(ctx, a); err != nil || again != branch || calls.Load() != 5 {
+			t.Fatal("lost reply created another branch", again, err)
+		}
+	})
 }

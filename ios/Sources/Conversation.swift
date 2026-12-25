@@ -2,6 +2,7 @@ import SwiftUI
 
 struct Conversation: View {
   let initialChat: Chat
+  let openBranch: (String) -> Void
   var chat: Chat { client.data.chats.first { $0.id == initialChat.id } ?? initialChat }
   @EnvironmentObject var client: Client
   @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
@@ -12,6 +13,7 @@ struct Conversation: View {
   @State private var lastSentID: String?
   @State private var sending = false
   @State private var retrying: String?
+  @State private var branchSource: Job?
   @State private var history = false
   @State private var replay: Job?
   @State private var queue = false
@@ -160,6 +162,16 @@ struct Conversation: View {
       "压缩将概括较早的上下文，可能消耗 Token。历史输出仍可查看。", isPresented: $confirm, titleVisibility: .visible
     ) {
       Button("加入压缩任务") { client.act("compact", chat: chat.id) }
+    }
+    .alert(
+      "在分支中继续？",
+      isPresented: Binding(get: { branchSource != nil }, set: { if !$0 { branchSource = nil } }),
+      presenting: branchSource
+    ) { job in
+      Button("创建分支并发送") { retry(job, fork: true) }
+      Button("取消", role: .cancel) {}
+    } message: { _ in
+      Text("新分支会保留原会话的上下文。这条消息和原附件只会发送到新分支。")
     }
     .sheet(item: $replay) { job in
       CachedReplay(job: job).preferredColorScheme(appearance.scheme)
@@ -332,31 +344,45 @@ struct Conversation: View {
     TurnView(
       job: job, all: history, onExpand: { following = false }, replay: { replay = job },
       replaced: prompt?.replacesMessage == true ? prompt?.id : nil)
-    if job.retryID != nil && !unavailable {
+    if let branch = job.branch, client.data.chats.contains(where: { $0.id == branch }) {
       Button {
-        retry(job)
+        openBranch(branch)
       } label: {
-        if retrying == job.id {
-          HStack {
+        Label("查看分支", systemImage: "arrow.triangle.branch")
+      }.buttonStyle(.bordered)
+    } else if job.retryID != nil && !unavailable {
+      HStack {
+        Button {
+          retry(job)
+        } label: {
+          if retrying == job.id {
             ProgressView().controlSize(.small)
-            Text("正在重试…")
+          } else {
+            Label("重试", systemImage: "arrow.clockwise")
           }
-        } else {
-          Label("重试", systemImage: "arrow.clockwise")
+        }
+        .accessibilityHint("在当前会话重新发送这条消息和原附件")
+        if job.retry == "fork" {
+          Button {
+            branchSource = job
+          } label: {
+            Label("在分支中继续", systemImage: "arrow.triangle.branch")
+          }
         }
       }
       .font(.subheadline.weight(.semibold)).buttonStyle(.bordered).tint(Color.iris)
       .controlSize(.large).disabled(!canSubmit)
-      .accessibilityHint("在当前会话重新发送这条消息和原附件")
     }
   }
-  private func retry(_ job: Job) {
+  private func retry(_ job: Job, fork: Bool = false) {
     guard canSubmit, !unavailable, chat.id == job.chat else { return }
     retrying = job.id
     Task {
       defer { retrying = nil }
       do {
-        try await client.retry(job)
+        if let branch = try await client.retry(job, fork: fork) {
+          openBranch(branch)
+        }
         following = true
       } catch is CancellationError {
       } catch { client.alert = error.localizedDescription }
@@ -578,7 +604,8 @@ struct TurnView: View {
         if (job.items ?? []).isEmpty, let summary = job.summary { Prose(job: job, text: summary) }
       }
       if let error = job.error {
-        Label(error, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(
+        let message = job.retryID == nil ? error : job.retryMessage
+        Label(message, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(
           Color.errorText
         )
         .textSelection(.enabled)

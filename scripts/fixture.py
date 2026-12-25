@@ -11,6 +11,7 @@ import uuid
 
 thread = str(uuid.uuid4())
 project = None
+branch_title = None
 ephemeral = False
 answered = threading.Event()
 
@@ -45,12 +46,13 @@ def fixture_home():
 
 def record_thread(prompt):
     home = fixture_home()
+    now = int(time.time())
     with sqlite3.connect(home / "state_5.sqlite") as db:
         db.execute("""INSERT INTO threads VALUES(?,?,'p',NULL,?,'',1800000000000,0,0,0,
                     'vscode','codex_mobile','user',0,NULL)""", (thread, str(Path.cwd()), prompt))
     with sqlite3.connect(home / "thread_history_1.sqlite") as db:
         db.execute("INSERT INTO thread_history_projection_state VALUES(?,'v1',1,1)", (thread,))
-        db.execute("INSERT INTO thread_turns VALUES(?,'round',1,1800000000,'completed','u','a',1800000001)", (thread,))
+        db.execute("INSERT INTO thread_turns VALUES(?,'round',1,?,'completed','u','a',?)", (thread, now, now))
 
 
 for line in sys.stdin:
@@ -76,20 +78,30 @@ for line in sys.stdin:
         emit(id=m["id"], result=dict(rateLimitsByLimitId=dict(codex=dict(
             primary=dict(usedPercent=6, windowDurationMins=300, resetsAt=now + 7200),
             secondary=dict(usedPercent=used, windowDurationMins=10080, resetsAt=now + 174600)))))
-    elif m["method"] in ("thread/start", "thread/resume"):
-        thread = params.get("threadId", thread)
+    elif m["method"] in ("thread/start", "thread/resume", "thread/fork"):
+        if m["method"] == "thread/fork":
+            assert (fixture_home() / f"writer-{params['threadId']}").read_text() == "held"
+            assert params["excludeTurns"] and params["threadSource"] == "user"
+            project = "p"
+        else:
+            thread = params.get("threadId", thread)
+            project = params.get("projectId")
         if m["method"] == "thread/resume" and (lock := fixture_home() / f"writer-{thread}").exists():
             # Exercise a real backoff, then reproduce the terminal rejection
             # at resume without spending two minutes on the remaining delays.
-            if lock.read_text() == "busy":
-                lock.write_text("last")
+            phase = lock.read_text()
+            if phase in ("busy", "busy-fork", "held"):
+                if phase != "held":
+                    lock.write_text("last" if phase == "busy" else "last-fork")
                 error = f"thread {thread} already has an active writer"
             else:
-                lock.unlink()
+                if phase == "last-fork":
+                    lock.write_text("held")
+                else:
+                    lock.unlink()
                 error = "其他窗口仍占用这个会话，本条消息尚未发送。请关闭 Mac 上的该会话后重发，或点项目旁的「+」并行开启新会话。"
             emit(id=m["id"], error=dict(message=error))
             continue
-        project = params.get("projectId")
         ephemeral = params.get("ephemeral", False)
         modes = {"workspace-write": "workspaceWrite", "danger-full-access": "dangerFullAccess", "read-only": "readOnly"}
         emit(id=m["id"], result=dict(thread=dict(id=thread, projectId=project), approvalPolicy=params["approvalPolicy"], sandbox=dict(type=modes[params["sandbox"]])))
@@ -103,15 +115,19 @@ for line in sys.stdin:
         finish("本轮收到 Blue")
     elif m["method"] == "turn/start":
         if project == "p":
-            record_thread(params["input"][0]["text"])
+            record_thread(branch_title or params["input"][0]["text"])
         emit(id=m["id"], result=dict(turn=dict(id="round")))
         event("turn/started", turn=dict(id="round"))
         if ephemeral:
             time.sleep(5)
             finish('{"title":"Phone title"}')
-        elif params["input"][0].get("text") == "Retry setup":
-            (fixture_home() / f"writer-{thread}").write_text("busy")
+        elif params["input"][0].get("text") in ("Retry setup", "Branch setup"):
+            phase = "busy-fork" if params["input"][0]["text"] == "Branch setup" else "busy"
+            (fixture_home() / f"writer-{thread}").write_text(phase)
             finish("等待下一条消息")
+        elif params["input"][0].get("text") == "Keep context":
+            assert branch_title
+            finish("分支收到原消息")
         elif params["input"][0].get("text") == "Retry original":
             finish("已收到原消息")
         elif params["input"][0].get("text") == "Interactive example":
@@ -204,6 +220,8 @@ for line in sys.stdin:
                     second, status="completed", aggregatedOutput="second output"))).start()
             threading.Timer(8 if project else 34, finish).start()
     elif m["method"] == "thread/name/set":
+        if project == "p":
+            branch_title = params["name"]
         with sqlite3.connect(fixture_home() / "state_5.sqlite") as db:
             db.execute("UPDATE threads SET name=? WHERE id=?", (params["name"], params["threadId"]))
         emit(id=m["id"], result={})
