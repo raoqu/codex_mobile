@@ -93,13 +93,20 @@
 
 1.10 的空白会话入口、首条消息与会话一起保存、桌面短标题和项目移除同步需升级 Go 主机及 iOS，沿用已有配对和中继。新版手机连接旧主机时仍可在首次发送时分两次创建和入队，标题使用首条消息。旧手机连接新主机仍只创建标题草稿。
 
-Apple Development 团队 4KWT6HL672，叶证书 SHA-1 为 F819C0842C0FAC385565783C2CE60FB902D8F241。主机标识 cc.raoqu.codex-mobile.host，iOS 标识 cc.raoqu.codex-mobile，内嵌扩展 PlugIns/Share.appex 标识 cc.raoqu.codex-mobile.Share。两者使用同团队的钥匙串访问组 `$(AppIdentifierPrefix)cc.raoqu.codex-mobile.sharing`，主应用保留原私有组作为第一组。扩展和主应用分别验签。主机和模拟器包通过 scripts/sign.sh 使用钥匙串固定签名，真机包由 Xcode 开发签名后校验同一证书。预期要求在 scripts/host.req 与 scripts/sign.sh。证书更换需要同步更新、重新验证固定安装位置和权限。未验证所有系统权限在升级后的延续性。
+Apple Development 团队 4KWT6HL672，叶证书 SHA-1 为 F819C0842C0FAC385565783C2CE60FB902D8F241。主机标识 cc.raoqu.codex-mobile.host，iOS 标识 cc.raoqu.codex-mobile，内嵌扩展 PlugIns/Share.appex 标识 cc.raoqu.codex-mobile.Share。两者使用同团队的钥匙串访问组 `$(AppIdentifierPrefix)cc.raoqu.codex-mobile.sharing`，主应用保留原私有组作为第一组。扩展和主应用分别验签。主机和模拟器包通过 scripts/sign.sh 使用钥匙串固定签名，真机包由 Xcode 开发签名后校验同一证书。
+
+Mac 主机升级前，用 `scripts/host.req` 验证新旧文件的证书和标识，再核对两者的 `TeamIdentifier`、`Identifier` 和 `designated =>`（DR）是否一致。首次安装只核对新文件与上述配置。验签失败或身份变化时停止发布。更换证书或启动路径须先说明重新授权风险并取得用户明确同意。签名身份稳定也无法保证所有权限都能延续。
 
 发布清单使用仓库外的 P-256 私钥 SIGNING_KEY_FILE，默认 ~/.config/codex-mobile/release.key。固定公钥文件 scripts/release.pub 的 SHA-256 为 2f88ec81588050dc85c4527cce3d0e6f376b1f8a5aefa0ebae2c1167b45e8c98。私钥首次独立配置，目录 0700，文件 0600，由维护者备份。构建不会补建私钥。更换身份前单独审核公钥和已知指纹。
 
 ```bash
+D="$HOME/Library/Application Support/codex-mobile"
 codesign --verify --strict -R scripts/host.req dist/macos-arm64/host
-codesign -d -r- dist/macos-arm64/host
+codesign -dvv -r- dist/macos-arm64/host
+if [ -f "$D/host" ]; then
+  codesign --verify --strict -R scripts/host.req "$D/host"
+  codesign -dvv -r- "$D/host"
+fi
 scripts/sign.sh device dist/iphoneos/CodexMobile.app
 openssl dgst -sha256 -verify scripts/release.pub -signature dist/SHA256SUMS.sig dist/SHA256SUMS
 (cd dist && shasum -a 256 -c SHA256SUMS)
@@ -193,6 +200,8 @@ du -sh "$D/desktop-pages"
 ## 注册项目、检查与回滚
 
 确认无运行中或排队中的任务后再更换版本、停止服务或注册项目。项目路径只接受 Mac 上已有的可信目录。用同一路径重新 add 可以更改名称或分组。
+
+回滚前按「构建与身份」核对目标版本的 `host`，并检查其 `service.plist` 的 `ProgramArguments[0]`。若指向 `current/host` 或版本目录，不直接回滚到该配置。升级或回滚后，核对 `launchctl print` 的 `program` 为安装根目录下的固定文件 `$D/host`，再按下方命令验签、比较文件并探测服务。
 
 ```bash
 D="$HOME/Library/Application Support/codex-mobile"
