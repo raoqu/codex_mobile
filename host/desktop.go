@@ -117,12 +117,29 @@ func shortText(text string, n int) string {
 	}
 	return text
 }
-func usableRoot(path string) bool {
-	if !filepath.IsAbs(path) || filepath.Clean(path) == "/" {
-		return false
+
+// Stat each directory once per scan. A project symlink can change targets
+// between refreshes, and many threads can share the same resolved cwd.
+type catalogDirs map[string]os.FileInfo
+
+func (dirs catalogDirs) lookup(path string) os.FileInfo {
+	if !filepath.IsAbs(path) {
+		return nil
+	}
+	if info, ok := dirs[path]; ok {
+		return info
 	}
 	info, err := os.Stat(path)
-	return err == nil && info.IsDir()
+	if err != nil || !info.IsDir() {
+		info = nil
+	}
+	dirs[path] = info
+	return info
+}
+
+func (dirs catalogDirs) same(a, b string) bool {
+	left, right := dirs.lookup(a), dirs.lookup(b)
+	return left != nil && right != nil && os.SameFile(left, right)
 }
 
 type turnStamp struct {
@@ -165,6 +182,7 @@ func (d *desktop) catalog(ctx context.Context) (catalog, error) {
 	defer rows.Close()
 	byID := map[string]*Project{}
 	byRoot := map[string]*Project{}
+	dirs := catalogDirs{}
 	_, binErr := os.Stat(d.bin)
 	for rows.Next() {
 		var id, name, path string
@@ -180,7 +198,8 @@ func (d *desktop) catalog(ctx context.Context) (catalog, error) {
 			if pins[id] > 0 {
 				group = "置顶项目"
 			}
-			p := &Project{nativeID: id, ID: "mac-" + id, Name: name, Path: path, Group: group, Mode: defaultProjectMode, Desktop: true, ReadOnly: binErr != nil || !usableRoot(path)}
+			readOnly := binErr != nil || dirs.lookup(path) == nil || dirs.same(path, "/")
+			p := &Project{nativeID: id, ID: "mac-" + id, Name: name, Path: path, Group: group, Mode: defaultProjectMode, Desktop: true, ReadOnly: readOnly}
 			index.projects = append(index.projects, p)
 			byID[id] = p
 		}
@@ -273,7 +292,7 @@ func (d *desktop) catalog(ctx context.Context) (catalog, error) {
 		c.version = fmt.Sprintf("%s:%s:%s:%d", st.version, st.status, st.id, c.Updated)
 		c.native = st.turnStamp
 		c.Busy = st.status == "inProgress"
-		c.ReadOnly = p.ReadOnly || binErr != nil || filepath.Clean(cwd) != p.Path || st.version == ""
+		c.ReadOnly = p.ReadOnly || st.version == "" || !dirs.same(cwd, p.Path)
 		index.chats = append(index.chats, c)
 	}
 	if hasLoose {

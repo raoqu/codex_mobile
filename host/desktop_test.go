@@ -28,8 +28,8 @@ func testDB(t *testing.T, dir, name string) *sql.DB {
 	t.Cleanup(func() { db.Close() })
 	return db
 }
-func TestDesktopSync(t *testing.T) {
-	dir, home := t.TempDir(), t.TempDir()
+func testDesktopDBs(t *testing.T, home string) (*sql.DB, *sql.DB, *sql.DB) {
+	t.Helper()
 	meta := testDB(t, home, "state_5.sqlite")
 	settings := testDB(t, home, ".codex-global-state.sqlite")
 	history := testDB(t, home, "thread_history_1.sqlite")
@@ -37,18 +37,24 @@ func TestDesktopSync(t *testing.T) {
  CREATE TABLE project_roots(project_id TEXT,path TEXT,position INT);
  CREATE TABLE threads(id TEXT,cwd TEXT,project_id TEXT,name TEXT,title TEXT,preview TEXT,recency_at_ms INT,updated_at_ms INT,updated_at INT,is_pinned INT,source TEXT,originator TEXT,thread_source TEXT,archived INT,attached_thread_parent_id TEXT);
  INSERT INTO projects VALUES ('p','Codex project',0);`)
+	sqlExec(t, settings, "CREATE TABLE settings(scope TEXT,key TEXT,value TEXT)")
+	sqlExec(t, history, `CREATE TABLE thread_history_projection_state(thread_id TEXT,items_revision TEXT,next_rollout_ordinal INT,next_rollout_byte_offset INT);
+ CREATE TABLE thread_turns(thread_id TEXT,turn_id TEXT,rollout_ordinal INT,started_at INT,status TEXT, first_user_item_id TEXT, final_agent_item_id TEXT,completed_at INT);
+ CREATE TABLE thread_items(thread_id TEXT,turn_id TEXT,item_id TEXT,rollout_ordinal INT,item_type TEXT,item_json TEXT);`)
+	return meta, settings, history
+}
+
+func TestDesktopSync(t *testing.T) {
+	dir, home := t.TempDir(), t.TempDir()
+	meta, settings, history := testDesktopDBs(t, home)
 	sqlExec(t, meta, "INSERT INTO project_roots VALUES ('p',?,0)", dir)
 	for _, id := range []string{"a", "other", "archived", "agent"} {
 		sqlExec(t, meta, `INSERT INTO threads VALUES(?,?,NULL,NULL,?,'',1000,0,0,0,'vscode','Codex Desktop','user',?,?)`, id, dir, id, id == "archived", map[string]any{"agent": "parent"}[id])
 	}
-	sqlExec(t, settings, `CREATE TABLE settings(scope TEXT,key TEXT,value TEXT);
- INSERT INTO settings VALUES('global','projectless-thread-ids','["other"]'),('global','pinned-project-ids','["old"]'),('global','thread-project-assignments','{"a":{"projectKind":"local","projectId":"old"}}');`)
+	sqlExec(t, settings, `INSERT INTO settings VALUES('global','projectless-thread-ids','["other"]'),('global','pinned-project-ids','["old"]'),('global','thread-project-assignments','{"a":{"projectKind":"local","projectId":"old"}}');`)
 	alias, _ := json.Marshal(map[string]any{"local:" + home: map[string]string{"old": "p"}})
 	sqlExec(t, settings, "INSERT INTO settings VALUES('global','app-server-project-id-by-legacy-project-id-by-host',?)", string(alias))
-	sqlExec(t, history, `CREATE TABLE thread_history_projection_state(thread_id TEXT,items_revision TEXT,next_rollout_ordinal INT,next_rollout_byte_offset INT);
- CREATE TABLE thread_turns(thread_id TEXT,turn_id TEXT,rollout_ordinal INT,started_at INT,status TEXT, first_user_item_id TEXT, final_agent_item_id TEXT,completed_at INT);
- CREATE TABLE thread_items(thread_id TEXT,turn_id TEXT,item_id TEXT,rollout_ordinal INT,item_type TEXT,item_json TEXT);
- INSERT INTO thread_history_projection_state VALUES('a','r1',200,50),('other','r1',1,10);
+	sqlExec(t, history, `INSERT INTO thread_history_projection_state VALUES('a','r1',200,50),('other','r1',1,10);
  INSERT INTO thread_turns VALUES('other','invisible',1,1,'completed',NULL,NULL,2);
  WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<23)
  INSERT INTO thread_turns SELECT 'a','t'||n,n,n,'completed','u','a',n+1 FROM seq;
@@ -195,6 +201,70 @@ func TestDesktopSync(t *testing.T) {
 	if !s.project("mac-p").Hidden || !s.chat(draft).Hidden {
 		t.Fatal("stale sidebar mapping resurrected a deleted project")
 	}
+}
+
+func TestMobileSymlinkRoot(t *testing.T) {
+	home, dir, target := t.TempDir(), t.TempDir(), t.TempDir()
+	link := filepath.Join(dir, "project")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	meta, _, history := testDesktopDBs(t, home)
+	sqlExec(t, meta, "INSERT INTO project_roots VALUES ('p',?,0)", link)
+	sqlExec(t, meta, `INSERT INTO threads VALUES('t',?,'p','Phone','','',1000,0,0,0,'vscode','codex_mobile','user',0,NULL)`, target)
+	sqlExec(t, history, `INSERT INTO thread_history_projection_state VALUES('t','r1',1,10);
+ INSERT INTO thread_turns VALUES('t','turn',1,1,'inProgress','u',NULL,NULL);`)
+	d, err := openDesktop(home, dir, os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.close()
+	ctx := context.Background()
+	s, err := load(ctx, filepath.Join(dir, "state"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.desktop = d
+	s.Chats = []*Chat{{ID: "phone", Thread: "t", Project: "mac-p", Desktop: true, ReadOnly: true}}
+	check := func(chatReadOnly, projectReadOnly bool) {
+		t.Helper()
+		s.refreshDesktop()
+		c, p := s.chat("phone"), s.project("mac-p")
+		if s.syncIssue != "" || len(s.Chats) != 1 || c == nil || !c.Busy || c.ReadOnly != chatReadOnly ||
+			p == nil || c.Project != p.ID || p.Path != link || p.ReadOnly != projectReadOnly {
+			t.Fatalf("want chat/project readOnly=%v/%v, got chat=%+v project=%+v issue=%s", chatReadOnly, projectReadOnly, c, p, s.syncIssue)
+		}
+	}
+	check(false, false)
+	if _, err := s.act(ctx, Action{Op: "enqueue", Chat: "phone", Text: "follow up"}); err != nil || len(s.Jobs) != 1 || !s.Jobs[0].waiting() {
+		t.Fatal("could not queue on the original mobile chat", err)
+	}
+	subdir := filepath.Join(target, "child")
+	if err := os.Mkdir(subdir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	sqlExec(t, meta, "UPDATE threads SET cwd=?", subdir)
+	check(true, false)
+	sqlExec(t, meta, "UPDATE threads SET cwd=?", target)
+	check(false, false)
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	check(true, true)
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
+	check(true, false)
+	if _, err := s.act(ctx, Action{Op: "enqueue", Chat: "phone", Text: "wrong root"}); err == nil {
+		t.Fatal("accepted work after the project link changed targets")
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/", link); err != nil {
+		t.Fatal(err)
+	}
+	check(true, true)
 }
 
 func TestBootstrapAndDesktopProject(t *testing.T) {
