@@ -589,6 +589,14 @@ private struct GroupedOutput: View {
   var onExpand: () -> Void = {}
   @State private var expanded = false
 
+  private var symbol: String {
+    switch group.first.groupKind {
+    case .files: return "doc.text"
+    case .tool: return "wrench.and.screwdriver"
+    default: return "terminal"
+    }
+  }
+
   var body: some View {
     if let label = group.label(jobStatus: job.status) {
       VStack(alignment: .leading, spacing: 6) {
@@ -597,8 +605,7 @@ private struct GroupedOutput: View {
           expanded.toggle()
         } label: {
           HStack(spacing: 7) {
-            Image(
-              systemName: group.first.groupKind == .tool ? "wrench.and.screwdriver" : "terminal")
+            Image(systemName: symbol)
             Text(label)
             Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
               .rotationEffect(.degrees(expanded ? 90 : 0))
@@ -611,8 +618,12 @@ private struct GroupedOutput: View {
         .accessibilityValue(expanded ? "已展开" : "已折叠")
         if expanded {
           VStack(alignment: .leading, spacing: 6) {
-            ForEach(group.items) { item in
-              Output(job: job, item: item)
+            if group.first.groupKind == .files {
+              fileList
+            } else {
+              ForEach(group.items) { item in
+                Output(job: job, item: item)
+              }
             }
           }.padding(.leading, 12).overlay(alignment: .leading) {
             Rectangle().fill(.quaternary).frame(width: 1)
@@ -622,6 +633,22 @@ private struct GroupedOutput: View {
     } else {
       Output(job: job, item: group.first)
     }
+  }
+
+  private var fileList: some View {
+    let paths = group.filePaths
+    return VStack(alignment: .leading, spacing: 9) {
+      if paths.isEmpty {
+        Text("暂无文件路径").font(.footnote).foregroundStyle(.secondary)
+      }
+      ForEach(paths, id: \.self) { path in
+        if path != paths.first { Divider() }
+        Text(verbatim: path).font(.system(.footnote, design: .monospaced))
+          .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(12).background(Color.paper, in: .rect(cornerRadius: 12))
   }
 }
 
@@ -670,8 +697,7 @@ struct Output: View {
       } label: {
         Label(
           item.text.isEmpty ? "执行详情" : item.text,
-          systemImage: item.kind == "files"
-            ? "doc.text" : item.kind == "plan" ? "checklist" : "terminal"
+          systemImage: item.kind == "plan" ? "checklist" : "terminal"
         )
         .font(.footnote).lineLimit(1).foregroundStyle(
           item.kind == "failed" || item.status == "failed" ? Color.errorText : Color.secondary)

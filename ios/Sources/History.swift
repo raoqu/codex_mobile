@@ -182,6 +182,7 @@ struct Item: Codable, Identifiable, Equatable {
   var questions: [InputQuestion]?
 
   var groupKind: OutputGroup.Kind? {
+    if kind == "files" { return .files }
     if kind == "command" || kind == "failed" { return .command }
     guard kind == "tool" else { return nil }
     // Older mobile turns shared "tool" with web searches and MCP calls.
@@ -192,7 +193,7 @@ struct Item: Codable, Identifiable, Equatable {
 
 // Keep expansion state as a run grows. Ungrouped items always break the run.
 struct OutputGroup: Identifiable {
-  enum Kind { case command, tool }
+  enum Kind { case command, tool, files }
 
   let items: ArraySlice<Item>
   var first: Item { items[items.startIndex] }
@@ -212,11 +213,27 @@ struct OutputGroup: Identifiable {
     return groups
   }
 
+  // Only the expanded list deduplicates paths. Keep the original events for
+  // stream updates and for replay, which may expose only part of this group.
+  var filePaths: [String] {
+    var seen = Set<String>()
+    var paths: [String] = []
+    for item in items where item.kind == "files" {
+      guard let detail = item.detail else { continue }
+      for line in detail.split(whereSeparator: \.isNewline) where !line.allSatisfy(\.isWhitespace) {
+        let path = String(line)
+        if seen.insert(path).inserted { paths.append(path) }
+      }
+    }
+    return paths
+  }
+
   func label(jobStatus: String) -> String? {
     guard let kind = first.groupKind else { return nil }
     let live = jobStatus == "running" || jobStatus == "desktop"
     let running = live && items.contains { $0.status == "running" || $0.status == "inProgress" }
     switch kind {
+    case .files: return "文件变更"
     case .command: return (running ? "正在执行" : "执行了") + " \(items.count) 条命令"
     case .tool: return running ? "正在调用工具 · \(items.count) 次" : "调用了 \(items.count) 次工具"
     }

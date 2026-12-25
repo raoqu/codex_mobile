@@ -131,6 +131,15 @@ for line in sys.stdin:
             threading.Timer(3, lambda: event("item/agentMessage/delta", itemId="browser",
                                              delta=' workspace startup failure"}')).start()
             threading.Timer(6, finish).start()
+        elif params["input"][0].get("text") == "File batch":
+            def change(key, *paths):
+                event("item/completed", item=dict(id=key, type="fileChange",
+                                                   changes=[dict(path=p) for p in paths]))
+
+            change("files-a", "src/Chat.swift", "src/Chat.swift")
+            change("files-b", "tests/Chat.swift", "src/Chat.swift")
+            threading.Timer(6, change, args=("files-c", "docs/使用 说明.md", "tests/Chat.swift")).start()
+            threading.Timer(13, finish).start()
         elif params["input"][0].get("text") == "Tool batch":
             for i in range(2):
                 event("item/completed", item=dict(id=f"search-{i}", type="mcpToolCall",

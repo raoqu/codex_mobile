@@ -11,7 +11,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.36、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.37、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.37（iOS 构建号 42）将连续的文件变更收为一个「文件变更」入口，展开后按完整路径去重。用下文的 `./deploy.sh ios` 更新客户端即可，沿用现有主机、配对和中继。已有会话中的文件变更也按此方式显示。
+
+`./dev.sh check` 中的 scripts/history-check.swift 验证文件变更分组、同名文件、去重顺序和回放进度。模拟器 testFileChanges 检查实时追加、收起、全过程和回放，testRunningCommands 和 testToolGroups 复查相邻命令及工具的展开方式。
 
 1.36（iOS 构建号 41）为会话被占用且主机明确提示尚未发送的消息增加「重试」。使用下文的 `./deploy.sh ios` 单独更新手机，沿用现有主机、配对和中继。重新打开已有会话也能重试。带附件的消息需要主机仍能提供原件，会产生重新下载和上传的流量。
 

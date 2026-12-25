@@ -1006,6 +1006,47 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testFileChanges() throws {
+    let app = openExample("File batch")
+    let groups = app.buttons.matching(identifier: "文件变更")
+    let group = groups.firstMatch
+    let source = app.staticTexts["src/Chat.swift"]
+    let note = app.staticTexts["docs/使用 说明.md"]
+    func checkList() {
+      XCTAssertEqual(groups.count, 1)
+      XCTAssertEqual(group.value as? String, "已展开")
+      for path in ["src/Chat.swift", "tests/Chat.swift", "docs/使用 说明.md"] {
+        XCTAssertEqual(app.staticTexts.matching(identifier: path).count, 1)
+      }
+    }
+    XCTAssertTrue(group.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    XCTAssertEqual(groups.count, 1)
+    XCTAssertFalse(source.exists)
+    capture("file-changes-collapsed")
+    group.tap()
+    XCTAssertTrue(source.waitForExistence(timeout: 4))
+    XCTAssertTrue(note.waitForExistence(timeout: 8))
+    checkList()
+    capture("file-changes-expanded")
+    group.tap()
+    XCTAssertFalse(source.exists)
+    XCTAssertTrue(app.buttons["全过程"].waitForExistence(timeout: 12))
+    app.buttons["全过程"].tap()
+    XCTAssertTrue(group.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    group.tap()
+    checkList()
+    app.buttons["仅总结"].tap()
+    app.buttons["回放缓存"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["重播"].waitForExistence(timeout: 14))
+    XCTAssertTrue(app.staticTexts["4 / 4"].exists)
+    group.tap()
+    checkList()
+    capture("file-changes-replay")
+    app.navigationBars["回放缓存"].buttons["完成"].tap()
+    archiveExample(app)
+  }
+
+  @MainActor
   func testToolGroups() throws {
     let app = openExample("Tool batch")
     XCTAssertTrue(app.staticTexts["Fixture complete"].waitForExistence(timeout: 8))

@@ -334,6 +334,38 @@ try testDesktopCompletionBaseline()
 testOutputGroups()
 print("桌面历史迁移、全部已读、跨轮次提醒与命令、工具分组检查通过")
 
+func testFileChangeGroups() {
+  func files(_ id: String, _ detail: String?) -> Item {
+    Item(id: id, kind: "files", text: "文件变更", detail: detail, attachments: nil)
+  }
+  let first = files("a", "src/Chat.swift\nsrc/Chat.swift\r\n\n")
+  let changes = [
+    first, files("b", nil), files("c", "tests/Chat.swift\nsrc/Chat.swift"),
+    files("d", " \t\ndocs/使用 说明.md\ntests/Chat.swift"),
+  ]
+  let expected = ["src/Chat.swift", "tests/Chat.swift", "docs/使用 说明.md"]
+  for (index, count) in [1, 1, 2, 3].enumerated() {
+    let visible = changes.prefix(index + 1)
+    let replay = OutputGroup.split(visible)
+    precondition(replay.count == 1 && replay[0].id == first.id)
+    precondition(replay[0].label(jobStatus: "running") == "文件变更")
+    precondition(replay[0].items == visible)
+    precondition(replay[0].filePaths == Array(expected.prefix(count)))
+  }
+  precondition(OutputGroup.split(changes[1...1])[0].filePaths.isEmpty)
+  for kind in ["message", "command", "tool", "question", "image", "plan", "activity"] {
+    let separator = Item(id: "other", kind: kind, text: "说明", attachments: nil)
+    let items = changes + [separator, files("next", "src/Chat.swift")]
+    let groups = OutputGroup.split(items[...])
+    precondition(groups.map(\.id) == ["a", "other", "next"])
+    precondition(groups.flatMap(\.items) == items)
+    precondition(groups[0].filePaths == expected && groups[2].filePaths == ["src/Chat.swift"])
+  }
+}
+
+testFileChangeGroups()
+print("连续文件变更分组、路径去重、同名文件和分步回放检查通过")
+
 func testReplyPrompts() {
   let text = "请选择一个字母，我会告诉你它的下一个字母。\n- A\n- B\n- C"
   precondition(ReplyPrompt.choiceList(text)?.options?.map(\.label) == ["A", "B", "C"])
