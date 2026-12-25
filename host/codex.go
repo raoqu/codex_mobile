@@ -49,7 +49,7 @@ type event struct {
 func input(text string) []object { return []object{{"type": "text", "text": text}} }
 
 func initializeParams(experimental bool) object {
-	params := object{"clientInfo": object{"name": "codex_mobile", "title": "Codex Mobile", "version": "1.30.0"}}
+	params := object{"clientInfo": object{"name": "codex_mobile", "title": "Codex Mobile", "version": "1.32.0"}}
 	if experimental {
 		params["capabilities"] = object{"experimentalApi": true}
 	}

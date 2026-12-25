@@ -136,6 +136,7 @@ type Store struct {
 	started      bool
 	desktop      *desktop
 	syncIssue    string
+	quota        *weeklyQuota
 	sync.Mutex
 	State
 	file    string
@@ -196,9 +197,12 @@ func load(ctx context.Context, path string, exec engine) (*Store, error) {
 	}
 	return s, nil
 }
-func (s *Store) signal() {
+func (s *Store) notify() {
 	close(s.changed)
 	s.changed = make(chan struct{})
+}
+func (s *Store) signal() {
+	s.notify()
 	s.dirty = true
 }
 func (s *Store) save() error {

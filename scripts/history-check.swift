@@ -1,6 +1,28 @@
 // Run together with History.swift and ReplyPrompt.swift, using only synthetic data.
 import Foundation
 
+func testWeeklyQuota() throws {
+  let now = Date(timeIntervalSince1970: 1000)
+  let frame = #"""
+    {"selected":"","projects":[],"chats":[],"reuseIndex":true,"indexVersion":"same",
+     "older":false,"order":[],"jobs":[],
+     "weeklyQuota":{"remainingPercent":61,"resetsAt":303400,"updatedAt":1000}}
+    """#
+  var data = try JSONDecoder().decode(Snapshot.self, from: Data(frame.utf8))
+  try data.merge(with: Snapshot(indexVersion: "same"), first: true, resumed: true)
+  let quota = data.weeklyQuota!
+  precondition(quota.remainingPercent == 61 && quota.timeFraction(at: now) == 0.5)
+  precondition(quota.countdown(at: now) == "3天12小时")
+  precondition(quota.countdown(at: now.addingTimeInterval(302399)) == "1分钟")
+  precondition(quota.timeFraction(at: now.addingTimeInterval(302400)) == 0)
+  var reset = Snapshot(reuseIndex: true, indexVersion: "same")
+  try reset.merge(with: data, first: false, resumed: true)
+  precondition(reset.weeklyQuota == nil)
+}
+
+try testWeeklyQuota()
+print("周额度、重置倒计时与目录复用检查通过")
+
 func testShareProject() {
   func project(_ id: String, readOnly: Bool = false) -> Project {
     Project(

@@ -78,6 +78,15 @@ final class Flow: XCTestCase {
     XCTAssertFalse(app.staticTexts["项目分布"].isHittable)
     XCTAssertFalse(columns[0].isHittable)
     XCTAssertFalse(app.buttons["share-automatic"].exists)
+    let quota = app.buttons["weekly-quota"]
+    XCTAssertTrue(quota.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertTrue((quota.value as? String)?.hasPrefix("61%，") == true)
+    XCTAssertTrue((quota.value as? String)?.hasSuffix("后重置") == true)
+    XCTAssertEqual(quota.frame.midX, app.frame.midX, accuracy: 2)
+    XCTAssertLessThan(quota.frame.maxY, app.buttons["主机"].frame.minY)
+    for title in app.staticTexts.matching(identifier: "设置").allElementsBoundByIndex {
+      XCTAssertGreaterThan(title.frame.minY, quota.frame.maxY)
+    }
     capture("dark-settings-tab")
     app.buttons["项目"].tap()
     let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Desktop conversation"))
@@ -107,6 +116,13 @@ final class Flow: XCTestCase {
     app.buttons["设置"].tap()
     XCTAssertTrue(project.wait(for: \.isHittable, toEqual: true, timeout: 5))
     capture("light-settings-tab")
+    quota.tap()
+    let reset = app.staticTexts["重置时间"]
+    XCTAssertTrue(reset.waitForExistence(timeout: 4))
+    XCTAssertTrue(app.staticTexts["上次更新"].exists)
+    capture("weekly-quota-detail")
+    quota.tap()
+    XCTAssertTrue(reset.waitForNonExistence(timeout: 4))
     app.buttons["项目"].tap()
     XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5))
     settings.tap()
@@ -499,6 +515,10 @@ final class Flow: XCTestCase {
     XCTAssertFalse(app.staticTexts["暂无执行中的任务"].exists)
     capture("empty-sessions")
     app.buttons["设置"].tap()
+    let quota = app.buttons["weekly-quota"]
+    XCTAssertTrue(quota.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertTrue((quota.value as? String)?.hasPrefix("0%，") == true)
+    capture("weekly-quota-empty")
     let project = app.buttons["默认项目"]
     XCTAssertTrue(project.wait(for: \.isHittable, toEqual: true, timeout: 5))
     project.tap()

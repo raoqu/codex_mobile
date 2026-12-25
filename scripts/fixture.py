@@ -70,7 +70,13 @@ for line in sys.stdin:
         finish("B 的下一个字母是 C。Hi")
         continue
     params = m["params"]
-    if m["method"] in ("thread/start", "thread/resume"):
+    if m["method"] == "account/rateLimits/read":
+        now = int(time.time())
+        used = 100 if Path(os.environ["MOBILE_HOME"]).name == "second" else 39
+        emit(id=m["id"], result=dict(rateLimitsByLimitId=dict(codex=dict(
+            primary=dict(usedPercent=6, windowDurationMins=300, resetsAt=now + 7200),
+            secondary=dict(usedPercent=used, windowDurationMins=10080, resetsAt=now + 174600)))))
+    elif m["method"] in ("thread/start", "thread/resume"):
         thread = params.get("threadId", thread)
         project = params.get("projectId")
         ephemeral = params.get("ephemeral", False)

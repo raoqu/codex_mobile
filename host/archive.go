@@ -3,10 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"time"
@@ -98,64 +95,13 @@ func (d *desktop) archive(ctx context.Context, thread string) error {
 func archiveThread(parent context.Context, bin, home, dir, thread string) error {
 	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "app-server", "--listen", "stdio://")
-	cmd.Dir = dir
-	if home != "" {
-		cmd.Env = append(os.Environ(), "CODEX_HOME="+home)
+	_, err := appServerCall(ctx, bin, home, dir, "thread/archive", object{"threadId": thread})
+	var rpc *rpcError
+	if errors.As(err, &rpc) && rpc.Code == -32600 && rpc.Message == "no rollout found for thread id "+thread {
+		return nil
 	}
-	in, err := cmd.StdinPipe()
 	if err != nil {
-		return err
+		return errors.New("Codex 未确认归档，请检查主机配置并刷新会话状态")
 	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	if err := cmd.Start(); err != nil {
-		return errors.New("无法启动 Codex 归档服务，请检查主机配置")
-	}
-	defer func() {
-		in.Close()
-		timer := time.AfterFunc(2*time.Second, cancel)
-		defer timer.Stop()
-		cmd.Wait()
-	}()
-	enc, dec := json.NewEncoder(in), json.NewDecoder(out)
-	failed := errors.New("Codex 未确认归档，请刷新后核对会话状态")
-	call := func(id int, method string, params object) error {
-		if enc.Encode(object{"id": id, "method": method, "params": params}) != nil {
-			return failed
-		}
-		for {
-			var m struct {
-				ID     *int
-				Method string
-				Result *struct{}
-				Error  *struct {
-					Code    int
-					Message string
-				}
-			}
-			if dec.Decode(&m) != nil {
-				return failed
-			}
-			if m.ID == nil && m.Method != "" {
-				continue
-			}
-			if m.ID == nil || *m.ID != id || m.Method != "" {
-				return failed
-			}
-			if method == "thread/archive" && m.Error != nil && m.Error.Code == -32600 && m.Error.Message == "no rollout found for thread id "+thread {
-				return nil
-			}
-			if m.Error != nil || m.Result == nil {
-				return failed
-			}
-			return nil
-		}
-	}
-	if call(1, "initialize", initializeParams(false)) != nil || enc.Encode(object{"method": "initialized", "params": object{}}) != nil {
-		return failed
-	}
-	return call(2, "thread/archive", object{"threadId": thread})
+	return nil
 }

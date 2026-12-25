@@ -58,9 +58,11 @@ struct WorkspaceSettings: View {
     .listStyle(.insetGrouped).listSectionSpacing(20)
     .contentMargins(.top, 8, for: .scrollContent)
     .safeAreaInset(edge: .top, spacing: 0) {
-      Text("设置").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-        .padding(.horizontal, 20).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .background(Color.canvas)
+      WeeklyQuotaHeader(quota: client.data.weeklyQuota, online: client.online)
+        .id(client.pair?.pin)
+        .frame(maxWidth: 224)
+        .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 8)
+        .frame(maxWidth: .infinity).background(Color.canvas)
     }
     .scrollContentBackground(.hidden).frame(maxWidth: 720)
     .refreshable { await client.refresh() }
@@ -81,6 +83,78 @@ struct WorkspaceSettings: View {
         Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
       }.frame(minHeight: 36).contentShape(Rectangle())
     }.buttonStyle(.plain).accessibilityLabel(title).accessibilityValue(value)
+  }
+}
+
+private struct WeeklyQuotaHeader: View {
+  let quota: WeeklyQuota?
+  let online: Bool
+  @State private var expanded = false
+
+  var body: some View {
+    TimelineView(.everyMinute) { timeline in
+      let now = timeline.date
+      if let quota, (0...100).contains(quota.remainingPercent), quota.timeFraction(at: now) > 0 {
+        let stale = now.timeIntervalSince1970 - quota.updatedAt >= 3600
+        let status = !online ? "离线缓存" : (stale ? "缓存已过期" : "")
+        let countdown = quota.countdown(at: now) + "后重置"
+        VStack(spacing: 10) {
+          Button {
+            withAnimation(.snappy) { expanded.toggle() }
+          } label: {
+            VStack(spacing: 5) {
+              bars(quota, now: now)
+              HStack(spacing: 4) {
+                Text(countdown)
+                Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                  .font(.caption2.weight(.semibold))
+              }.font(.caption).foregroundStyle(.secondary)
+              if !status.isEmpty {
+                Text(status).font(.caption).foregroundStyle(Color.warningText)
+              }
+            }.frame(minHeight: 44).contentShape(Rectangle())
+          }
+          .buttonStyle(.plain).accessibilityLabel("周剩余额度")
+          .accessibilityValue(
+            "\(quota.remainingPercent)%，\(countdown)" + (status.isEmpty ? "" : "，" + status)
+          )
+          .accessibilityHint(expanded ? "收起详情" : "查看重置和更新时间")
+          .accessibilityIdentifier("weekly-quota")
+          if expanded {
+            VStack(spacing: 6) {
+              LabeledContent("重置时间", value: timestamp(quota.resetsAt))
+              LabeledContent("上次更新", value: timestamp(quota.updatedAt))
+            }.font(.footnote).monospacedDigit()
+          }
+        }
+      } else {
+        Text(online ? "周额度暂不可用" : "未连接")
+          .font(.caption).foregroundStyle(.secondary).frame(minHeight: 44)
+      }
+    }
+  }
+
+  private func bars(_ quota: WeeklyQuota, now: Date) -> some View {
+    VStack(spacing: 3) {
+      Text("\(quota.remainingPercent)%").font(.footnote.bold()).monospacedDigit()
+        .foregroundStyle(.black).padding(.vertical, 2).frame(maxWidth: .infinity)
+        .background {
+          bar(Double(quota.remainingPercent) / 100, color: .green, track: .quotaTrack)
+        }
+      bar(quota.timeFraction(at: now), color: .quotaTime, track: .secondary.opacity(0.22))
+        .frame(height: 5)
+    }
+  }
+
+  private func bar(_ fraction: Double, color: Color, track: Color) -> some View {
+    GeometryReader { bounds in
+      color.frame(width: bounds.size.width * fraction)
+    }.background(track).clipShape(.rect(cornerRadius: 4))
+  }
+
+  private func timestamp(_ seconds: TimeInterval) -> String {
+    Date(timeIntervalSince1970: seconds).formatted(
+      .dateTime.month().day().hour().minute().locale(Locale(identifier: "zh_CN@hours=h23")))
   }
 }
 

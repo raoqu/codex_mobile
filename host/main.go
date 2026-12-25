@@ -158,6 +158,7 @@ func (c *ChatView) completion() *Completion {
 }
 
 type Snapshot struct {
+	WeeklyQuota  *weeklyQuota      `json:"weeklyQuota,omitempty"`
 	Groups       []string          `json:"groups,omitempty"`
 	Reuse        bool              `json:"reuseIndex,omitempty"`
 	SyncIssue    string            `json:"syncIssue,omitempty"`
@@ -210,6 +211,10 @@ func (s *Store) view(ctx context.Context, selected string, limit int, client *st
 }
 func (s *Store) snapshot(selected string, limit int, client *streamState, prior []*Job, older bool, historyErr error) []byte {
 	v := Snapshot{Groups: s.groupNames(), Projects: []Project{}, Chats: []*ChatView{}, Jobs: []*Job{}, Selected: selected, Older: older, SyncIssue: s.syncIssue}
+	// Quota can change independently of the project index, including on resume.
+	if s.quota != nil && s.quota.valid(time.Now()) {
+		v.WeeklyQuota = s.quota
+	}
 	if historyErr != nil {
 		v.SyncIssue = "无法读取桌面会话，正在重试"
 	}
@@ -544,6 +549,8 @@ func main() {
 	ln, e := net.Listen("tcp", address)
 	must(e)
 	s.start()
+	s.workers.Add(1)
+	go s.watchQuota(dir)
 	if s.desktop != nil {
 		go s.watchDesktop()
 	}

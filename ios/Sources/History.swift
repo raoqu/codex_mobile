@@ -222,6 +222,23 @@ struct Job: Codable, Identifiable, Equatable {
   let attachments: [Attachment]?
   var waiting: Bool { status == "queued" || status == "steering" }
 }
+struct WeeklyQuota: Decodable, Equatable {
+  let remainingPercent: Int
+  let resetsAt, updatedAt: TimeInterval
+
+  func timeFraction(at now: Date) -> Double {
+    min(1, max(0, (resetsAt - now.timeIntervalSince1970) / (7 * 24 * 3600)))
+  }
+
+  func countdown(at now: Date) -> String {
+    let minutes = Int(ceil(max(0, resetsAt - now.timeIntervalSince1970) / 60))
+    if minutes < 60 { return "\(minutes)分钟" }
+    let hours = (minutes + 59) / 60
+    if hours < 24 { return "\(hours)小时" }
+    return "\(hours / 24)天" + (hours % 24 == 0 ? "" : "\(hours % 24)小时")
+  }
+}
+
 struct Snapshot: Decodable, Equatable {
   var projects: [Project] = []
   var groups: [String]?
@@ -232,6 +249,7 @@ struct Snapshot: Decodable, Equatable {
   var order: [String] = []
   var reuseIndex: Bool?
   var syncIssue: String?
+  var weeklyQuota: WeeklyQuota?
   var indexVersion: String?
   var versions: [String: String]?
   var appends: [JobAppend]?

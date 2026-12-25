@@ -50,6 +50,8 @@ extension Color {
   static let errorText = adaptive(0xBB2538, 0xFF969D)
   static let overviewStart = adaptive(0x242452, 0x222540)
   static let overviewEnd = adaptive(0x514FC7, 0x383A73)
+  static let quotaTrack = adaptive(0xDFE4EA, 0x9DA6B5)
+  static let quotaTime = adaptive(0x608BF4, 0x80ABFF)
 }
 
 struct AppearancePicker: View {
