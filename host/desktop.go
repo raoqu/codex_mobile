@@ -432,7 +432,7 @@ func (s *Store) refreshDesktop() {
 	}
 	s.merge(index)
 }
-func (s *Store) watchDesktop() {
+func (s *Store) warmDesktop() {
 	// Warm only a small set of recent finished conversations, never every history.
 	s.Lock()
 	var warm []Chat
@@ -451,16 +451,29 @@ func (s *Store) watchDesktop() {
 		_, _ = s.desktop.page(ctx, c, 0)
 		cancel()
 	}
+}
+
+func (s *Store) watchCatalog() {
+	defer s.workers.Done()
+	var refresh <-chan struct{}
+	if s.desktop != nil {
+		defer s.desktop.close()
+		refresh = s.desktop.refresh
+		s.warmDesktop()
+	}
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
-	defer s.desktop.close()
 	for {
 		select {
 		case <-s.ctx.Done():
 			return
 		case <-ticker.C:
-		case <-s.desktop.refresh:
+			if s.desktop != nil {
+				s.refreshDesktop()
+			}
+			s.autoArchiveOne()
+		case <-refresh:
+			s.refreshDesktop()
 		}
-		s.refreshDesktop()
 	}
 }

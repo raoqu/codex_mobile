@@ -614,8 +614,15 @@ final class Client: ObservableObject {
       files: [], answers: answers)
   }
 
+  func setAutoArchive(project: String, enabled: Bool, keep: Int) async throws {
+    _ = try await post(
+      ["op": "autoArchive", "project": project], files: [],
+      autoArchive: ["enabled": enabled, "keep": keep])
+  }
+
   private func post(
-    _ fields: [String: String], files: [DraftFile], answers: [String: String]? = nil
+    _ fields: [String: String], files: [DraftFile], answers: [String: String]? = nil,
+    autoArchive: [String: Any]? = nil
   ) async throws -> [String: String] {
     // Never retry a POST on a second path. The first may already have arrived.
     guard online, let endpoint, let pair, let session,
@@ -632,6 +639,7 @@ final class Client: ObservableObject {
       r.setValue("application/json", forHTTPHeaderField: "Content-Type")
       var payload: [String: Any] = fields
       payload["answers"] = answers
+      payload["autoArchive"] = autoArchive
       r.httpBody = try JSONSerialization.data(withJSONObject: payload)
       (bytes, resp) = try await session.data(for: r)
     } else {

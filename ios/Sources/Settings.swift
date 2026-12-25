@@ -7,6 +7,7 @@ struct WorkspaceSettings: View {
   @EnvironmentObject private var client: Client
   @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
   @State private var choosing = false
+  @State private var managingArchives = false
   let order: GroupOrder
   let showHosts: () -> Void
 
@@ -21,9 +22,13 @@ struct WorkspaceSettings: View {
   }
 
   var body: some View {
+    let enabled = client.data.projects.filter { $0.autoArchive?.enabled == true }.count
     List {
       Section {
         row("主机", icon: "desktopcomputer", value: client.pair?.label ?? "", action: showHosts)
+        row("自动归档", icon: "archivebox", value: enabled == 0 ? "未开启" : "\(enabled) 个项目") {
+          managingArchives = true
+        }
       }.listRowBackground(Color.paper)
       Section {
         row("默认项目", icon: "folder", value: selection) { choosing = true }
@@ -68,6 +73,9 @@ struct WorkspaceSettings: View {
     .refreshable { await client.refresh() }
     .sheet(isPresented: $choosing) {
       ShareProjectPicker(order: order).preferredColorScheme(appearance.scheme)
+    }
+    .sheet(isPresented: $managingArchives) {
+      ArchiveProjects(order: order).preferredColorScheme(appearance.scheme)
     }
   }
 

@@ -218,11 +218,16 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 	if historyErr != nil {
 		v.SyncIssue = "无法读取桌面会话，正在重试"
 	}
+	archiveProjects := make(map[string]*Project)
 	for _, p := range s.Projects {
 		if p.Hidden {
 			continue
 		}
 		x := *p
+		if p.ID != looseProject {
+			x.AutoArchive = &archiveStatus{archiveRule: s.archiveRule(p.ID)}
+			archiveProjects[p.ID] = &x
+		}
 		x.Desktop = p.linked()
 		x.Path = ""
 		if group := s.GroupChoices[p.ID]; group != "" {
@@ -294,6 +299,13 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 	}
 	for _, c := range v.Chats {
 		c.Completion = c.completion()
+		p := archiveProjects[c.Project]
+		if !c.Running && c.Waiting == 0 && c.archiveEligible(p) && s.active[c.ID] == nil {
+			p.AutoArchive.Count++
+			if _, retry := s.archiveRetries[c.ID]; retry && p.AutoArchive.Enabled {
+				p.AutoArchive.Retry = true
+			}
+		}
 	}
 	if len(prior) > 0 {
 		v.Jobs = append(v.Jobs, prior...)
@@ -395,6 +407,9 @@ func (s *Store) api(token string) http.Handler {
 		w.Header().Set("X-Codex-Mobile-Relay", s.relay)
 		w.Header().Set("Cache-Control", "no-store")
 		id := r.URL.Query().Get("chat")
+		if id != "" {
+			defer s.trackViewer(id)()
+		}
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 		if limit < 20 {
 			limit = 20
@@ -549,11 +564,9 @@ func main() {
 	ln, e := net.Listen("tcp", address)
 	must(e)
 	s.start()
-	s.workers.Add(1)
+	s.workers.Add(2)
 	go s.watchQuota(dir)
-	if s.desktop != nil {
-		go s.watchDesktop()
-	}
+	go s.watchCatalog()
 	if dir := os.Getenv("MOBILE_INBOX"); dir != "" {
 		must(os.MkdirAll(dir, 0700))
 		go s.watchInbox(dir)

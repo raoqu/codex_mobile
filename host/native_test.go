@@ -64,7 +64,11 @@ func TestMobileDesktopRoundTrip(t *testing.T) {
 			return
 		}
 		n := calls.Add(1)
-		if !strings.Contains(string(b), "first-on-phone") || n >= 2 && !strings.Contains(string(b), "second-on-desktop") {
+		if n == 4 {
+			if !strings.Contains(string(b), "new-desktop-chat") || strings.Contains(string(b), "first-on-phone") {
+				t.Error("expected a separate desktop thread")
+			}
+		} else if !strings.Contains(string(b), "first-on-phone") || n >= 2 && !strings.Contains(string(b), "second-on-desktop") {
 			t.Error("thread lost its prior context")
 		}
 		fixtureStream(w, n, "fixture answer", func() {
@@ -318,5 +322,38 @@ func TestMobileDesktopRoundTrip(t *testing.T) {
 	verify(false, "first-on-phone", "second-on-desktop", "third-on-phone")
 	if calls.Load() != 3 || titles.Load() != 1 || s.chat(id).Thread != tid {
 		t.Fatal("extra call or duplicate thread")
+	}
+
+	// A desktop-only addition should trigger the same native archive while
+	// no phone is connected. Read the result from a separate App Server.
+	rule := Action{Op: "autoArchive", Project: "mac-" + pid, AutoArchive: &archiveRule{Enabled: true, Keep: 1}}
+	if _, err := s.act(ctx, rule); err != nil {
+		t.Fatal(err)
+	}
+	var newer string
+	desktopClient(func(call func(string, object) object) {
+		created := call("thread/start", object{"cwd": root, "projectId": pid, "threadSource": "user", "historyMode": "paginated"})
+		newer = created["thread"].(object)["id"].(string)
+		call("turn/start", object{"threadId": newer, "input": input("new-desktop-chat")})
+	})
+	s = boot()
+	s.autoArchiveOne()
+	desktopClient(func(call func(string, object) object) {
+		archived := call("thread/list", object{"projectId": pid, "archived": true})["data"].([]any)
+		active := call("thread/list", object{"projectId": pid})["data"].([]any)
+		if len(archived) != 1 || archived[0].(object)["id"] != tid || len(active) != 1 || active[0].(object)["id"] != newer {
+			t.Fatal("automatic archive did not keep only the latest desktop thread")
+		}
+		rule.AutoArchive.Enabled = false
+		if _, err := s.act(ctx, rule); err != nil {
+			t.Fatal(err)
+		}
+		call("thread/unarchive", object{"threadId": tid})
+	})
+	s.refreshDesktop()
+	s.autoArchiveOne()
+	if len(s.Chats) != 2 || s.chat(id) == nil || s.chat(id).Hidden || s.chat(id).Thread != tid ||
+		calls.Load() != 4 || titles.Load() != 1 {
+		t.Fatal("restore after disabling the rule lost a conversation or called the model")
 	}
 }

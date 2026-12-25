@@ -13,6 +13,13 @@ struct Project: Codable, Identifiable, Equatable {
   let id, group, name, mode: String
   let sourceGroup: String?
   let desktop, readOnly: Bool?
+  var autoArchive: ArchiveStatus?
+}
+
+struct ArchiveStatus: Codable, Equatable {
+  let enabled: Bool
+  let keep, count: Int
+  let retry: Bool?
 }
 extension Snapshot {
   // An empty preference opts out. A missing or read-only destination must

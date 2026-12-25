@@ -20,16 +20,17 @@ import (
 const defaultProjectMode = "parallel"
 
 type Project struct {
-	nativeID    string // resolved on desktop refresh, including registered path aliases
-	SourceGroup string `json:"sourceGroup,omitempty"` // set on the wire only when a mobile choice overrides the source
-	Desktop     bool   `json:"desktop,omitempty"`
-	ReadOnly    bool   `json:"readOnly,omitempty"`
-	Hidden      bool   `json:"hidden,omitempty"`
-	ID          string `json:"id"`
-	Group       string `json:"group"`
-	Name        string `json:"name"`
-	Path        string `json:"path,omitempty"`
-	Mode        string `json:"mode"`
+	nativeID    string         // resolved on desktop refresh, including registered path aliases
+	AutoArchive *archiveStatus `json:"autoArchive,omitempty"` // snapshot only
+	SourceGroup string         `json:"sourceGroup,omitempty"` // set on the wire only when a mobile choice overrides the source
+	Desktop     bool           `json:"desktop,omitempty"`
+	ReadOnly    bool           `json:"readOnly,omitempty"`
+	Hidden      bool           `json:"hidden,omitempty"`
+	ID          string         `json:"id"`
+	Group       string         `json:"group"`
+	Name        string         `json:"name"`
+	Path        string         `json:"path,omitempty"`
+	Mode        string         `json:"mode"`
 }
 
 func (p *Project) linked() bool { return p.Desktop || p.nativeID != "" }
@@ -91,25 +92,27 @@ func (j *Job) interruptSteer() {
 }
 
 type State struct {
-	SchedulingVersion int               `json:"schedulingVersion"`
-	CustomGroups      []string          `json:"customGroups,omitempty"`
-	GroupChoices      map[string]string `json:"groupChoices,omitempty"`
-	Projects          []*Project        `json:"projects"`
-	Chats             []*Chat           `json:"chats"`
-	Jobs              []*Job            `json:"jobs"`
+	ArchiveRules      map[string]archiveRule `json:"archiveRules,omitempty"`
+	SchedulingVersion int                    `json:"schedulingVersion"`
+	CustomGroups      []string               `json:"customGroups,omitempty"`
+	GroupChoices      map[string]string      `json:"groupChoices,omitempty"`
+	Projects          []*Project             `json:"projects"`
+	Chats             []*Chat                `json:"chats"`
+	Jobs              []*Job                 `json:"jobs"`
 }
 type Action struct {
-	Request string            `json:"request,omitempty"`
-	Answers map[string]string `json:"answers,omitempty"`
-	upload  *upload           // Only populated after an authenticated multipart upload.
-	Op      string            `json:"op"`
-	Project string            `json:"project"`
-	Chat    string            `json:"chat"`
-	Job     string            `json:"job"`
-	Queued  string            `json:"queued,omitempty"` // source job for steerQueued; Job identifies the active run
-	Text    string            `json:"text"`
-	Prompt  *string           `json:"prompt,omitempty"` // first message on new, omitted for legacy title-only drafts
-	ID      string            `json:"id"`               // client-generated enqueue idempotency key
+	AutoArchive *archiveRule      `json:"autoArchive,omitempty"`
+	Request     string            `json:"request,omitempty"`
+	Answers     map[string]string `json:"answers,omitempty"`
+	upload      *upload           // Only populated after an authenticated multipart upload.
+	Op          string            `json:"op"`
+	Project     string            `json:"project"`
+	Chat        string            `json:"chat"`
+	Job         string            `json:"job"`
+	Queued      string            `json:"queued,omitempty"` // source job for steerQueued; Job identifies the active run
+	Text        string            `json:"text"`
+	Prompt      *string           `json:"prompt,omitempty"` // first message on new, omitted for legacy title-only drafts
+	ID          string            `json:"id"`               // client-generated enqueue idempotency key
 }
 type control struct {
 	request  string
@@ -130,13 +133,15 @@ type run struct {
 }
 type engine func(context.Context, *Store, *run) error
 type Store struct {
-	folderChecks sync.Map // project directory -> *folderCheck
-	relay        string
-	fullAccess   bool // launch-time Mac policy, never accepted from the mobile API
-	started      bool
-	desktop      *desktop
-	syncIssue    string
-	quota        *weeklyQuota
+	viewers        map[string]int
+	archiveRetries map[string]time.Time
+	folderChecks   sync.Map // project directory -> *folderCheck
+	relay          string
+	fullAccess     bool // launch-time Mac policy, never accepted from the mobile API
+	started        bool
+	desktop        *desktop
+	syncIssue      string
+	quota          *weeklyQuota
 	sync.Mutex
 	State
 	file    string
@@ -370,7 +375,11 @@ func (s *Store) work(r *run) {
 		}
 	}
 	if !j.waiting() {
-		j.Finished = time.Now().Unix()
+		now := time.Now()
+		j.Finished = now.Unix()
+		if r.desktop == nil {
+			s.chat(j.Chat).Updated = now.UnixMilli()
+		}
 	}
 	if r.desktop != nil {
 		select {
@@ -458,6 +467,10 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 			return "", invalid
 		}
 		p.Mode = a.Text
+	case "autoArchive":
+		if err := s.setArchiveRule(p, a.AutoArchive); err != nil {
+			return "", err
+		}
 	default:
 		if c == nil || c.Hidden || c.archiving {
 			return "", invalid

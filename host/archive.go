@@ -19,35 +19,41 @@ func (s *Store) archive(ctx context.Context, id string) error {
 	}
 	s.Lock()
 	defer s.Unlock()
+	return s.archiveLocked(ctx, s.chat(id), false)
+}
+
+// The caller holds refreshMu (when available) and the store lock. Reserve the
+// selected chat before releasing the store lock for the native operation.
+func (s *Store) archiveLocked(ctx context.Context, c *Chat, automatic bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	c := s.chat(id)
 	if c == nil {
 		return invalid
 	}
 	if c.Hidden {
 		return nil
 	}
-	if c.archiving || c.Busy || s.active[id] != nil || slices.ContainsFunc(s.Jobs, func(j *Job) bool {
-		return j.Chat == id && (j.Status == "running" || j.waiting())
+	if c.archiving || c.Busy || s.active[c.ID] != nil || slices.ContainsFunc(s.Jobs, func(j *Job) bool {
+		return j.Chat == c.ID && (j.Status == "running" || j.waiting())
 	}) {
 		return errors.New("会话正在执行或排队，请等待任务结束后归档")
 	}
 	if c.Thread != "" {
 		p := s.project(c.Project)
 		native := c.Desktop || (p != nil && p.linked())
+		d := s.desktop
 		if native && (d == nil || s.syncIssue != "") {
 			return errors.New("桌面索引暂不可用，请刷新后重试")
 		}
-		thread := c.Thread
+		selected := *c
 		c.archiving = true
 		s.Unlock()
 		var err error
 		if native {
-			err = d.archive(ctx, thread)
+			err = d.archive(ctx, selected, automatic)
 		} else {
-			err = archiveThread(ctx, cliPath(), "", filepath.Dir(s.file), thread)
+			err = archiveThread(ctx, cliPath(), "", filepath.Dir(s.file), selected.Thread)
 		}
 		s.Lock()
 		c.archiving = false
@@ -59,11 +65,13 @@ func (s *Store) archive(ctx context.Context, id string) error {
 	// A local-only entry must remain hidden even if its project reappears.
 	c.Hidden = true
 	c.Archived = true
+	delete(s.archiveRetries, c.ID)
 	s.commit()
 	return nil
 }
 
-func (d *desktop) archive(ctx context.Context, thread string) error {
+func (d *desktop) archive(ctx context.Context, chat Chat, automatic bool) error {
+	thread := chat.Thread
 	var archived bool
 	err := d.meta.QueryRowContext(ctx, "SELECT archived FROM threads WHERE id=?", thread).Scan(&archived)
 	if errors.Is(err, sql.ErrNoRows) || archived {
@@ -79,6 +87,15 @@ func (d *desktop) archive(ctx context.Context, thread string) error {
 	}
 	if status == "inProgress" {
 		return errors.New("桌面端正在执行，请等待本轮结束后归档")
+	}
+	if automatic {
+		var unchanged bool
+		err = d.meta.QueryRowContext(ctx, `SELECT coalesce(is_pinned,0)=0 AND
+			coalesce(recency_at_ms,updated_at_ms,updated_at*1000,0)=?
+			FROM threads WHERE id=? AND archived=0`, chat.Updated, thread).Scan(&unchanged)
+		if err != nil || !unchanged || status != chat.native.status {
+			return errors.New("桌面会话状态已变化，稍后重新检查")
+		}
 	}
 	if err := archiveThread(ctx, d.bin, d.home, d.home, thread); err != nil {
 		return err
