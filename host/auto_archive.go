@@ -15,8 +15,8 @@ type archiveRule struct {
 
 type archiveStatus struct {
 	archiveRule
-	Count int  `json:"count"`
-	Retry bool `json:"retry,omitempty"`
+	Counts map[string]int `json:"counts"`
+	Retry  bool           `json:"retry,omitempty"`
 }
 
 // Do not close an open conversation (and lose an unsent draft) on any phone.
@@ -37,27 +37,18 @@ func (s *Store) trackViewer(id string) func() {
 	}
 }
 
-func (s *Store) archiveRule(id string) archiveRule {
-	if rule, ok := s.ArchiveRules[id]; ok {
-		return rule
-	}
-	return archiveRule{Keep: 20}
+func (r archiveRule) valid() bool {
+	return r.Keep >= 1 && r.Keep <= 9999
 }
 
-func (s *Store) setArchiveRule(p *Project, rule *archiveRule) error {
-	if p == nil || p.Hidden || p.ID == looseProject || rule == nil {
-		return invalid
-	}
-	if rule.Keep < 1 || rule.Keep > 9999 {
+func (s *Store) setArchiveRule(rule *archiveRule) error {
+	if rule == nil || !rule.valid() {
 		return errors.New("保留数量须为 1 至 9999 的整数")
 	}
-	if rule.Enabled && (p.ReadOnly || s.syncIssue != "" || p.linked() && s.desktop == nil) {
-		return errors.New("项目暂不可用，请刷新后重试")
+	if rule.Enabled && s.syncIssue != "" {
+		return errors.New("桌面索引暂不可用，请刷新后重试")
 	}
-	if s.ArchiveRules == nil {
-		s.ArchiveRules = make(map[string]archiveRule)
-	}
-	s.ArchiveRules[p.ID] = *rule
+	s.AutoArchive = *rule
 	return nil
 }
 
@@ -77,14 +68,13 @@ func (c *Chat) archiveEligible(p *Project) bool {
 // Pick one at a time so a change to the rule, a new turn, a pin or a project
 // move takes effect before the next archive. The caller holds the store lock.
 func (s *Store) nextArchive() *Chat {
-	enabled := make(map[string]*Project)
-	for _, p := range s.Projects {
-		if rule := s.ArchiveRules[p.ID]; rule.Enabled && rule.Keep > 0 {
-			enabled[p.ID] = p
-		}
-	}
-	if len(enabled) == 0 || s.syncIssue != "" {
+	rule := s.AutoArchive
+	if !rule.Enabled || !rule.valid() || s.syncIssue != "" {
 		return nil
+	}
+	projects := make(map[string]*Project, len(s.Projects))
+	for _, p := range s.Projects {
+		projects[p.ID] = p
 	}
 	// Earlier local sessions only have second-resolution timestamps on jobs.
 	busy := make(map[string]bool)
@@ -98,15 +88,15 @@ func (s *Store) nextArchive() *Chat {
 	}
 	groups := make(map[string][]*Chat)
 	for _, c := range s.Chats {
-		if !c.archiveEligible(enabled[c.Project]) || busy[c.ID] || s.active[c.ID] != nil {
+		if !c.archiveEligible(projects[c.Project]) || busy[c.ID] || s.active[c.ID] != nil {
 			continue
 		}
 		activity[c.ID] = max(activity[c.ID], c.Updated, c.native.at*1000)
 		groups[c.Project] = append(groups[c.Project], c)
 	}
 	var oldest *Chat
-	for id, group := range groups {
-		excess := len(group) - s.ArchiveRules[id].Keep
+	for _, group := range groups {
+		excess := len(group) - rule.Keep
 		if excess <= 0 {
 			continue
 		}
@@ -145,9 +135,6 @@ func (s *Store) autoArchiveOne() {
 			delete(s.archiveRetries, id)
 			s.notify()
 		}
-	}
-	if len(s.ArchiveRules) == 0 {
-		return
 	}
 	if c := s.nextArchive(); c != nil {
 		if err := s.archiveLocked(s.ctx, c, true); err != nil && s.ctx.Err() == nil {

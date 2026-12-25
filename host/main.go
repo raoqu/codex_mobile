@@ -158,6 +158,7 @@ func (c *ChatView) completion() *Completion {
 }
 
 type Snapshot struct {
+	AutoArchive  *archiveStatus    `json:"autoArchive,omitempty"`
 	WeeklyQuota  *weeklyQuota      `json:"weeklyQuota,omitempty"`
 	Groups       []string          `json:"groups,omitempty"`
 	Reuse        bool              `json:"reuseIndex,omitempty"`
@@ -218,16 +219,14 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 	if historyErr != nil {
 		v.SyncIssue = "无法读取桌面会话，正在重试"
 	}
-	archiveProjects := make(map[string]*Project)
+	v.AutoArchive = &archiveStatus{archiveRule: s.AutoArchive, Counts: make(map[string]int)}
+	archiveProjects := make(map[string]*Project, len(s.Projects))
 	for _, p := range s.Projects {
 		if p.Hidden {
 			continue
 		}
 		x := *p
-		if p.ID != looseProject {
-			x.AutoArchive = &archiveStatus{archiveRule: s.archiveRule(p.ID)}
-			archiveProjects[p.ID] = &x
-		}
+		archiveProjects[p.ID] = p
 		x.Desktop = p.linked()
 		x.Path = ""
 		if group := s.GroupChoices[p.ID]; group != "" {
@@ -301,9 +300,9 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 		c.Completion = c.completion()
 		p := archiveProjects[c.Project]
 		if !c.Running && c.Waiting == 0 && c.archiveEligible(p) && s.active[c.ID] == nil {
-			p.AutoArchive.Count++
-			if _, retry := s.archiveRetries[c.ID]; retry && p.AutoArchive.Enabled {
-				p.AutoArchive.Retry = true
+			v.AutoArchive.Counts[c.Project]++
+			if _, retry := s.archiveRetries[c.ID]; retry && v.AutoArchive.Enabled {
+				v.AutoArchive.Retry = true
 			}
 		}
 	}
@@ -340,10 +339,11 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 	}
 	client.selectJobs(&v)
 	if client.delta {
-		catalog, _ := json.Marshal([]any{v.Projects, v.Chats, v.Groups})
+		catalog, _ := json.Marshal([]any{v.Projects, v.Chats, v.Groups, v.AutoArchive})
 		digest := sha256.Sum256(catalog)
 		if digest == client.index {
 			v.Reuse = true
+			v.AutoArchive = nil
 			v.Groups = nil
 			v.Projects = []Project{}
 			v.Chats = []*ChatView{}

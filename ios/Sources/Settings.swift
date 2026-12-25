@@ -21,14 +21,20 @@ struct WorkspaceSettings: View {
     return current?.name ?? "项目不可用"
   }
 
+  private var archiveSummary: String {
+    guard let rule = client.data.autoArchive else {
+      return client.online ? "请升级主机" : "未连接"
+    }
+    return rule.enabled ? "每个项目保留 \(rule.keep) 个" : "未开启"
+  }
+
   var body: some View {
-    let enabled = client.data.projects.filter { $0.autoArchive?.enabled == true }.count
     List {
       Section {
         row("主机", icon: "desktopcomputer", value: client.pair?.label ?? "", action: showHosts)
-        row("自动归档", icon: "archivebox", value: enabled == 0 ? "未开启" : "\(enabled) 个项目") {
+        row("自动归档", icon: "archivebox", value: archiveSummary) {
           managingArchives = true
-        }
+        }.disabled(client.data.autoArchive == nil)
       }.listRowBackground(Color.paper)
       Section {
         row("默认项目", icon: "folder", value: selection) { choosing = true }
@@ -75,7 +81,9 @@ struct WorkspaceSettings: View {
       ShareProjectPicker(order: order).preferredColorScheme(appearance.scheme)
     }
     .sheet(isPresented: $managingArchives) {
-      ArchiveProjects(order: order).preferredColorScheme(appearance.scheme)
+      if let rule = client.data.autoArchive {
+        ArchiveSettings(rule: rule).preferredColorScheme(appearance.scheme)
+      }
     }
   }
 

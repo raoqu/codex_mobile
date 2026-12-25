@@ -34,8 +34,8 @@ func TestAutoArchiveRules(t *testing.T) {
 		return v
 	}
 	first := snapshot()
-	if status := first.Projects[0].AutoArchive; status == nil || status.Enabled || status.Keep != 20 ||
-		status.Count != 21 || first.Projects[2].AutoArchive != nil || s.nextArchive() != nil || !snapshot().Reuse {
+	if status := first.AutoArchive; status == nil || status.Enabled || status.Keep != 20 ||
+		len(status.Counts) != 2 || status.Counts["p"] != 21 || status.Counts["q"] != 1 || s.nextArchive() != nil || !snapshot().Reuse {
 		t.Fatal("unexpected initial settings or unsolicited archive", status)
 	}
 	set := func(project string, rule *archiveRule) error {
@@ -43,24 +43,24 @@ func TestAutoArchiveRules(t *testing.T) {
 		return err
 	}
 	rule := &archiveRule{Enabled: true, Keep: 20}
-	for _, project := range []string{"unknown", "hidden", looseProject} {
+	for _, project := range []string{"p", "unknown", "hidden", looseProject} {
 		if set(project, rule) == nil {
 			t.Fatal("accepted invalid project", project)
 		}
 	}
 	for _, invalid := range []*archiveRule{nil, {Enabled: true}, {Enabled: true, Keep: -1}, {Keep: 10000}} {
-		if set("p", invalid) == nil {
+		if set("", invalid) == nil {
 			t.Fatal("accepted invalid rule", invalid)
 		}
 	}
-	if err := set("p", rule); err != nil {
+	if err := set("", rule); err != nil {
 		t.Fatal(err)
 	}
-	if v := snapshot(); v.Reuse || !v.Projects[0].AutoArchive.Enabled || v.Projects[1].AutoArchive.Enabled {
-		t.Fatal("rule not propagated or affected another project")
+	if v := snapshot(); v.Reuse || v.AutoArchive == nil || v.AutoArchive.archiveRule != *rule || v.AutoArchive.Counts["p"] != 21 {
+		t.Fatal("global rule not propagated on index change")
 	}
 	s, err = load(ctx, state, nil)
-	if err != nil || s.nextArchive() != s.chat("0") || s.archiveRule("p") != *rule {
+	if err != nil || s.nextArchive() != s.chat("0") || s.AutoArchive != *rule {
 		t.Fatal("restart lost the saved rule or chose the wrong thread", err)
 	}
 	// A newer reply outweighs the original order. Multiple devices may be
@@ -76,16 +76,54 @@ func TestAutoArchiveRules(t *testing.T) {
 		t.Fatal("did not use recent mobile activity")
 	}
 	s.syncIssue = "unavailable"
-	if s.nextArchive() != nil || set("q", rule) == nil {
+	if s.nextArchive() != nil || set("", rule) == nil {
 		t.Fatal("archived from a stale catalog")
 	}
 	rule.Enabled = false
-	if err := set("p", rule); err != nil {
+	if err := set("", rule); err != nil {
 		t.Fatal("could not disable rule while sync paused", err)
 	}
 	s.syncIssue = ""
 	if s.nextArchive() != nil {
 		t.Fatal("disabled rule still active")
+	}
+}
+
+func TestAutoArchiveAllProjects(t *testing.T) {
+	ctx := context.Background()
+	state := filepath.Join(t.TempDir(), "state")
+	legacy := `{"archiveRules":{"p":{"enabled":true,"keep":1}},"projects":[{"id":"p"},{"id":"q"}]}`
+	if err := os.WriteFile(state, []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := load(ctx, state, nil)
+	if err != nil || s.AutoArchive != (archiveRule{Keep: 20}) {
+		t.Fatal("old project choice changed the global default", err)
+	}
+	if _, err := s.act(ctx, Action{Op: "autoArchive", AutoArchive: &archiveRule{Enabled: true, Keep: 2}}); err != nil {
+		t.Fatal(err)
+	}
+	// Both existing and future projects have separate allowances. An
+	// under-limit project must never lose a thread to another project's cap.
+	s.Projects = append(s.Projects, &Project{ID: "new"}, &Project{ID: "readonly", ReadOnly: true}, &Project{ID: "hidden", Hidden: true})
+	for _, p := range s.Projects {
+		for n := range 3 {
+			if p.ID == "q" && n > 0 {
+				break
+			}
+			id := fmt.Sprint(p.ID, n)
+			s.Chats = append(s.Chats, &Chat{ID: id, Thread: id, Project: p.ID, Updated: int64(n + 1)})
+		}
+	}
+	for i := range 2 {
+		c := s.nextArchive()
+		if c == nil || (c.ID != "p0" && c.ID != "new0") {
+			t.Fatalf("unexpected candidate %d: %+v", i, c)
+		}
+		c.Hidden = true
+	}
+	if s.nextArchive() != nil || !s.chat("new0").Hidden || !s.chat("p0").Hidden {
+		t.Fatal("did not retain the two newest threads per writable project")
 	}
 }
 
@@ -97,7 +135,7 @@ func TestAutoArchiveGuardsAndRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Projects = []*Project{{ID: "p"}, {ID: "q"}}
-	s.ArchiveRules = map[string]archiveRule{"p": {Enabled: true, Keep: 1}}
+	s.AutoArchive = archiveRule{Enabled: true, Keep: 1}
 	s.Chats = []*Chat{
 		{ID: "old", Project: "p", Thread: "old", Updated: 10},
 		{ID: "pinned", Project: "p", Thread: "pinned", Pinned: true},
@@ -165,7 +203,7 @@ func TestAutoArchiveDesktopChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.desktop = d
-	s.ArchiveRules = map[string]archiveRule{"mac-p": {Enabled: true, Keep: 1}}
+	s.AutoArchive = archiveRule{Enabled: true, Keep: 1}
 	s.refreshDesktop()
 	if next := s.nextArchive(); next == nil || next.Thread != "old" {
 		t.Fatal("missing initial desktop candidate")

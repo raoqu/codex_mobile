@@ -347,15 +347,12 @@ final class Flow: XCTestCase {
     app.buttons["设置"].tap()
     let settings = app.buttons["自动归档"]
     XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    XCTAssertEqual(settings.value as? String, "未开启")
     settings.tap()
-    let local = app.buttons["codex-mobile"].firstMatch
-    let desktop = app.buttons["archive-mac-p"]
-    XCTAssertTrue(desktop.waitForExistence(timeout: 5))
-    XCTAssertEqual(desktop.value as? String, "未开启")
-    local.tap()
     let field = app.textFields["archive-keep"]
     let toggle = app.switches["自动归档旧会话"].firstMatch
     XCTAssertTrue(field.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["archive-mac-p"].exists)
     XCTAssertEqual(field.value as? String, "20")
     XCTAssertFalse(field.isEnabled)
     toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
@@ -366,28 +363,30 @@ final class Flow: XCTestCase {
     let save = app.buttons["保存"]
     XCTAssertFalse(save.isEnabled)
     field.typeText(delete + "1")
-    XCTAssertTrue(app.staticTexts["当前有 2 个符合条件的会话，预计归档 1 个。"].exists)
+    XCTAssertTrue(app.staticTexts["预计归档 1 个项目中的 1 个会话。"].exists)
     capture("archive-preview")
     save.tap()
     app.alerts.firstMatch.buttons["取消"].tap()
     save.tap()
     app.alerts.firstMatch.buttons["保存并归档"].tap()
-    XCTAssertTrue(local.wait(for: \.isHittable, toEqual: true, timeout: 6))
-    XCTAssertEqual(local.value as? String, "保留 1 个")
-    XCTAssertEqual(desktop.value as? String, "未开启")
-    local.tap()
-    XCTAssertTrue(app.staticTexts["当前有 1 个符合条件的会话，预计归档 0 个。"].waitForExistence(timeout: 8))
+    XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    XCTAssertEqual(settings.value as? String, "每个项目保留 1 个")
+    settings.tap()
+    XCTAssertTrue(app.staticTexts["当前没有超出保留数量的会话。"].waitForExistence(timeout: 8))
+    XCTAssertEqual(field.value as? String, "1")
     toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
     save.tap()
-    XCTAssertTrue(local.wait(for: \.isHittable, toEqual: true, timeout: 5))
-    XCTAssertEqual(local.value as? String, "未开启")
-    app.buttons["完成"].firstMatch.tap()
+    XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertEqual(settings.value as? String, "未开启")
     app.buttons["项目"].tap()
     let newest = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'B'")).firstMatch
     XCTAssertTrue(newest.wait(for: \.isHittable, toEqual: true, timeout: 5))
     XCTAssertFalse(
       app.buttons.matching(NSPredicate(format: "label CONTAINS 'Letter example'")).firstMatch.exists
     )
+    XCTAssertTrue(
+      app.buttons.matching(NSPredicate(format: "label CONTAINS 'Desktop conversation'")).firstMatch
+        .exists)
     newest.tap()
     archiveExample(app)
   }

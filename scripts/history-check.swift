@@ -1,6 +1,27 @@
 // Run together with History.swift and ReplyPrompt.swift, using only synthetic data.
 import Foundation
 
+func testAutoArchive() throws {
+  let frame = #"""
+    {"selected":"","projects":[],"chats":[],"indexVersion":"catalog",
+     "older":false,"order":[],"jobs":[],
+     "autoArchive":{"enabled":true,"keep":20,"counts":{"a":23,"b":2,"c":20,"d":21}}}
+    """#
+  let initial = try JSONDecoder().decode(Snapshot.self, from: Data(frame.utf8))
+  let rule = initial.autoArchive!
+  precondition(rule.preview(keeping: rule.keep) == (2, 4))
+  precondition(rule.preview(keeping: 23) == (0, 0))
+  var resumed = Snapshot(reuseIndex: true, indexVersion: "catalog")
+  try resumed.merge(with: initial, first: true, resumed: true)
+  precondition(resumed.autoArchive == rule)
+  var legacy = Snapshot()
+  try legacy.merge(with: resumed, first: true, resumed: false)
+  precondition(legacy.autoArchive == nil)
+}
+
+try testAutoArchive()
+print("统一自动归档规则、各项目独立计数、目录复用与旧主机兼容检查通过")
+
 func testWeeklyQuota() throws {
   let now = Date(timeIntervalSince1970: 1000)
   let frame = #"""

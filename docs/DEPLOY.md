@@ -11,13 +11,15 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.34、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.35、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
 
-1.34（iOS 构建号 39）支持按项目自动归档。升级 Mac 主机和 iOS，沿用已有配对和中继。先更新 iOS 时，旧主机暂不提供设置。主机任务和队列清空后按下文执行 `./deploy.sh host`，复核签名、固定启动路径、提交和 TLS 探测。无需改动中继或另设定时任务。
+1.35（iOS 构建号 40）将自动归档改为每台 Mac 一条统一规则。更新 Mac 主机和 iOS，沿用配对和中继。队列清空后按下文部署，复核签名、固定启动路径、提交和 TLS 探测。仅升级手机时会提示升级主机，旧手机无法更改全局规则。
 
-在「设置」→「自动归档」中选择项目。升级后默认关闭，开启时默认保留最近活动的 20 个会话，保存时可预览超额数量。主机在后台逐个处理。归档失败时可查看主机日志，索引恢复后会继续检查。需要恢复旧会话时，可先调高保留数或关闭规则，再在桌面 Codex App 中取消归档。回滚到旧主机前应记录自定义数量，旧版保存状态时可能丢弃新字段。
+在「设置」→「自动归档」中设置一次，所有现有和以后新增的项目都会分别保留指定数量的最近会话。默认关闭，预设每个项目 20 个。保存时会预览预计归档的项目数和会话总数。恢复旧会话前可先关闭自动归档或调高统一保留数，再在桌面 Codex App 中取消归档。1.34 的单项目规则不会转换成全局设置，升级时会清除旧规则。回滚到 1.34 后需重新配置。
 
-`./dev.sh check` 的 TestAutoArchive 系列检查默认值、按项目隔离、重启、预览、活动顺序、保护条件及失败重试。TestMobileDesktopRoundTrip 在隔离目录中用独立的桌面 App Server 创建新会话，验证自动归档和关闭后的恢复。模拟器 testAutoArchive 使用本地替身验证默认 20、数量校验、确认与取消、保留最新会话和关闭规则。
+`./dev.sh check` 的 TestAutoArchive 系列检查默认值、旧规则升级、多个项目及新项目独立计数、重启、活动顺序、保护条件及失败重试。TestMobileDesktopRoundTrip 在隔离目录中用独立的桌面 App Server 验证自动归档和恢复。scripts/history-check.swift 检查多项目预览和目录复用。模拟器 testAutoArchive 验证从设置直接进入统一规则、默认 20、输入校验、确认与取消、保留最新会话和关闭规则。
+
+1.34（iOS 构建号 39）首次支持按项目分别配置自动归档，1.35 起改用统一规则。
 
 1.33.1（iOS 构建号 38）在主机确认「引导」或「排队」成功后清空会话输入框和已提交的附件，失败时保留草稿。使用 `./deploy.sh ios` 单独更新客户端。
 

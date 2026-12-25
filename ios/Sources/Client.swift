@@ -614,9 +614,9 @@ final class Client: ObservableObject {
       files: [], answers: answers)
   }
 
-  func setAutoArchive(project: String, enabled: Bool, keep: Int) async throws {
+  func setAutoArchive(enabled: Bool, keep: Int) async throws {
     _ = try await post(
-      ["op": "autoArchive", "project": project], files: [],
+      ["op": "autoArchive"], files: [],
       autoArchive: ["enabled": enabled, "keep": keep])
   }
 

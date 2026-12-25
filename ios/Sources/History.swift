@@ -13,13 +13,18 @@ struct Project: Codable, Identifiable, Equatable {
   let id, group, name, mode: String
   let sourceGroup: String?
   let desktop, readOnly: Bool?
-  var autoArchive: ArchiveStatus?
 }
 
 struct ArchiveStatus: Codable, Equatable {
   let enabled: Bool
-  let keep, count: Int
+  let keep: Int
+  let counts: [String: Int]
   let retry: Bool?
+
+  func preview(keeping limit: Int) -> (projects: Int, chats: Int) {
+    let excess = counts.values.filter { $0 > limit }
+    return (excess.count, excess.reduce(0) { $0 + ($1 - limit) })
+  }
 }
 extension Snapshot {
   // An empty preference opts out. A missing or read-only destination must
@@ -256,6 +261,7 @@ struct Snapshot: Decodable, Equatable {
   var order: [String] = []
   var reuseIndex: Bool?
   var syncIssue: String?
+  var autoArchive: ArchiveStatus?
   var weeklyQuota: WeeklyQuota?
   var indexVersion: String?
   var versions: [String: String]?
@@ -273,6 +279,7 @@ struct Snapshot: Decodable, Equatable {
     guard selected == previous.selected else { throw HistoryError.invalidDelta }
     if reuseIndex == true {
       guard reuse, indexVersion == previous.indexVersion else { throw HistoryError.invalidDelta }
+      autoArchive = previous.autoArchive
       projects = previous.projects
       groups = previous.groups
       chats = previous.chats

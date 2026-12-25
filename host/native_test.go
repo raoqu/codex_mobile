@@ -326,7 +326,7 @@ func TestMobileDesktopRoundTrip(t *testing.T) {
 
 	// A desktop-only addition should trigger the same native archive while
 	// no phone is connected. Read the result from a separate App Server.
-	rule := Action{Op: "autoArchive", Project: "mac-" + pid, AutoArchive: &archiveRule{Enabled: true, Keep: 1}}
+	rule := Action{Op: "autoArchive", AutoArchive: &archiveRule{Enabled: true, Keep: 1}}
 	if _, err := s.act(ctx, rule); err != nil {
 		t.Fatal(err)
 	}

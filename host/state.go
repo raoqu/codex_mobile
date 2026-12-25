@@ -20,17 +20,16 @@ import (
 const defaultProjectMode = "parallel"
 
 type Project struct {
-	nativeID    string         // resolved on desktop refresh, including registered path aliases
-	AutoArchive *archiveStatus `json:"autoArchive,omitempty"` // snapshot only
-	SourceGroup string         `json:"sourceGroup,omitempty"` // set on the wire only when a mobile choice overrides the source
-	Desktop     bool           `json:"desktop,omitempty"`
-	ReadOnly    bool           `json:"readOnly,omitempty"`
-	Hidden      bool           `json:"hidden,omitempty"`
-	ID          string         `json:"id"`
-	Group       string         `json:"group"`
-	Name        string         `json:"name"`
-	Path        string         `json:"path,omitempty"`
-	Mode        string         `json:"mode"`
+	nativeID    string // resolved on desktop refresh, including registered path aliases
+	SourceGroup string `json:"sourceGroup,omitempty"` // set on the wire only when a mobile choice overrides the source
+	Desktop     bool   `json:"desktop,omitempty"`
+	ReadOnly    bool   `json:"readOnly,omitempty"`
+	Hidden      bool   `json:"hidden,omitempty"`
+	ID          string `json:"id"`
+	Group       string `json:"group"`
+	Name        string `json:"name"`
+	Path        string `json:"path,omitempty"`
+	Mode        string `json:"mode"`
 }
 
 func (p *Project) linked() bool { return p.Desktop || p.nativeID != "" }
@@ -92,13 +91,13 @@ func (j *Job) interruptSteer() {
 }
 
 type State struct {
-	ArchiveRules      map[string]archiveRule `json:"archiveRules,omitempty"`
-	SchedulingVersion int                    `json:"schedulingVersion"`
-	CustomGroups      []string               `json:"customGroups,omitempty"`
-	GroupChoices      map[string]string      `json:"groupChoices,omitempty"`
-	Projects          []*Project             `json:"projects"`
-	Chats             []*Chat                `json:"chats"`
-	Jobs              []*Job                 `json:"jobs"`
+	AutoArchive       archiveRule       `json:"autoArchive"`
+	SchedulingVersion int               `json:"schedulingVersion"`
+	CustomGroups      []string          `json:"customGroups,omitempty"`
+	GroupChoices      map[string]string `json:"groupChoices,omitempty"`
+	Projects          []*Project        `json:"projects"`
+	Chats             []*Chat           `json:"chats"`
+	Jobs              []*Job            `json:"jobs"`
 }
 type Action struct {
 	AutoArchive *archiveRule      `json:"autoArchive,omitempty"`
@@ -180,6 +179,10 @@ func load(ctx context.Context, path string, exec engine) (*Store, error) {
 		}
 	} else if !os.IsNotExist(e) {
 		return nil, e
+	}
+	// Never promote a legacy project choice to permission to archive all projects.
+	if !s.AutoArchive.valid() {
+		s.AutoArchive = archiveRule{Keep: 20}
 	}
 	// Earlier releases always stored "serial", even for untouched projects.
 	// Apply the new default once. Keep per-chat overrides and future choices.
@@ -468,7 +471,10 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 		}
 		p.Mode = a.Text
 	case "autoArchive":
-		if err := s.setArchiveRule(p, a.AutoArchive); err != nil {
+		if a.Project != "" {
+			return "", errors.New("自动归档已改为所有项目共用，请升级手机应用")
+		}
+		if err := s.setArchiveRule(a.AutoArchive); err != nil {
 			return "", err
 		}
 	default:
