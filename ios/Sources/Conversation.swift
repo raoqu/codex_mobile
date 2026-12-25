@@ -167,9 +167,7 @@ struct Conversation: View {
     .sheet(isPresented: $queue) {
       NavigationStack {
         queueList
-          .navigationTitle("任务队列").navigationBarTitleDisplayMode(.inline).toolbar {
-            Button("完成") { queue = false }
-          }
+          .navigationTitle("任务队列").navigationBarTitleDisplayMode(.inline)
           .alert(
             "引导未完成",
             isPresented: Binding(get: { queueError != nil }, set: { if !$0 { queueError = nil } })
@@ -178,7 +176,9 @@ struct Conversation: View {
           } message: {
             Text(queueError ?? "")
           }
-      }.presentationDetents([.medium, .large]).preferredColorScheme(appearance.scheme)
+      }
+      .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+      .preferredColorScheme(appearance.scheme)
     }
   }
   var queueList: some View {
@@ -188,7 +188,7 @@ struct Conversation: View {
         let pending = j.status == "steering" || steering == j.id
         HStack(alignment: .top, spacing: 12) {
           Text("\(n + 1)").monospacedDigit().foregroundStyle(.secondary)
-          VStack(alignment: .leading, spacing: 4) {
+          VStack(alignment: .leading, spacing: 2) {
             Text(j.prompt).lineLimit(4)
             SentAttachments(job: j, files: j.attachments)
             if (j.writerRetries ?? 0) > 0 {
@@ -221,9 +221,13 @@ struct Conversation: View {
               }.disabled(pending).accessibilityLabel("取消排队")
             }.font(.subheadline).buttonStyle(.borderless).disabled(!current)
           }
-        }.listRowBackground(Color.paper)
+        }
+        .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 2, trailing: 20))
+        .listRowBackground(Color.paper)
       }
-    }.scrollContentBackground(.hidden).background(Color.canvas)
+    }
+    .contentMargins(.top, 0, for: .scrollContent)
+    .scrollContentBackground(.hidden).background(Color.canvas)
   }
   func steerQueued(_ input: Job, into current: Job) {
     guard steering == nil else { return }

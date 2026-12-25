@@ -682,6 +682,18 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  private func dismissQueue(_ app: XCUIApplication) {
+    let bar = app.navigationBars["任务队列"]
+    XCTAssertTrue(bar.exists)
+    XCTAssertFalse(bar.buttons["完成"].exists)
+    let start = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    start.press(
+      forDuration: 0.05,
+      thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+    XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
+  }
+
+  @MainActor
   func testQueueAndHistory() throws {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -727,7 +739,7 @@ final class Flow: XCTestCase {
     XCTAssertTrue(app.staticTexts["Next"].exists)
     app.buttons["取消排队"].firstMatch.tap()
     XCTAssertTrue(app.staticTexts["队列已清空"].waitForExistence(timeout: 5))
-    app.buttons["完成"].tap()
+    dismissQueue(app)
     XCTAssertTrue(app.staticTexts["引导 · Priority"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["全过程"].waitForExistence(timeout: 42))
     app.buttons["全过程"].firstMatch.tap()
@@ -1309,12 +1321,21 @@ final class Flow: XCTestCase {
         XCTAssertTrue(app.navigationBars.staticTexts[title].waitForExistence(timeout: 5))
         XCTAssertTrue(queue.wait(for: \.isHittable, toEqual: true, timeout: 5))
         queue.tap()
-        XCTAssertTrue(app.staticTexts["After desktop"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Another message"].exists)
+        let queueTitle = app.navigationBars.staticTexts["任务队列"]
+        let first = app.cells.staticTexts["After desktop"]
+        let second = app.cells.staticTexts["Another message"]
+        XCTAssertTrue(queueTitle.waitForExistence(timeout: 5))
+        XCTAssertTrue(second.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertLessThanOrEqual(first.frame.minY - queueTitle.frame.maxY, 40)
+        XCTAssertLessThanOrEqual(second.frame.minY - first.frame.maxY, 60)
+        dismissQueue(app)
+        queue.tap()
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        XCTAssertLessThan(first.frame.midY, second.frame.midY)
         app.buttons["取消排队"].firstMatch.tap()
         app.buttons["取消排队"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["队列已清空"].waitForExistence(timeout: 5))
-        app.buttons["完成"].firstMatch.tap()
+        dismissQueue(app)
         XCTAssertTrue(queue.waitForNonExistence(timeout: 5))
         app.navigationBars.buttons.firstMatch.tap()
       } else {

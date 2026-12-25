@@ -11,7 +11,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.37、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.37.1、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.37.1（iOS 构建号 43）移除「任务队列」的「完成」按钮，缩小标题与首条任务以及各条任务之间的间距。用 `./deploy.sh ios` 更新客户端，保留现有配对。模拟器 testTaskNavigation 检查队列间距及下滑关闭后重新打开的任务顺序，testQueueAndHistory 检查引导、取消和清空后下滑关闭。
 
 1.37（iOS 构建号 42）将连续的文件变更收为一个「文件变更」入口，展开后按完整路径去重。用下文的 `./deploy.sh ios` 更新客户端即可，沿用现有主机、配对和中继。已有会话中的文件变更也按此方式显示。
 
