@@ -11,7 +11,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.38、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.38.1、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.38.1（iOS 构建号 45）修复重开长会话时历史回复叠在最新进度上的问题。用 `./deploy.sh ios` 单独更新客户端，沿用配对、主机和中继。模拟器 testTranscriptEntry 用带目录代码块的长回复和多组命令进度检查首次进入、缓存重开、上翻与回到最新。testTranscriptCompletion 检查任务结束和弹出键盘后的定位。
 
 1.38（iOS 构建号 44）修复桌面会话占用后重复排队，增加「在分支中继续」。可先用 `./deploy.sh ios` 更新客户端，保留配对。等 Mac 任务和队列清空后从服务外执行 `./deploy.sh host`，核对固定路径、签名、提交和 TLS 健康检查。旧主机只支持原会话重试，更新后已有的未发送消息也可使用分支。无需更新中继。
 

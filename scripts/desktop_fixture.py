@@ -83,13 +83,23 @@ with sqlite3.connect(home / "thread_history_1.sqlite") as db:
         db.execute("INSERT INTO thread_turns VALUES('busy-a',?,?,?,'completed','u','a',?)",
                    (turn, number, 1699999900 + number, 1699999901 + number))
         request = {"content": [{"type": "text", "text": f"历史任务 {number}"}]}
-        lines = 85 if number in (5, 6, 24) else number % 5 + 1
+        lines = 85 if number in (5, 24) else number % 5 + 1
         message = {"phase": "final_answer", "text": "\n\n".join(
             f"**第 {number} 轮 · {i + 1}** 本地示例用于验证长短交错的会话内容。"
             for i in range(lines))}
+        if number == 24:
+            tree = "\n".join(f"├── 项目 {i}" for i in range(30))
+            message["text"] = f"```\n{tree}\n```\n\n## 上轮目录\n\n" + message["text"]
         for key, kind, data in [("u", "userMessage", request), ("a", "agentMessage", message)]:
             db.execute("INSERT INTO thread_items VALUES('busy-a',?,?,?,?,?)",
                        (turn, key, 1 if key == "u" else 2, kind, json.dumps(data)))
+    # A screenful of live output should never share space with the previous code block.
+    for step in range(1, 9):
+        command = {"command": f"echo {step}", "status": "completed"}
+        progress = {"text": f"进度 {step}，正在逐项核对目录中的文件，完成后将继续检查下一项。"}
+        for index, (kind, data) in enumerate([("commandExecution", command), ("agentMessage", progress)]):
+            db.execute("INSERT INTO thread_items VALUES('busy-a','busy-a',?,?,?,?)",
+                       (f"{kind}-{step}", step * 2 + index, kind, json.dumps(data)))
     # Historical desktop file mentions and both forms of assistant citation.
     db.execute("UPDATE thread_turns SET rollout_ordinal=2 WHERE thread_id='busy-b'")
     db.execute("UPDATE thread_history_projection_state SET next_rollout_ordinal=3 WHERE thread_id='busy-b'")

@@ -302,6 +302,10 @@ struct Conversation: View {
               turn(job, prompt: job.id == target?.id ? prompt : nil)
             }
           }
+          // On cached entry a tall row can extend past the stack's estimated
+          // height. Keep both drawing and taps out of the live turn below.
+          .clipped()
+          .contentShape(Rectangle())
         }
         // The last turn can shrink by many screens when its summary replaces
         // the live output. Always lay it out, even at the previous offset.

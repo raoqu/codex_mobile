@@ -1258,13 +1258,17 @@ final class Flow: XCTestCase {
     app.launch()
     XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 12))
     let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'First task'")).firstMatch
-    let latest = app.staticTexts["Running First task"].firstMatch
+    let latest = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '进度 8，'"))
+      .firstMatch
     let jump = app.buttons["回到最新"]
     for attempt in 0...1 {
       XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 8))
       row.tap()
       XCTAssertTrue(latest.wait(for: \.isHittable, toEqual: true, timeout: 8))
       XCTAssertFalse(jump.exists)
+      // A row can still be hittable when an earlier turn draws behind its text.
+      // Compare the actual pixels with the same row after scrolling back.
+      let entry = latest.screenshot().pngRepresentation
       capture(attempt == 0 ? "long-history" : "cached-history")
       app.swipeDown()
       XCTAssertTrue(jump.waitForExistence(timeout: 5))
@@ -1272,6 +1276,7 @@ final class Flow: XCTestCase {
       jump.tap()
       XCTAssertTrue(latest.wait(for: \.isHittable, toEqual: true, timeout: 6))
       XCTAssertTrue(jump.waitForNonExistence(timeout: 4))
+      XCTAssertEqual(latest.screenshot().pngRepresentation, entry)
       app.navigationBars.buttons.firstMatch.tap()
     }
   }
