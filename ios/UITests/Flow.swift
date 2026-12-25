@@ -627,6 +627,7 @@ final class Flow: XCTestCase {
     let total = app.descendants(matching: .any)["overview-会话"].firstMatch
     XCTAssertTrue(total.wait(for: \.isHittable, toEqual: true, timeout: 5))
     XCTAssertEqual(total.value as? String, "0")
+    XCTAssertTrue(app.buttons["session-list-mode"].isHittable)
     for title in ["当前任务", "排队任务", "最近完成"] {
       XCTAssertFalse(
         app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
@@ -928,6 +929,38 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testSessionListMode() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    let mode = app.buttons["session-list-mode"]
+    let row = app.buttons["active-mac-busy-a"]
+    func showSessions() {
+      app.launch()
+      XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
+      app.buttons["会话"].tap()
+      XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+    showSessions()
+    if mode.label == "隐藏项目名称" { mode.tap() }
+    let overview = app.descendants(matching: .any)["overview-项目组"].firstMatch
+    for title in app.staticTexts.matching(identifier: "会话").allElementsBoundByIndex {
+      XCTAssertGreaterThanOrEqual(title.frame.minY, overview.frame.minY)
+    }
+    let compact = row.frame
+    XCTAssertFalse(row.label.contains("Desktop example"))
+    mode.tap()
+    XCTAssertTrue(row.label.contains("Desktop example"))
+    XCTAssertEqual(row.frame, compact)
+    capture("active-project-names")
+    app.terminate()
+    showSessions()
+    XCTAssertEqual(mode.label, "隐藏项目名称")
+    XCTAssertTrue(row.label.contains("Desktop example"))
+    mode.tap()
+    XCTAssertFalse(row.label.contains("Desktop example"))
+  }
+
+  @MainActor
   func testSessionCompletion() throws {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -939,12 +972,21 @@ final class Flow: XCTestCase {
     prior.tap()
     XCTAssertTrue(app.staticTexts["Earlier answer"].waitForExistence(timeout: 8))
     app.navigationBars.buttons.firstMatch.tap()
-    app.buttons["new-chat-mac-p"].tap()
+    let sessions = app.buttons["会话"]
+    sessions.tap()
+    let menu = app.buttons["menu-completed-mac-desktop-test"]
+    XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    menu.tap()
+    let create = app.buttons["新建会话"].firstMatch
+    XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertFalse(app.staticTexts["Earlier answer"].exists)
+    capture("session-menu")
+    create.tap()
+    XCTAssertTrue(app.staticTexts["Desktop example"].firstMatch.waitForExistence(timeout: 5))
     sendFirstMessage(app, "Session result")
     app.navigationBars.buttons.firstMatch.tap()
-    let sessions = app.buttons["会话"]
     XCTAssertTrue(sessions.wait(for: \.isHittable, toEqual: true, timeout: 5))
-    sessions.tap()
+    XCTAssertTrue(sessions.isSelected)
     let result = app.buttons.matching(
       NSPredicate(format: "identifier BEGINSWITH 'completed-' AND label == 'Phone title'")
     ).firstMatch
@@ -1388,6 +1430,8 @@ final class Flow: XCTestCase {
     sessions.tap()
     let heading = app.staticTexts["当前任务(2)"]
     XCTAssertTrue(heading.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    let mode = app.buttons["session-list-mode"]
+    if mode.label == "隐藏项目名称" { mode.tap() }
     func row(_ title: String) -> XCUIElement {
       app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
     }
@@ -1423,8 +1467,36 @@ final class Flow: XCTestCase {
           app.descendants(matching: .any)["overview-排队中"].firstMatch.value as? String, "2")
         XCTAssertEqual(app.buttons.matching(identifier: "queued-mac-busy-b").count, 1)
         XCTAssertEqual(queued.label, title)
-        XCTAssertTrue(app.buttons["active-mac-busy-b"].isHittable)
+        let active = app.buttons["active-mac-busy-b"]
+        XCTAssertTrue(active.isHittable)
         capture("session-queue")
+        XCTAssertEqual(mode.label, "显示项目名称")
+        XCTAssertGreaterThan(mode.frame.midX, app.frame.midX)
+        XCTAssertEqual(mode.frame.midY, heading.frame.midY, accuracy: 2)
+        let rows = [active, queued, completed]
+        let frames = rows.map(\.frame)
+        mode.tap()
+        XCTAssertEqual(mode.label, "隐藏项目名称")
+        for (item, frame) in zip(rows, frames) {
+          XCTAssertTrue(item.label.contains("Desktop example"))
+          XCTAssertEqual(item.frame, frame)
+          let menu = app.buttons["menu-" + item.identifier]
+          XCTAssertTrue(menu.isHittable)
+          XCTAssertGreaterThanOrEqual(menu.frame.minX, frame.maxX)
+          XCTAssertGreaterThanOrEqual(menu.frame.width, 44)
+        }
+        capture("session-projects")
+        let total = app.descendants(matching: .any)["overview-会话"].firstMatch
+        let before = total.value as? String
+        app.buttons["menu-queued-mac-busy-b"].tap()
+        app.buttons["新建会话"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Desktop example"].firstMatch.waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(queued.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(total.value as? String, before)
+        XCTAssertTrue(queued.label.contains("Desktop example"))
+        mode.tap()
+        XCTAssertEqual(queued.label, title)
         queued.tap()
         XCTAssertTrue(app.navigationBars.staticTexts[title].waitForExistence(timeout: 5))
         XCTAssertTrue(queue.wait(for: \.isHittable, toEqual: true, timeout: 5))

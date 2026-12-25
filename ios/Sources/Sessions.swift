@@ -2,40 +2,48 @@ import SwiftUI
 
 struct Sessions: View {
   @EnvironmentObject private var client: Client
+  @AppStorage("sessionProjectNames") private var showProjectNames = false
   let order: GroupOrder
   let saveOrder: ([String]) -> Void
   let openChat: (String) -> Void
+  let newChat: (String) -> Void
 
   var body: some View {
     let lists = client.sessions
+    let projects = Dictionary(uniqueKeysWithValues: client.data.projects.map { ($0.id, $0) })
+    let noTasks = lists.active.isEmpty && lists.queued.isEmpty
+    let hasCompleted = !lists.unread.isEmpty || !lists.read.isEmpty
     List {
       Section {
-        Overview(groupCount: order.visible.count)
-          .listRowInsets(EdgeInsets())
-          .listRowBackground(Color.clear)
+        VStack(alignment: .trailing, spacing: 8) {
+          Overview(groupCount: order.visible.count)
+          if noTasks && !hasCompleted { listMode }
+        }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
       }
       if !lists.active.isEmpty {
-        section("当前任务", count: lists.active.count) {
+        section("当前任务", count: lists.active.count, first: true) {
           ForEach(lists.active) { chat in
-            ChatRow(chat: chat, openChat: openChat, showWaiting: false)
-              .accessibilityIdentifier("active-" + chat.id)
+            entry(chat, .active, projects[chat.project])
           }
         }
       }
       if !lists.queued.isEmpty {
-        section("排队任务", count: lists.queued.count) {
+        section("排队任务", count: lists.queued.count, first: lists.active.isEmpty) {
           ForEach(lists.queued) { chat in
-            entry(chat, queued: true)
+            entry(chat, .queued, projects[chat.project])
           }
         }
       }
-      if !lists.unread.isEmpty || !lists.read.isEmpty {
-        section("最近完成", count: lists.unread.count, canMarkAllRead: !lists.unread.isEmpty) {
+      if hasCompleted {
+        section(
+          "最近完成", count: lists.unread.count, first: noTasks,
+          canMarkAllRead: !lists.unread.isEmpty
+        ) {
           ForEach(lists.unread) { chat in
-            entry(chat, unread: true)
+            entry(chat, .unread, projects[chat.project])
           }
           ForEach(lists.read) { chat in
-            entry(chat)
+            entry(chat, .read, projects[chat.project])
           }
         }
       }
@@ -43,17 +51,24 @@ struct Sessions: View {
     }
     .listStyle(.insetGrouped).listSectionSpacing(16)
     .contentMargins(.top, 8, for: .scrollContent)
-    .safeAreaInset(edge: .top, spacing: 0) {
-      Text("会话").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-        .padding(.horizontal, 20).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .background(Color.canvas)
-    }
     .scrollContentBackground(.hidden).frame(maxWidth: 720)
     .refreshable { await client.refresh() }
   }
 
+  private var listMode: some View {
+    Button {
+      showProjectNames.toggle()
+    } label: {
+      Image(systemName: showProjectNames ? "list.bullet.rectangle.fill" : "list.bullet")
+        .font(.title3).foregroundStyle(Color.iris)
+        .frame(width: 44, height: 44).contentShape(Rectangle())
+    }.buttonStyle(.plain)
+      .accessibilityLabel(showProjectNames ? "隐藏项目名称" : "显示项目名称")
+      .accessibilityIdentifier("session-list-mode")
+  }
+
   private func section<Rows: View>(
-    _ title: String, count: Int, canMarkAllRead: Bool = false,
+    _ title: String, count: Int, first: Bool, canMarkAllRead: Bool = false,
     @ViewBuilder rows: () -> Rows
   ) -> some View {
     Section {
@@ -72,36 +87,38 @@ struct Sessions: View {
               .frame(width: 44, height: 44).contentShape(Rectangle())
           }.buttonStyle(.plain).accessibilityLabel("全部已读")
         }
+        if first { listMode }
       }.textCase(nil).listRowInsets(EdgeInsets())
     }
   }
 
-  private func entry(_ chat: Chat, queued: Bool = false, unread: Bool = false) -> some View {
-    Button {
-      openChat(chat.id)
-    } label: {
-      HStack(spacing: 9) {
-        Group {
-          if queued {
-            Image(systemName: "clock").foregroundStyle(Color.warningText)
-          } else if unread {
-            Circle().fill(.green).frame(width: 9, height: 9)
-          } else {
-            Image(systemName: "checkmark").foregroundStyle(.secondary)
-          }
-        }.font(.footnote).frame(width: 20)
-        Text(chat.title).font(.subheadline).fontWeight(unread ? .semibold : .regular)
-          .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-        if queued {
-          Text("\(chat.waiting) 条").font(.caption.weight(.semibold)).monospacedDigit()
-            .foregroundStyle(Color.warningText).fixedSize()
+  private func entry(_ chat: Chat, _ kind: ChatRow.Kind, _ project: Project?) -> some View {
+    let name = showProjectNames ? project?.name : nil
+    let row = ChatRow(chat: chat, openChat: openChat, kind: kind, projectName: name)
+    let id = (kind == .active ? "active-" : kind == .queued ? "queued-" : "completed-") + chat.id
+    return HStack(spacing: 0) {
+      if kind == .active {
+        row.accessibilityIdentifier(id)
+      } else {
+        row.accessibilityLabel(name.map { "\(chat.title)，\($0)" } ?? chat.title)
+          .accessibilityValue(
+            kind == .queued ? "\(chat.waiting) 条排队消息" : (kind == .unread ? "未读" : "已读")
+          )
+          .accessibilityIdentifier(id)
+      }
+      Menu {
+        Section(project?.name ?? "项目不可用") {
+          Button("新建会话", systemImage: "square.and.pencil") {
+            newChat(chat.project)
+          }.disabled(project == nil || project?.readOnly == true)
         }
+      } label: {
         Image(systemName: "chevron.right").font(.caption2.bold()).foregroundStyle(.tertiary)
-      }.padding(.horizontal, 15).frame(minHeight: 44).contentShape(Rectangle())
+          .frame(width: 44, height: 44).contentShape(Rectangle())
+      }.buttonStyle(.plain)
+        .accessibilityLabel("会话操作").accessibilityValue(chat.title)
+        .accessibilityIdentifier("menu-" + id)
     }
-    .buttonStyle(.plain).accessibilityLabel(Text(chat.title))
-    .accessibilityValue(queued ? "\(chat.waiting) 条排队消息" : (unread ? "未读" : "已读"))
-    .accessibilityIdentifier((queued ? "queued-" : "completed-") + chat.id)
   }
 }
 

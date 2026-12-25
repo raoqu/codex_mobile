@@ -11,7 +11,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.39、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.40、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.40（iOS 构建号 47）移除会话页顶部标题，支持在原行高内切换项目名显示，点行尾箭头可在同一项目新建会话。用 `./deploy.sh ios` 更新客户端，沿用已有配对、主机和中继。模拟器 testSessionListMode 检查项目名切换和重启记忆，testTaskNavigation 检查三组行高、独立菜单、草稿返回和原会话导航，testSessionCompletion 检查从已完成会话新建、发送和返回后的已读状态。
 
 1.39（iOS 构建号 46）支持从会话、系统分享和附件草稿预览 Markdown 文件。用 `./deploy.sh ios` 更新客户端和内嵌分享扩展，沿用现有配对、主机和中继。重开之前的文件链接即可查看。
 

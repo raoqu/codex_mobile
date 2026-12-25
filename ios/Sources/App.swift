@@ -155,7 +155,7 @@ private struct WorkspaceTabs: View {
     NavigationStack(path: $path) {
       TabView(selection: $selection.tab) {
         projects.tag(0)
-        Sessions(order: order, saveOrder: saveOrder, openChat: openChat).tag(1)
+        Sessions(order: order, saveOrder: saveOrder, openChat: openChat, newChat: newChat).tag(1)
         WorkspaceSettings(order: order) { settings = true }.tag(2)
       }
       .tabViewStyle(.page(indexDisplayMode: .never))
@@ -260,6 +260,11 @@ private struct WorkspaceTabs: View {
   private func openChat(_ id: String) {
     guard path.isEmpty else { return }
     path = [.chat(id)]
+  }
+
+  private func newChat(_ project: String) {
+    guard path.isEmpty else { return }
+    path = [.draft(project)]
   }
 
   func tabButton(_ index: Int, _ label: String, _ symbol: String) -> some View {
@@ -529,7 +534,7 @@ private struct WorkspaceTabs: View {
           Image(systemName: "eye").foregroundStyle(.secondary).accessibilityLabel("仅查看")
         } else {
           Button {
-            path = [.draft(p.id)]
+            newChat(p.id)
           } label: {
             Image(systemName: "plus").font(.headline).frame(width: 44, height: 46).contentShape(
               Rectangle())
@@ -560,39 +565,72 @@ private struct WorkspaceTabs: View {
 }
 
 struct ChatRow: View {
+  enum Kind { case project, active, queued, unread, read }
+
+  // Reserve the same space in both session modes, including at larger text sizes.
+  @ScaledMetric(relativeTo: .subheadline) private var twoLineHeight: CGFloat = 40
   let chat: Chat
   let openChat: (String) -> Void
-  var showWaiting = true
+  var kind: Kind = .project
+  var projectName: String?
+
   var body: some View {
     Button {
       openChat(chat.id)
     } label: {
       HStack(spacing: 9) {
-        Image(
-          systemName: chat.needsInput == true
-            ? "questionmark.bubble.fill"
-            : chat.active
-              ? "waveform"
-              : (chat.pinned == true
-                ? "pin.fill" : (chat.desktop == true ? "desktopcomputer" : "bubble.left"))
-        )
-        .foregroundStyle(chat.active ? Color.iris : .secondary).font(.footnote).frame(width: 20)
-        .symbolEffect(.variableColor, isActive: chat.active)
-        Text(chat.title).lineLimit(1).font(.subheadline).frame(
-          maxWidth: .infinity, alignment: .leading)
-        if chat.mode == "serial" { SerialIndicator() }
-        if showWaiting && chat.waiting > 0 {
-          Text("\(chat.waiting) 排队").foregroundStyle(Color.warningText)
+        icon.font(.footnote).frame(width: 20)
+        VStack(alignment: .leading, spacing: 1) {
+          Text(chat.title).font(.subheadline).fontWeight(kind == .unread ? .semibold : .regular)
+          if let projectName {
+            Text(projectName).font(.caption).foregroundStyle(.secondary)
+          }
+        }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+        if kind == .queued {
+          Text("\(chat.waiting) 条").fontWeight(.semibold).monospacedDigit()
+            .foregroundStyle(Color.warningText).fixedSize()
         }
-        if chat.active {
-          Text(chat.needsInput == true ? "待回复" : chat.running ? "执行中" : "桌面运行中").foregroundStyle(
-            Color.iris)
-        } else if chat.last == "failed" {
-          Image(systemName: "exclamationmark.circle").foregroundStyle(Color.errorText)
+        if kind == .project || kind == .active {
+          if chat.mode == "serial" { SerialIndicator() }
+          if kind == .project && chat.waiting > 0 {
+            Text("\(chat.waiting) 排队").foregroundStyle(Color.warningText)
+          }
+          if chat.active {
+            Text(chat.needsInput == true ? "待回复" : chat.running ? "执行中" : "桌面运行中")
+              .foregroundStyle(Color.iris)
+          } else if chat.last == "failed" {
+            Image(systemName: "exclamationmark.circle").foregroundStyle(Color.errorText)
+          }
         }
-        Image(systemName: "chevron.right").font(.caption2.bold()).foregroundStyle(.tertiary)
-      }.font(.caption).padding(.horizontal, 15).frame(minHeight: 44).contentShape(Rectangle())
+        if kind == .project {
+          Image(systemName: "chevron.right").font(.caption2.bold()).foregroundStyle(.tertiary)
+        }
+      }.font(.caption).padding(.leading, 15).padding(.trailing, kind == .project ? 15 : 0)
+        .frame(minHeight: kind == .project ? 44 : max(44, twoLineHeight))
+        .contentShape(Rectangle())
     }.buttonStyle(.plain)
+  }
+
+  @ViewBuilder private var icon: some View {
+    switch kind {
+    case .queued:
+      Image(systemName: "clock").foregroundStyle(Color.warningText)
+    case .unread:
+      Circle().fill(.green).frame(width: 9, height: 9)
+    case .read:
+      Image(systemName: "checkmark").foregroundStyle(.secondary)
+    case .project, .active:
+      Image(
+        systemName: chat.needsInput == true
+          ? "questionmark.bubble.fill"
+          : chat.active
+            ? "waveform"
+            : (chat.pinned == true
+              ? "pin.fill" : (chat.desktop == true ? "desktopcomputer" : "bubble.left"))
+      )
+      .foregroundStyle(chat.active ? Color.iris : .secondary)
+      .symbolEffect(.variableColor, isActive: chat.active)
+    }
   }
 }
 
