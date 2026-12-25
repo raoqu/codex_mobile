@@ -9,6 +9,7 @@ struct Conversation: View {
   @State private var files: [DraftFile] = []
   @State private var importing = false
   @State private var requestID = UUID().uuidString
+  @State private var lastSentID: String?
   @State private var sending = false
   @State private var history = false
   @State private var replay: Job?
@@ -376,14 +377,15 @@ struct Conversation: View {
       MessageComposer(
         draft: $draft, files: $files, importing: $importing, requestID: $requestID,
         focused: $focused, sending: sending, canSend: canSend, onDesktop: onDesktop,
-        running: running, queued: !waiting.isEmpty, send: send)
+        running: running, queued: !waiting.isEmpty, send: send
+      )
+      .id(lastSentID)
+      .disabled(sending)
     }.padding(.horizontal, 14).padding(.vertical, 8).background(.bar)
   }
   func send(steer: String?) {
     guard canSend else { return }
-    let original = draft
-    let text =
-      original.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "请查看附件。" : original
+    let text = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "请查看附件。" : draft
     let attachments = files
     let key = requestID
     sending = true
@@ -394,8 +396,11 @@ struct Conversation: View {
         try await client.perform(
           steer == nil ? "enqueue" : "steer", chat: chat.id, job: steer ?? "", text: text, id: key,
           files: attachments)
-        if draft == original { draft = "" }
+        draft = ""
         files.removeAll()
+        // Reset the text field's editing buffer only after the host accepts the message.
+        lastSentID = key
+        requestID = UUID().uuidString
       } catch is CancellationError {
       } catch { client.alert = error.localizedDescription }
     }

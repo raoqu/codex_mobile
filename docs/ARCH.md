@@ -19,7 +19,7 @@ Codex 在任务执行期间按原生策略自动压缩。用户也可将 thread/
 
 旧版未记录项目串行是否来自手动选择。1.8 首次读取无 schedulingVersion 的状态时统一把项目改为并行，保留单会话覆盖，随后写入 schedulingVersion=1。新建项目和桌面新增项目默认并行。此后手动选择串行会跨刷新和重启保留。
 
-主机在启动时读取 MOBILE_SANDBOX，默认 danger-full-access，可由 Mac 用户明确指定 workspace-write。对所有允许执行任务的项目，thread/start 和 thread/resume 都应用同一主机策略并校验返回的 sandbox.type 和 approvalPolicy，不匹配则不发送任务。turn/start 再次指定 never，完整访问时也明确设置 dangerFullAccess。workspace-write 允许编辑源码，但默认保护 .git 并限制网络。完整访问以当前 Mac 用户身份运行，可在项目以外读写及调用签名部署工具。两种模式的 approvalPolicy 都为 never，主机拒绝交互式授权请求。手机和文件入队请求不能改变策略。临时标题线程始终单独请求并核对只读权限。项目代码、工具配置以及本机的 Codex 插件必须可信。单任务最长两小时。停止操作用 turn/interrupt，引导用 turn/steer 加 expectedTurnId，服务端同时核对会话和正在运行的任务 ID，避免错误注入下一轮。输入框直接引导失败时保留草稿。
+主机在启动时读取 MOBILE_SANDBOX，默认 danger-full-access，可由 Mac 用户明确指定 workspace-write。对所有允许执行任务的项目，thread/start 和 thread/resume 都应用同一主机策略并校验返回的 sandbox.type 和 approvalPolicy，不匹配则不发送任务。turn/start 再次指定 never，完整访问时也明确设置 dangerFullAccess。workspace-write 允许编辑源码，但默认保护 .git 并限制网络。完整访问以当前 Mac 用户身份运行，可在项目以外读写及调用签名部署工具。两种模式的 approvalPolicy 都为 never，主机拒绝交互式授权请求。手机和文件入队请求不能改变策略。临时标题线程始终单独请求并核对只读权限。项目代码、工具配置以及本机的 Codex 插件必须可信。单任务最长两小时。停止操作用 turn/interrupt，引导用 turn/steer 加 expectedTurnId，服务端同时核对会话和正在运行的任务 ID，避免错误注入下一轮。会话输入栏提交「引导」或「排队」时暂时锁定编辑。主机确认成功后清空文字和附件，重建输入栏以清除输入法的编辑缓存，并为下一条消息分配新请求 ID。失败或取消时保留草稿。
 
 队列引导使用 steerQueued，chat 指定会话，job 指定当前执行的任务，queued 指定同会话中选中的排队项。主机只使用该排队项已保存的原文，禁止把压缩任务作为引导来源或目标。当前执行进程再次检查排队状态，将该项标为 steering 并落盘后才发送 turn/steer。确认期间仍计入队列，不能重复引导或取消该项。成功时把引导写入本轮并在同一次提交中将原任务标记为 steered，保留幂等 ID，列表中仅显示本轮引导。明确拒绝时恢复原位置，未收到确认而进程退出或主机重启时将该项标为 interrupted，保留原文并提示核对，避免重复执行。
 
