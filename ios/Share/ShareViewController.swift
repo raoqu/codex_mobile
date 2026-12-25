@@ -24,6 +24,66 @@ final class ShareViewController: UIViewController {
   }
 }
 
+private struct ShareContent {
+  var links = [URL]()
+  var files = [DraftFile]()
+
+  static func load(_ providers: [NSItemProvider]) async throws -> Self {
+    guard !providers.isEmpty else { throw Failure("没有收到链接或附件，请重新分享。") }
+    guard providers.count <= DraftFile.maximumCount else { throw Failure("每次最多分享 8 项内容。") }
+    var content = Self()
+    var attachments = [NSItemProvider]()
+    var urls = [NSItemProvider]()
+    var textItems = [NSItemProvider]()
+    for provider in providers {
+      // File URLs also conform to public.url. Keep them in the file loader,
+      // which reads provider-owned files before the completion handler returns.
+      if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+        attachments.append(provider)
+      } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+        urls.append(provider)
+      } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier),
+        ((provider.suggestedName ?? "") as NSString).pathExtension.isEmpty,
+        provider.registeredTypeIdentifiers.compactMap({ UTType($0) }).allSatisfy({
+          $0.conforms(to: .text)
+        })
+      {
+        textItems.append(provider)
+      } else {
+        attachments.append(provider)
+      }
+    }
+    // A URL may come with a separate title or a duplicate text representation.
+    // Only use plain text as a fallback when no web URL was supplied.
+    for provider in urls.isEmpty ? textItems : urls {
+      try Task.checkCancellation()
+      let url = try await link(from: provider, type: urls.isEmpty ? .plainText : .url)
+      if !content.links.contains(url) { content.links.append(url) }
+    }
+    if !attachments.isEmpty {
+      content.files = try await DraftFile.batch(attachments) { try await DraftFile.shared(by: $0) }
+    }
+    return content
+  }
+
+  private static func link(from provider: NSItemProvider, type: UTType) async throws -> URL {
+    let item = try await provider.loadItem(forTypeIdentifier: type.identifier)
+    var text =
+      (item as? URL)?.absoluteString ?? (item as? String)
+      ?? (item as? Data).flatMap { String(data: $0, encoding: .utf8) }
+    // ShareLink with a preview can carry public.url as a binary property list
+    // whose first field is the address and whose other fields are metadata.
+    if text == nil, type == .url, let data = item as? Data,
+      let fields = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [Any]
+    {
+      text = fields.first as? String
+    }
+    guard let text, let url = URL.webLink(text.trimmingCharacters(in: .whitespacesAndNewlines))
+    else { throw Failure("请分享完整的 HTTP 或 HTTPS 网页链接。") }
+    return url
+  }
+}
+
 extension DraftFile {
   // Provider-owned URLs expire when the completion handler returns. Read
   // each representation there and never retain a URL or trust a remote link.
@@ -34,7 +94,7 @@ extension DraftFile {
       ?? types.first { $0.conforms(to: .data) && !$0.conforms(to: .url) }
     guard let type else {
       guard provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
-      else { throw Failure("请分享照片、视频或文件。") }
+      else { throw Failure("请分享网页链接、照片、视频或文件。") }
       return try await withCheckedThrowingContinuation { continuation in
         provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) {
           item, error in
@@ -83,52 +143,15 @@ private struct ShareEntry: View {
   let finish: (Bool) -> Void
   @State private var destination: ShareDestination?
   @State private var client: Client?
-  @State private var files = [DraftFile]()
+  @State private var content = ShareContent()
   @State private var error: String?
 
   var body: some View {
     NavigationStack {
-      Group {
-        if let error {
-          ContentUnavailableView(
-            "无法接收分享", systemImage: "square.and.arrow.down", description: Text(error))
-        } else if let destination, let client {
-          VStack(spacing: 0) {
-            if let text = singleDocument?.markdown {
-              MarkdownPreview(text: text).accessibilityIdentifier("markdown-share")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-              actions(destination)
-            } else {
-              ScrollView {
-                VStack(spacing: 0) {
-                  SharePreview(files: files)
-                    .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 24)
-                  actions(destination)
-                }.frame(maxWidth: 600)
-              }.scrollBounceBehavior(.basedOnSize)
-            }
-          }
-          .navigationDestination(for: ShareAction.self) { action in
-            switch action {
-            case .create:
-              NewConversation(
-                project: destination.project, files: files,
-                share: .init(destination: destination, cancel: { finish(false) })
-              ) { _ in finish(true) }
-              .environmentObject(client)
-            }
-          }
-        } else {
-          ProgressView("正在读取分享内容…")
-        }
-      }
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .background(Color(uiColor: .systemBackground))
-      .navigationTitle(singleDocument?.displayName ?? "Codex Mobile").navigationBarTitleDisplayMode(
-        .inline
-      )
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("关闭") { finish(false) } }
+      if let destination, let client, !content.links.isEmpty {
+        conversation(destination, client: client)
+      } else {
+        preview
       }
     }
     .tint(.iris)
@@ -138,7 +161,7 @@ private struct ShareEntry: View {
         guard let target = try ShareDestination.read() else {
           throw Failure("请先在 Codex Mobile 连接主机，并在「设置」中确认默认项目。")
         }
-        files = try await DraftFile.batch(providers) { try await DraftFile.shared(by: $0) }
+        content = try await ShareContent.load(providers)
         client = Client(sharing: target.pair)
         destination = target
       } catch is CancellationError {
@@ -146,8 +169,59 @@ private struct ShareEntry: View {
     }
   }
 
+  private func conversation(_ destination: ShareDestination, client: Client) -> some View {
+    NewConversation(
+      project: destination.project, files: content.files,
+      share: .init(destination: destination, links: content.links, cancel: { finish(false) })
+    ) { _ in finish(true) }
+    .environmentObject(client)
+  }
+
+  private var preview: some View {
+    Group {
+      if let error {
+        ContentUnavailableView(
+          "无法接收分享", systemImage: "square.and.arrow.down", description: Text(error))
+      } else if let destination, let client {
+        VStack(spacing: 0) {
+          if let text = singleDocument?.markdown {
+            MarkdownPreview(text: text).accessibilityIdentifier("markdown-share")
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
+            actions(destination)
+          } else {
+            ScrollView {
+              VStack(spacing: 0) {
+                SharePreview(files: content.files)
+                  .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 24)
+                actions(destination)
+              }.frame(maxWidth: 600)
+            }.scrollBounceBehavior(.basedOnSize)
+          }
+        }
+        .navigationDestination(for: ShareAction.self) { action in
+          switch action {
+          case .create:
+            conversation(destination, client: client)
+          }
+        }
+      } else {
+        ProgressView("正在读取分享内容…")
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(Color(uiColor: .systemBackground))
+    .navigationTitle(singleDocument?.displayName ?? "Codex Mobile").navigationBarTitleDisplayMode(
+      .inline
+    )
+    .toolbar {
+      ToolbarItem(placement: .cancellationAction) { Button("关闭") { finish(false) } }
+    }
+  }
+
   private var singleDocument: DraftFile? {
-    guard files.count == 1, let file = files.first, file.markdown != nil else { return nil }
+    guard content.files.count == 1, let file = content.files.first, file.markdown != nil else {
+      return nil
+    }
     return file
   }
 

@@ -56,7 +56,7 @@ struct WorkspaceSettings: View {
         if client.sharePreference == "" {
           Text("选择默认项目后即可从其他应用分享内容。")
         } else if let current {
-          Text("分享目标为「\(current.name)」。在分享预览中点「创建会话」，或用快捷指令直接打开主应用。")
+          Text("分享目标为「\(current.name)」。网页链接会直接填入新会话。分享附件时，在预览中点「创建会话」，或用快捷指令打开主应用。")
         } else {
           Text("请连接主机并选择可写项目。")
         }

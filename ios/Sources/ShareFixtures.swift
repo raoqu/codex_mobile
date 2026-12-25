@@ -31,10 +31,18 @@
         Group {
           if let note, let markdown, let first = images.first {
             if path.isEmpty {
-              HStack {
-                ShareLink("多图样例", items: images)
-                ShareLink("混合样例", items: [first, note])
-                ShareLink("文档样例", items: [note, markdown])
+              VStack {
+                HStack {
+                  ShareLink("多图样例", items: images)
+                  ShareLink("混合样例", items: [first, note])
+                  ShareLink("文档样例", items: [note, markdown])
+                }
+                HStack {
+                  ShareLink(
+                    "链接样例", item: URL(string: "https://example.invalid/a%20b?q=1&v=2#top")!,
+                    preview: SharePreview("网页样例"))
+                  ShareLink("文字链接", item: "https://example.invalid/from-text")
+                }
               }.buttonStyle(.borderedProminent)
             } else if case .draft(_, nil) = path.last {
               Button("导入快捷指令样例") {

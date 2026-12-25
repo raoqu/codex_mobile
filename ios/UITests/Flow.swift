@@ -1541,14 +1541,81 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
-  private func openShareEntry(_ app: XCUIApplication) -> XCUIElement {
+  private func selectShareExtension(_ app: XCUIApplication) {
     let action = app.cells.matching(NSPredicate(format: "label == 'Codex Mobile'")).firstMatch
     XCTAssertTrue(action.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    // The sheet reports hittable cells while its remote preview is still resizing.
+    Thread.sleep(forTimeInterval: 1)
     action.tap()
+  }
+
+  @MainActor
+  private func openShareEntry(_ app: XCUIApplication) -> XCUIElement {
+    selectShareExtension(app)
     // The simulator may spend tens of seconds launching the separate extension process.
     let create = app.buttons["创建会话"].firstMatch
     XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 60))
     return create
+  }
+
+  @MainActor
+  func testShareLink() throws {
+    #if !targetEnvironment(simulator)
+      throw XCTSkip("仅在模拟器使用分享样例")
+    #endif
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["--share-fixtures"]
+    app.launch()
+    let share = app.buttons["链接样例"].firstMatch
+    XCTAssertTrue(share.waitForExistence(timeout: 12))
+    // Select the synthetic desktop project as the most recent destination.
+    app.buttons["new-chat-mac-p"].tap()
+    XCTAssertTrue(app.staticTexts["Desktop example"].firstMatch.waitForExistence(timeout: 6))
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(share.wait(for: \.isHittable, toEqual: true, timeout: 12))
+    let editor = app.descendants(matching: .any)["share-composer"].firstMatch
+    func openLink(_ button: XCUIElement) {
+      button.tap()
+      selectShareExtension(app)
+      let result = app.descendants(matching: .any).matching(
+        NSPredicate(format: "identifier == 'share-composer' OR label CONTAINS '无法接收分享'")
+      ).firstMatch
+      XCTAssertTrue(result.waitForExistence(timeout: 60))
+      XCTAssertTrue(editor.exists)
+      XCTAssertTrue(app.staticTexts["Desktop example"].firstMatch.exists)
+    }
+    openLink(share)
+    let url = "https://example.invalid/a%20b?q=1&v=2#top"
+    XCTAssertFalse(app.buttons["创建会话"].exists)
+    XCTAssertFalse(app.buttons["remove-attachment"].exists)
+    XCTAssertEqual(editor.value as? String, url + " ")
+    let send = app.buttons["share-send"].firstMatch
+    XCTAssertTrue(send.isEnabled)
+    capture("share-link")
+    editor.typeText("Review")
+    let prompt = url + " Review"
+    XCTAssertEqual(editor.value as? String, prompt)
+    capture("share-link-edited")
+    send.tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 12))
+    let created = app.buttons.matching(
+      NSPredicate(format: "label CONTAINS 'example.invalid' OR label CONTAINS 'Phone title'")
+    ).firstMatch
+    XCTAssertTrue(created.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    created.tap()
+    XCTAssertTrue(app.staticTexts[prompt].firstMatch.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["Fixture complete"].firstMatch.waitForExistence(timeout: 12))
+    app.buttons["会话菜单"].tap()
+    let archive = app.buttons["归档会话"].firstMatch
+    XCTAssertTrue(archive.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+    archive.tap()
+    app.alerts.firstMatch.buttons["归档"].tap()
+    XCTAssertTrue(share.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    openLink(app.buttons["文字链接"].firstMatch)
+    XCTAssertEqual(editor.value as? String, "https://example.invalid/from-text ")
+    app.buttons["取消"].firstMatch.tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
   }
 
   @MainActor

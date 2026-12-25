@@ -11,6 +11,7 @@ struct SerialIndicator: View {
 struct NewConversation: View {
   struct Share {
     let destination: ShareDestination
+    let links: [URL]
     let cancel: () -> Void
   }
 
@@ -36,6 +37,7 @@ struct NewConversation: View {
     self.didCreate = didCreate
     original = files
     _files = State(initialValue: files)
+    _draft = State(initialValue: share?.links.map { $0.absoluteString + " " }.joined() ?? "")
   }
 
   private var canSend: Bool {
@@ -80,7 +82,7 @@ struct NewConversation: View {
           MessageComposer(
             draft: $draft, files: $files, importing: $importing, requestID: $requestID,
             focused: $focused, sending: sending, canSend: canSend, newChat: true,
-            sharing: share != nil
+            sharing: share != nil, linkDraft: share?.links.isEmpty == false
           ) { _ in send() }
         }
       }.padding(.horizontal, 14).padding(.vertical, 8).background(.bar)
@@ -159,6 +161,7 @@ struct MessageComposer: View {
   let canSend: Bool
   var newChat = false
   var sharing = false
+  var linkDraft = false
   var onDesktop = false
   var running: Job?
   var queued = false
@@ -172,15 +175,22 @@ struct MessageComposer: View {
       HStack(alignment: .bottom, spacing: 6) {
         AttachmentPicker(files: $files, loading: $importing).disabled(sending)
           .onChange(of: files.map(\.id)) { _, _ in requestID = UUID().uuidString }
-        TextField(
-          onDesktop ? "加入队列…" : running == nil ? "发送任务…" : "排队或引导当前任务…", text: $draft,
-          axis: .vertical
-        ).lineLimit(
-          1...6
-        ).accessibilityIdentifier(sharing ? "share-composer" : "composer").focused(focused)
-          .disabled(
-            newChat && sending
-          )
+        Group {
+          if linkDraft {
+            LinkDraftEditor(text: $draft)
+              .overlay(alignment: .leading) {
+                if draft.isEmpty {
+                  Text("发送任务…").foregroundStyle(.tertiary).allowsHitTesting(false)
+                }
+              }
+          } else {
+            TextField(
+              onDesktop ? "加入队列…" : running == nil ? "发送任务…" : "排队或引导当前任务…", text: $draft,
+              axis: .vertical
+            ).lineLimit(1...6)
+          }
+        }.accessibilityIdentifier(sharing ? "share-composer" : "composer").focused(focused)
+          .disabled(newChat && sending)
           .padding(.vertical, 9)
           .onChange(of: draft) { _, _ in requestID = UUID().uuidString }
         if let r = running, !r.compact {
@@ -211,5 +221,81 @@ struct MessageComposer: View {
       Color.paper, in: .rect(cornerRadius: 23)
     )
     .overlay { RoundedRectangle(cornerRadius: 23).stroke(Color.secondary.opacity(0.16)) }
+  }
+}
+
+extension URL {
+  static func webLink(_ text: String) -> URL? {
+    guard text.prefix(4).lowercased() == "http", !text.contains(where: \.isWhitespace),
+      let url = URL(string: text),
+      let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+      let host = url.host, !host.isEmpty
+    else { return nil }
+    return url
+  }
+}
+
+// Keep the editable string as the message. Link attributes are local to the
+// text view, so neither the separating space nor instructions carry formatting.
+private struct LinkDraftEditor: UIViewRepresentable {
+  @Binding var text: String
+
+  func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+
+  func makeUIView(context: Context) -> UITextView {
+    let view = UITextView()
+    view.backgroundColor = .clear
+    view.font = .preferredFont(forTextStyle: .body)
+    view.adjustsFontForContentSizeCategory = true
+    view.textContainerInset = .zero
+    view.textContainer.lineFragmentPadding = 0
+    view.linkTextAttributes = [
+      .foregroundColor: UIColor.link, .underlineStyle: NSUnderlineStyle.single.rawValue,
+    ]
+    view.text = text
+    context.coordinator.styleLinks(view)
+    view.selectedRange = NSRange(location: text.utf16.count, length: 0)
+    view.delegate = context.coordinator
+    return view
+  }
+
+  func updateUIView(_ view: UITextView, context: Context) {
+    // Changing isEditable here can synchronously resign focus during SwiftUI layout.
+    context.coordinator.canEdit = context.environment.isEnabled
+  }
+
+  func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+    guard let width = proposal.width, let font = uiView.font else { return nil }
+    let height = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+    return CGSize(width: width, height: ceil(min(height, font.lineHeight * 6)))
+  }
+
+  final class Coordinator: NSObject, UITextViewDelegate {
+    let text: Binding<String>
+    var canEdit = true
+    init(text: Binding<String>) { self.text = text }
+
+    func textView(
+      _ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String
+    ) -> Bool { canEdit }
+
+    func textViewDidChange(_ view: UITextView) {
+      if view.markedTextRange == nil { styleLinks(view) }
+      text.wrappedValue = view.text
+    }
+
+    func styleLinks(_ view: UITextView) {
+      let storage = view.textStorage
+      let value = storage.string
+      storage.beginEditing()
+      storage.removeAttribute(.link, range: NSRange(location: 0, length: storage.length))
+      for word in value.split(whereSeparator: \.isWhitespace) {
+        if let url = URL.webLink(String(word)) {
+          storage.addAttribute(
+            .link, value: url, range: NSRange(word.startIndex..<word.endIndex, in: value))
+        }
+      }
+      storage.endEditing()
+    }
   }
 }
