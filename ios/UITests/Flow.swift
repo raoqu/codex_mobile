@@ -2,6 +2,13 @@ import XCTest
 
 final class Flow: XCTestCase {
   @MainActor
+  private func checkReplyHeader(_ app: XCUIApplication) {
+    XCTAssertTrue(app.staticTexts["二狗子"].firstMatch.exists)
+    let time = NSPredicate(format: "label MATCHES '[0-9]{2}[.][0-9]{2} [0-9]{2}:[0-9]{2}'")
+    XCTAssertTrue(app.staticTexts.matching(time).firstMatch.exists)
+  }
+
+  @MainActor
   private func sendFirstMessage(_ app: XCUIApplication, _ prompt: String) {
     let input = app.descendants(matching: .any)["composer"].firstMatch
     XCTAssertTrue(input.waitForExistence(timeout: 6))
@@ -381,7 +388,7 @@ final class Flow: XCTestCase {
     checkImagePrompt()
     capture("desktop-image-prompt")
     XCTAssertTrue(app.staticTexts["Earlier answer"].waitForExistence(timeout: 8))
-    XCTAssertTrue(app.staticTexts["二狗子"].firstMatch.exists)
+    checkReplyHeader(app)
     XCTAssertFalse(app.staticTexts["Codex"].firstMatch.exists)
     XCTAssertFalse(app.staticTexts["Earlier progress"].exists)
     app.buttons["回放缓存"].firstMatch.tap()
@@ -1165,7 +1172,7 @@ final class Flow: XCTestCase {
     XCTAssertTrue(app.buttons["new-chat-mac-p"].wait(for: \.isHittable, toEqual: true, timeout: 5))
     app.buttons["new-chat-mac-p"].tap()
     sendFirstMessage(app, "Phone task")
-    XCTAssertTrue(app.staticTexts["二狗子"].exists)
+    checkReplyHeader(app)
     XCTAssertTrue(app.navigationBars.staticTexts["Phone task"].exists)
     capture("first-message-stream")
     XCTAssertTrue(app.staticTexts["Fixture complete"].waitForExistence(timeout: 12))

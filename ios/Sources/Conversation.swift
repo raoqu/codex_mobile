@@ -545,6 +545,14 @@ private struct TranscriptPosition: ViewModifier {
 }
 
 struct TurnView: View {
+  private static let replyTime: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = .autoupdatingCurrent
+    formatter.dateFormat = "MM.dd HH:mm"
+    return formatter
+  }()
+
   let job: Job
   let all: Bool
   let onExpand: () -> Void
@@ -565,10 +573,8 @@ struct TurnView: View {
       HStack(spacing: 8) {
         Mark(size: 24).accessibilityHidden(true)
         Text(Mark.displayName).font(.subheadline.bold())
-        Text(
-          Date(timeIntervalSince1970: job.created), format: .dateTime.month().day().hour().minute()
-        ).font(.caption).foregroundStyle(
-          .secondary)
+        Text(Self.replyTime.string(from: Date(timeIntervalSince1970: job.created)))
+          .font(.caption).foregroundStyle(.secondary)
         Spacer()
         if job.items?.isEmpty == false {
           Button(action: replay) {
