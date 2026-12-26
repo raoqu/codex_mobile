@@ -16,7 +16,6 @@ struct ShareDestination: Equatable, Identifiable {
   var template: ShareTemplate?
   var id: String { template?.id.uuidString ?? pair.pin }
   var title: String { template?.name ?? "创建会话" }
-  var label: String { "\(pair.label) · \(project.name)" }
 
   static func preference(for pin: String) -> String { "shareProject." + pin }
 
@@ -55,21 +54,21 @@ struct ShareMenu: Codable, Equatable {
       else { return nil }
       return ShareDestination(pair: host.pair, project: template.project, template: template)
     }
-    return actions + defaults
+    return defaults + actions
   }
 
-  private static var query: [String: Any] {
+  fileprivate static func query(_ account: String) -> [String: Any] {
     [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrAccessGroup as String: Bundle.main.object(forInfoDictionaryKey: "ShareAccessGroup")
         as? String ?? "",
       kSecAttrService as String: "cc.raoqu.codex-mobile",
-      kSecAttrAccount as String: "share.v1",
+      kSecAttrAccount as String: account,
     ]
   }
 
   static func read() throws -> Self {
-    guard let data = try Vault.readValue(query) else { return Self() }
+    guard let data = try Vault.readValue(query("share.v1")) else { return Self() }
     let decoder = JSONDecoder()
     var menu = Self()
     if let saved = try? decoder.decode(Self.self, from: data) {
@@ -123,10 +122,33 @@ struct ShareMenu: Codable, Equatable {
 
   func save() throws {
     let encoder = JSONEncoder()
+    let query = Self.query("share.v1")
     if templates.isEmpty {
-      try Vault.writeValue(hosts.isEmpty ? nil : try encoder.encode(hosts), for: Self.query)
+      try Vault.writeValue(hosts.isEmpty ? nil : try encoder.encode(hosts), for: query)
     } else {
-      try Vault.writeValue(try encoder.encode(self), for: Self.query)
+      try Vault.writeValue(try encoder.encode(self), for: query)
     }
+  }
+}
+
+// The URL only wakes the app. Only the paired extension can supply a chat,
+// and this record can never issue a new message or contain the shared input.
+struct SharedChat: Codable, Equatable {
+  static let url = URL(string: "cc.raoqu.codex-mobile://shared-chat")!
+  private static let query = ShareMenu.query("shared-chat.v1")
+  let pin: String
+  let chat: String
+  var created = Date()
+
+  func save() throws {
+    try Vault.writeValue(JSONEncoder().encode(self), for: Self.query)
+  }
+
+  static func take() throws -> Self? {
+    guard let data = try Vault.readValue(query) else { return nil }
+    try Vault.writeValue(nil, for: query)
+    let receipt = try JSONDecoder().decode(Self.self, from: data)
+    guard (0...1800).contains(-receipt.created.timeIntervalSinceNow) else { return nil }
+    return receipt
   }
 }

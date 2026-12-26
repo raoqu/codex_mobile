@@ -862,34 +862,55 @@ final class Flow: XCTestCase {
     selectShareExtension(app)
     XCTAssertTrue(remote.wait(for: \.isHittable, toEqual: true, timeout: 60))
     XCTAssertLessThan(remote.frame.midY, local.frame.midY)
-    XCTAssertEqual(remote.value as? String, "Notebook · Extra1")
-    XCTAssertEqual(local.value as? String, "Studio · Desktop example")
+    XCTAssertNil(remote.value)
+    XCTAssertNil(local.value)
     let defaults = app.buttons.matching(NSPredicate(format: "label == '创建会话'"))
     XCTAssertEqual(defaults.count, 2)
-    XCTAssertEqual(defaults.element(boundBy: 1).value as? String, "Notebook · sample")
+    let notebook = defaults.element(boundBy: 1)
+    XCTAssertEqual(notebook.value as? String, "Notebook")
+    XCTAssertLessThan(notebook.frame.midY, remote.frame.midY)
+    XCTAssertLessThanOrEqual(notebook.frame.height, 46)
+    XCTAssertLessThanOrEqual(remote.frame.height, 46)
     capture("template-menu")
-    remote.tap()
+
+    // A swipe keeps the attachments and prompt editable. Returning to the
+    // preview and tapping the very same template sends it without another tap.
+    remote.swipeLeft()
     let editor = app.descendants(matching: .any)["share-composer"].firstMatch
     XCTAssertTrue(editor.waitForExistence(timeout: 8))
     XCTAssertEqual(editor.value as? String, "Notebook template")
     XCTAssertEqual(app.buttons.matching(identifier: "remove-attachment").count, 2)
     XCTAssertTrue(app.staticTexts["Extra1"].firstMatch.exists)
     capture("template-draft")
-    app.buttons["share-send"].firstMatch.tap()
-    XCTAssertTrue(editor.waitForNonExistence(timeout: 12))
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(remote.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    remote.tap()
+    XCTAssertTrue(
+      app.staticTexts["Notebook received both files"].firstMatch.waitForExistence(timeout: 15))
+    XCTAssertFalse(editor.exists)
+    XCTAssertTrue(app.navigationBars.staticTexts["Extra1"].firstMatch.exists)
+    capture("template-sent")
+    archiveExample(app)
 
+    let settings = app.buttons["连接设置"]
+    func returnToStudio() {
+      XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 8))
+      settings.tap()
+      app.buttons["连接 Studio"].tap()
+      XCTAssertTrue(share.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    }
+    returnToStudio()
     let link = app.buttons["链接样例"].firstMatch
-    XCTAssertTrue(link.wait(for: \.isHittable, toEqual: true, timeout: 8))
     link.tap()
     let create = openShareEntry(app)
     let url = "https://example.invalid/a%20b?q=1&v=2#top"
     XCTAssertTrue(app.descendants(matching: .any)[url].firstMatch.exists)
     XCTAssertFalse(editor.exists)
+    XCTAssertLessThan(create.frame.midY, remote.frame.midY)
     XCTAssertLessThan(remote.frame.midY, local.frame.midY)
-    XCTAssertLessThan(local.frame.midY, create.frame.midY)
-    XCTAssertEqual(remote.value as? String, "Notebook · Extra1")
+    XCTAssertNil(remote.value)
     capture("link-template-menu")
-    remote.tap()
+    remote.swipeRight()
     XCTAssertTrue(editor.waitForExistence(timeout: 8))
     let initial = url + " Notebook template"
     XCTAssertEqual(editor.value as? String, initial)
@@ -900,33 +921,22 @@ final class Flow: XCTestCase {
     capture("link-template-draft")
     app.buttons["share-send"].firstMatch.tap()
     XCTAssertTrue(editor.waitForNonExistence(timeout: 12))
-    let settings = app.buttons["连接设置"]
-    XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 8))
-    XCTAssertTrue(app.buttons["new-chat-mac-p"].exists)
-    settings.tap()
-    app.buttons["连接 Notebook"].tap()
-    let sharedLink = app.buttons.matching(NSPredicate(format: "label CONTAINS 'example.invalid'"))
-      .firstMatch
-    XCTAssertTrue(sharedLink.wait(for: \.isHittable, toEqual: true, timeout: 8))
-    sharedLink.tap()
     XCTAssertTrue(app.staticTexts[initial + " edited"].firstMatch.waitForExistence(timeout: 8))
     XCTAssertTrue(app.staticTexts["Fixture complete"].firstMatch.waitForExistence(timeout: 12))
-    archiveExample(app)
-    let created = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Notebook template'"))
-      .firstMatch
-    XCTAssertTrue(created.wait(for: \.isHittable, toEqual: true, timeout: 8))
-    created.tap()
-    XCTAssertTrue(
-      app.staticTexts["Notebook received both files"].firstMatch.waitForExistence(timeout: 12))
     archiveExample(app)
     // Reading the new conversation made Extra1 the most recent project.
     // Restore the first project for other tests using this fixture host.
     app.buttons["新建会话"].firstMatch.tap()
     XCTAssertTrue(app.staticTexts["sample"].firstMatch.waitForExistence(timeout: 6))
     app.navigationBars.buttons.firstMatch.tap()
-    XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 6))
-    settings.tap()
-    app.buttons["连接 Studio"].tap()
+    returnToStudio()
+    link.tap()
+    _ = openShareEntry(app)
+    local.tap()
+    XCTAssertTrue(app.staticTexts[url + " Review this"].firstMatch.waitForExistence(timeout: 12))
+    XCTAssertTrue(app.staticTexts["Fixture complete"].firstMatch.waitForExistence(timeout: 12))
+    XCTAssertFalse(editor.exists)
+    archiveExample(app)
     openTemplates()
     for row in [remote, local] {
       XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 6))
@@ -965,9 +975,9 @@ final class Flow: XCTestCase {
     let first = openShareEntry(app)
     let choices = app.buttons.matching(NSPredicate(format: "label == '创建会话'"))
     XCTAssertEqual(choices.count, 2)
-    XCTAssertEqual(first.value as? String, "Studio · Desktop example")
+    XCTAssertEqual(first.value as? String, "Studio")
     let notebook = choices.element(boundBy: 1)
-    XCTAssertEqual(notebook.value as? String, "Notebook · sample")
+    XCTAssertEqual(notebook.value as? String, "Notebook")
     capture("share-hosts")
     notebook.tap()
     let editor = app.descendants(matching: .any)["share-composer"].firstMatch
@@ -979,15 +989,6 @@ final class Flow: XCTestCase {
     app.buttons["share-send"].firstMatch.tap()
     XCTAssertTrue(editor.waitForNonExistence(timeout: 12))
     let settings = app.buttons["连接设置"]
-    XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 8))
-    XCTAssertTrue(app.buttons["new-chat-mac-p"].exists)
-    let created = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Notebook share'"))
-      .firstMatch
-    XCTAssertFalse(created.exists)
-    settings.tap()
-    app.buttons["连接 Notebook"].tap()
-    XCTAssertTrue(created.wait(for: \.isHittable, toEqual: true, timeout: 8))
-    created.tap()
     XCTAssertTrue(
       app.staticTexts["Notebook received both files"].firstMatch.waitForExistence(timeout: 12))
     archiveExample(app)
@@ -1020,7 +1021,7 @@ final class Flow: XCTestCase {
     app.buttons["文字链接"].firstMatch.tap()
     let remaining = openShareEntry(app)
     XCTAssertEqual(choices.count, 1)
-    XCTAssertEqual(remaining.value as? String, "Notebook · sample")
+    XCTAssertEqual(remaining.value as? String, "Notebook")
     XCTAssertFalse(editor.exists)
     app.buttons["关闭"].firstMatch.tap()
     app.terminate()
@@ -1143,7 +1144,7 @@ final class Flow: XCTestCase {
       share.tap()
       let only = openShareEntry(app)
       XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == '创建会话'")).count, 1)
-      XCTAssertTrue((only.value as? String)?.hasPrefix("Studio · ") == true)
+      XCTAssertEqual(only.value as? String, "Studio")
       app.buttons["关闭"].firstMatch.tap()
     #endif
   }
@@ -2072,7 +2073,7 @@ final class Flow: XCTestCase {
       button.tap()
       let create = openShareEntry(app)
       XCTAssertFalse(editor.exists)
-      XCTAssertEqual(create.value as? String, "Studio · Desktop example")
+      XCTAssertEqual(create.value as? String, "Studio")
       create.tap()
       XCTAssertTrue(editor.waitForExistence(timeout: 8))
       checkShareTitle(app)
@@ -2092,11 +2093,6 @@ final class Flow: XCTestCase {
     capture("share-link-edited")
     send.tap()
     XCTAssertTrue(editor.waitForNonExistence(timeout: 12))
-    let created = app.buttons.matching(
-      NSPredicate(format: "label CONTAINS 'example.invalid' OR label CONTAINS 'Phone title'")
-    ).firstMatch
-    XCTAssertTrue(created.wait(for: \.isHittable, toEqual: true, timeout: 10))
-    created.tap()
     XCTAssertTrue(app.staticTexts[prompt].firstMatch.waitForExistence(timeout: 8))
     XCTAssertTrue(app.staticTexts["Fixture complete"].firstMatch.waitForExistence(timeout: 12))
     app.buttons["会话菜单"].tap()
@@ -2270,7 +2266,7 @@ final class Flow: XCTestCase {
       share.tap()
       let create = openShareEntry(app)
       XCTAssertFalse(editor.exists)
-      XCTAssertEqual(create.value as? String, "Studio · Desktop example")
+      XCTAssertEqual(create.value as? String, "Studio")
       if label == "下载高清成品" {
         XCTAssertTrue(app.descendants(matching: .any)["share-single"].firstMatch.exists)
         capture("share-single")
@@ -2352,13 +2348,7 @@ final class Flow: XCTestCase {
     editor.typeText("Shared file")
     capture("share-draft")
     send.tap()
-    closePreview()
-    checkCount(initial + 1)
-    let created = app.buttons.matching(
-      NSPredicate(format: "label CONTAINS 'Shared file' OR label CONTAINS 'Phone title'")
-    ).firstMatch
-    XCTAssertTrue(created.waitForExistence(timeout: 8))
-    created.tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 12))
     XCTAssertTrue(app.staticTexts["Shared file"].firstMatch.waitForExistence(timeout: 8))
     XCTAssertTrue(app.staticTexts["Fixture complete"].firstMatch.waitForExistence(timeout: 12))
 
@@ -2369,6 +2359,8 @@ final class Flow: XCTestCase {
     XCTAssertTrue(archive.wait(for: \.isEnabled, toEqual: true, timeout: 6))
     archive.tap()
     app.alerts.firstMatch.buttons["归档"].tap()
+    XCTAssertTrue(app.buttons["会话菜单"].firstMatch.waitForExistence(timeout: 6))
+    app.navigationBars.buttons.firstMatch.tap()
     XCTAssertTrue(app.buttons["项目组筛选"].wait(for: \.isHittable, toEqual: true, timeout: 8))
     app.buttons["会话"].tap()
     XCTAssertTrue(count.wait(for: \.isHittable, toEqual: true, timeout: 6))

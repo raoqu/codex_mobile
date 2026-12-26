@@ -7,11 +7,12 @@ struct SerialIndicator: View {
   }
 }
 
-// Both entry points mount this draft. Opening it never creates a host chat.
+// Only an explicit tap on a share template submits the initial draft.
 struct NewConversation: View {
   struct Share {
     let destination: ShareDestination
     let links: [URL]
+    let sendImmediately: Bool
     let cancel: () -> Void
   }
 
@@ -25,6 +26,7 @@ struct NewConversation: View {
   private let original: [DraftFile]
   @State private var importing = false
   @State private var sending = false
+  @State private var sendOnOpen: Bool
   @State private var requestID = UUID().uuidString
   @State private var legacyDraft: String?
 
@@ -37,6 +39,8 @@ struct NewConversation: View {
     self.didCreate = didCreate
     original = files
     _files = State(initialValue: files)
+    _sendOnOpen = State(
+      initialValue: share?.sendImmediately == true && share?.destination.template != nil)
     let links = share?.links.map { $0.absoluteString + " " }.joined() ?? ""
     _draft = State(initialValue: links + (share?.destination.template?.prompt ?? ""))
   }
@@ -48,6 +52,17 @@ struct NewConversation: View {
   }
 
   var body: some View {
+    if sendOnOpen {
+      ProgressView("正在发送…")
+        .navigationBarBackButtonHidden()
+        .interactiveDismissDisabled()
+        .onAppear { send() }
+    } else {
+      editor
+    }
+  }
+
+  private var editor: some View {
     VStack(spacing: 0) {
       ViewThatFits(in: .vertical) {
         VStack(spacing: 10) {
@@ -148,8 +163,10 @@ struct NewConversation: View {
         }
       } catch is CancellationError {
         sending = false
+        sendOnOpen = false
       } catch {
         sending = false
+        sendOnOpen = false
         client.alert = error.localizedDescription
       }
     }

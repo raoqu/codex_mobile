@@ -9,18 +9,41 @@ final class ShareViewController: UIViewController {
     let items = context.inputItems.compactMap { $0 as? NSExtensionItem }
     let providers = items.flatMap { $0.attachments ?? [] }
     let host = UIHostingController(
-      rootView: ShareEntry(providers: providers) { [weak context] sent in
-        if sent {
-          context?.completeRequest(returningItems: nil)
-        } else {
-          context?.cancelRequest(withError: CocoaError(.userCancelled))
-        }
-      })
+      rootView: ShareEntry(providers: providers) { [weak self] in self?.finish($0) })
     addChild(host)
     host.view.frame = view.bounds
     host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     view.addSubview(host.view)
     host.didMove(toParent: self)
+  }
+
+  private func finish(_ chat: SharedChat?) {
+    guard let context = extensionContext else { return }
+    guard let chat else {
+      context.cancelRequest(withError: CocoaError(.userCancelled))
+      return
+    }
+    // The server already accepted the message. A failed handoff must never
+    // return to a send button or retry the request.
+    do {
+      try chat.save()
+    } catch {
+      let alert = UIAlertController(
+        title: "已发送", message: "无法自动打开会话，请在「二狗子」中查看。", preferredStyle: .alert)
+      alert.addAction(
+        UIAlertAction(title: "好", style: .default) { _ in
+          context.completeRequest(returningItems: nil)
+        })
+      present(alert, animated: true)
+      return
+    }
+    guard let scene = view.window?.windowScene else {
+      context.completeRequest(returningItems: nil)
+      return
+    }
+    scene.open(SharedChat.url, options: nil) { _ in
+      context.completeRequest(returningItems: nil)
+    }
   }
 }
 
@@ -123,15 +146,25 @@ extension DraftFile {
 }
 
 // The preview and draft refer to the same batch. Providers are read once.
+private struct ShareChoice: Hashable {
+  let id: String
+  let sendImmediately: Bool
+}
+
 private struct ShareDraft: View {
   let destination: ShareDestination
   let content: ShareContent
-  let finish: (Bool) -> Void
+  let sendImmediately: Bool
+  let finish: (SharedChat?) -> Void
   @StateObject private var client: Client
 
-  init(_ destination: ShareDestination, content: ShareContent, finish: @escaping (Bool) -> Void) {
+  init(
+    _ destination: ShareDestination, content: ShareContent, sendImmediately: Bool,
+    finish: @escaping (SharedChat?) -> Void
+  ) {
     self.destination = destination
     self.content = content
+    self.sendImmediately = sendImmediately
     self.finish = finish
     _client = StateObject(wrappedValue: Client(sharing: destination.pair))
   }
@@ -139,15 +172,18 @@ private struct ShareDraft: View {
   var body: some View {
     NewConversation(
       project: destination.project, files: content.files,
-      share: .init(destination: destination, links: content.links, cancel: { finish(false) })
-    ) { _ in finish(true) }
+      share: .init(
+        destination: destination, links: content.links, sendImmediately: sendImmediately,
+        cancel: { finish(nil) })
+    ) { id in finish(SharedChat(pin: destination.pair.pin, chat: id)) }
     .environmentObject(client)
   }
 }
 
 private struct ShareEntry: View {
   let providers: [NSItemProvider]
-  let finish: (Bool) -> Void
+  let finish: (SharedChat?) -> Void
+  @State private var choice: ShareChoice?
   @State private var destinations = [ShareDestination]()
   @State private var content = ShareContent()
   @State private var error: String?
@@ -155,6 +191,12 @@ private struct ShareEntry: View {
   var body: some View {
     NavigationStack {
       preview
+        .navigationDestination(item: $choice) { action in
+          if let target = destinations.first(where: { $0.id == action.id }) {
+            ShareDraft(
+              target, content: content, sendImmediately: action.sendImmediately, finish: finish)
+          }
+        }
     }
     .tint(.iris)
     .task {
@@ -199,7 +241,7 @@ private struct ShareEntry: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if !content.files.isEmpty { SharePreview(files: content.files) }
-              }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 24)
+              }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 14)
               actions
             }.frame(maxWidth: 600)
           }.scrollBounceBehavior(.basedOnSize)
@@ -213,7 +255,7 @@ private struct ShareEntry: View {
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItem(placement: .principal) { Mark() }
-      ToolbarItem(placement: .cancellationAction) { Button("关闭") { finish(false) } }
+      ToolbarItem(placement: .cancellationAction) { Button("关闭") { finish(nil) } }
     }
   }
 
@@ -221,29 +263,85 @@ private struct ShareEntry: View {
     VStack(spacing: 0) {
       Divider()
       ForEach(destinations) { destination in
-        NavigationLink {
-          ShareDraft(destination, content: content, finish: finish)
-        } label: {
-          HStack(spacing: 14) {
-            Image(systemName: destination.template == nil ? "square.and.pencil" : "text.quote")
-              .font(.title2.weight(.medium))
-              .foregroundStyle(Color.iris).frame(width: 28)
-            VStack(alignment: .leading, spacing: 4) {
-              Text(destination.title).font(.body.weight(.medium))
-              Text(destination.label)
-                .font(.footnote).foregroundStyle(.secondary).lineLimit(2)
-            }
-            Spacer(minLength: 4)
-            Image(systemName: "chevron.right").font(.callout.weight(.semibold))
-              .foregroundStyle(.tertiary)
-          }
-          .padding(.horizontal, 18).padding(.vertical, 14)
-          .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel(destination.title)
-          .accessibilityValue(destination.label)
-        Divider().padding(.leading, 60)
+        ShareRow(destination: destination) { sendImmediately in
+          guard choice == nil else { return }
+          choice = ShareChoice(id: destination.id, sendImmediately: sendImmediately)
+        }
+        Divider().padding(.leading, 50)
       }
     }
+  }
+}
+
+private struct ShareRow: View {
+  let destination: ShareDestination
+  let choose: (Bool) -> Void
+  @GestureState private var offset: CGFloat = 0
+  private var isTemplate: Bool { destination.template != nil }
+
+  var body: some View {
+    if isTemplate {
+      label
+        .offset(x: offset)
+        .background(alignment: offset > 0 ? .leading : .trailing) {
+          if offset != 0 {
+            Image(systemName: "pencil").foregroundStyle(Color.iris).padding(.horizontal, 14)
+          }
+        }
+        .clipped()
+        .simultaneousGesture(templateGesture)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(destination.title)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("轻点发送，左右滑动可先编辑")
+        .accessibilityAction { choose(true) }
+        .accessibilityAction(named: "编辑后发送") { choose(false) }
+    } else {
+      Button {
+        choose(false)
+      } label: {
+        label
+      }
+      .buttonStyle(.plain).accessibilityLabel(destination.title)
+      .accessibilityValue(destination.pair.label)
+    }
+  }
+
+  private var label: some View {
+    HStack(spacing: 10) {
+      Image(systemName: isTemplate ? "text.quote" : "square.and.pencil")
+        .foregroundStyle(Color.iris).frame(width: 24)
+      Text(destination.title).font(.body.weight(.medium)).layoutPriority(1)
+      if !isTemplate {
+        Text(destination.pair.label).font(.caption).foregroundStyle(.secondary)
+      }
+      Spacer(minLength: 0)
+      Image(systemName: isTemplate ? "paperplane" : "chevron.right")
+        .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+    }
+    .lineLimit(1).padding(.horizontal, 16).padding(.vertical, 5)
+    .frame(maxWidth: .infinity, minHeight: 44)
+    .background(Color(uiColor: .systemBackground))
+    .contentShape(Rectangle())
+  }
+
+  // A drag owns the whole touch, even when it ends back at the starting point.
+  // Let the surrounding scroll view handle vertical movement.
+  private var templateGesture: some Gesture {
+    DragGesture(minimumDistance: 10, coordinateSpace: .global)
+      .updating($offset) { value, shift, _ in
+        let delta = value.translation
+        if abs(delta.width) > abs(delta.height) { shift = min(52, max(-52, delta.width)) }
+      }
+      .exclusively(before: TapGesture())
+      .onEnded { gesture in
+        switch gesture {
+        case .first(let value):
+          let delta = value.translation
+          if abs(delta.width) > abs(delta.height) { choose(false) }
+        case .second: choose(true)
+        }
+      }
   }
 }
 

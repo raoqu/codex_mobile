@@ -176,7 +176,7 @@ private struct ShareTemplateEditor: View {
       } header: {
         Text("提示词")
       } footer: {
-        Text("选择模板后，提示词会填在网址后面，附件会保留在草稿中。你可以修改草稿，点发送后才会提交。")
+        Text("分享时轻点模板，直接发送网址、附件和提示词。向左或向右滑动模板，可先修改再发送。")
       }
     }
     .navigationTitle(template == nil ? "添加模板" : "编辑模板")

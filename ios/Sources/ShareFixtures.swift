@@ -2,7 +2,7 @@
   import AppIntents
   import SwiftUI
 
-  // XCUITest input only. No custom URL scheme or test files in release builds.
+  // XCUITest input only. No test files in release builds.
   struct ShareFixtures: View {
     @EnvironmentObject var client: Client
     let path: [Destination]

@@ -12,7 +12,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.50.2、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.51、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.51（iOS 构建号 64）将分享菜单改为单行，先列「创建会话」，再列模板。轻点模板直接发送，横滑先编辑。发送成功后尝试打开对应主机的新会话。用 `./deploy.sh ios` 同步覆盖主应用与分享扩展，保留配对、默认项目和模板，无需更新主机或中继。
+
+模拟器 testHostShareTemplates 覆盖列表、左右滑动、链接和混合附件直发，testHostSharing、testShareLink 和 testShareExtension 检查手动发送、取消和会话跳转。真机可从 Safari 或「照片」分享，分别在主应用处于后台和已退出时验证。若系统未自动打开，30 分钟内手动进入应用可接续最近一次已确认的会话。
 
 1.50.2（iOS 构建号 63）将「二狗子」署名旁的时间统一为 `MM.dd HH:mm`，例如 `12.26 15:47`。用 `./deploy.sh ios` 覆盖安装即可，保留配对，无需更新主机或中继。模拟器 testDesktopHistory 和 testMobileDesktopFirstMessage 检查历史和实时回复的时间格式。
 

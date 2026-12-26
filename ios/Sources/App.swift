@@ -57,14 +57,23 @@ private struct WorkspaceSelection {
   var tab = 0
   var swipedTo: String?
   var toast: String?
+  var sharedChat: SharedChat?
 }
 
 private struct Workspaces: View {
   let host: Pair
+  @EnvironmentObject private var client: Client
+  @Environment(\.scenePhase) private var phase
   @State private var selection = WorkspaceSelection()
 
   var body: some View {
     Workspace(host: host, selection: $selection).id(host.pin)
+      .onOpenURL { url in
+        if url == SharedChat.url { receiveShare() }
+      }
+      .onChange(of: phase, initial: true) { _, phase in
+        if phase == .active { receiveShare() }
+      }
       // The overlay survives navigation stack replacement, including a new
       // swipe while the previous name is fading out.
       .overlay {
@@ -88,6 +97,18 @@ private struct Workspaces: View {
         do { try await Task.sleep(for: .seconds(1.25)) } catch { return }
         withAnimation(.easeOut(duration: 0.35)) { selection.toast = nil }
       }
+  }
+
+  private func receiveShare() {
+    do {
+      guard let receipt = try SharedChat.take(),
+        let target = client.hosts.first(where: { $0.pin == receipt.pin })
+      else { return }
+      if target.pin != client.pair?.pin { try client.activate(target) }
+      selection.sharedChat = receipt
+    } catch {
+      client.alert = "无法打开已分享的会话。\(error.localizedDescription)"
+    }
   }
 }
 
@@ -217,6 +238,16 @@ private struct WorkspaceTabs: View {
       }
       .onChange(of: shortcuts.pending?.id, initial: true) { _, _ in openShortcut() }
       .onChange(of: phase) { _, _ in openShortcut() }
+      // Switching hosts replaces the navigation stack. Wait for the new
+      // catalog before consuming the receipt so the outgoing stack can't take it.
+      .onChange(of: client.online ? selection.sharedChat : nil, initial: true) { _, receipt in
+        guard let receipt, receipt.pin == client.pair?.pin else { return }
+        selection.sharedChat = nil
+        settings = false
+        grouping = nil
+        searching = false
+        path.append(.chat(receipt.chat))
+      }
       .onChange(of: path) { _, ids in
         switch ids.last {
         case .draft(let project, let imported):

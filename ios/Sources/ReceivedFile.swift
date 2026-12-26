@@ -237,6 +237,8 @@ struct FileViewer: View {
       }
     }
     .interactiveDismissDisabled(saving)
+    // Sharing a file back to this app may open a different chat behind the viewer.
+    .onChange(of: client.data.selected) { _, _ in dismiss() }
     .task(id: attempt) {
       guard received == nil else { return }
       failure = nil
