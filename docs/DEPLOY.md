@@ -11,7 +11,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.49、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.50、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.50（iOS 构建号 61）分享网页链接或纯文本网址时，和附件共用预览与模板菜单。只有一个「创建会话」入口时也先显示菜单。用 `./deploy.sh ios` 更新主应用和分享扩展，沿用原有配对、模板与默认项目，无需更新主机或中继。
+
+模拟器 testHostShareTemplates 检查链接和附件的模板顺序、跨主机选择非默认项目，以及编辑后发出的网址和提示词。testHostSharing 检查关闭一台主机的分享后仍可预览链接并选择剩余入口。testShareLink 检查网页链接和纯文本网址通过「创建会话」进入草稿、追加说明、发送和取消。
 
 1.49（iOS 构建号 60）将主屏幕和系统分享菜单中的名称改为「二狗子」，图标换成斜吐舌头的卡通狗头。执行 `./deploy.sh ios` 即可覆盖安装，沿用应用标识、钥匙串、配对和分享设置，无需更新主机或中继。旧版 Mac 配对提示中的 Codex Mobile 指手机上的「二狗子」。
 

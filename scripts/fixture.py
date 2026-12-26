@@ -128,6 +128,10 @@ for line in sys.stdin:
                 if pinned:
                     db.execute("""INSERT INTO settings VALUES('global','pinned-project-ids','["p"]')""")
             finish("已在桌面置顶" if pinned else "已在桌面取消置顶")
+        elif params["input"][0].get("text") == "https://example.invalid/a%20b?q=1&v=2#top Notebook template edited":
+            assert Path.cwd() == fixture_home().parent / "second" / "extra1"
+            assert len(params["input"]) == 1
+            finish()
         elif params["input"][0].get("text", "").startswith(("Notebook share\n", "Notebook template\n")):
             notebook = fixture_home().parent / "second"
             text, photo = params["input"]

@@ -35,7 +35,7 @@ struct ShareTemplateSettings: View {
           ContentUnavailableView {
             Label("还没有提示模板", systemImage: "text.quote")
           } description: {
-            Text("例如，添加「朋友圈照片处理」，分享照片时就能带着提示词在指定项目中新建会话。")
+            Text("添加「总结网页」或「处理照片」等模板，分享链接或附件时就能从菜单中选择。")
           }
         }
       }
@@ -171,12 +171,12 @@ private struct ShareTemplateEditor: View {
         }
       }
       Section {
-        TextField("输入处理照片或附件的要求", text: $prompt, axis: .vertical)
+        TextField("输入处理链接或附件的要求", text: $prompt, axis: .vertical)
           .lineLimit(4...12).accessibilityIdentifier("template-prompt")
       } header: {
         Text("提示词")
       } footer: {
-        Text("分享时会自动填入提示词并附上分享内容。你可以修改草稿，点发送后才会上传。")
+        Text("选择模板后，提示词会填在网址后面，附件会保留在草稿中。你可以修改草稿，点发送后才会提交。")
       }
     }
     .navigationTitle(template == nil ? "添加模板" : "编辑模板")

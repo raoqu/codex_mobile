@@ -154,13 +154,7 @@ private struct ShareEntry: View {
 
   var body: some View {
     NavigationStack {
-      if !content.links.isEmpty, destinations.count == 1, let target = destinations.first,
-        target.template == nil
-      {
-        ShareDraft(target, content: content, finish: finish)
-      } else {
-        preview
-      }
+      preview
     }
     .tint(.iris)
     .task {
