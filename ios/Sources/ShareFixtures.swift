@@ -11,7 +11,7 @@
     @State private var markdown: URL?
 
     static func launchShortcut() async throws {
-      guard let target = try ShareDestination.read(),
+      guard let target = try ShareDestination.current(),
         target.pair.url.hasPrefix("https://127.0.0.1:"), target.pair.name == "Studio",
         target.project.id == "mac-p", target.project.name == "Desktop example"
       else { return }

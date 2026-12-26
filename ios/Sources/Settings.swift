@@ -54,9 +54,9 @@ struct WorkspaceSettings: View {
           .textCase(nil).listRowInsets(EdgeInsets())
       } footer: {
         if client.sharePreference == "" {
-          Text("选择默认项目后即可从其他应用分享内容。")
+          Text("当前主机已关闭分享。选择默认项目即可重新开启。")
         } else if let current {
-          Text("分享目标为「\(current.name)」。网页链接会直接填入新会话。分享附件时，在预览中点「创建会话」，或用快捷指令打开主应用。")
+          Text("当前主机的分享项目为「\(current.name)」。分享时，点目标主机对应的「创建会话」。快捷指令使用当前主机。")
         } else {
           Text("请连接主机并选择可写项目。")
         }

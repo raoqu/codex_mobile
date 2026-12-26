@@ -121,6 +121,16 @@ for line in sys.stdin:
         if ephemeral:
             time.sleep(5)
             finish('{"title":"Phone title"}')
+        elif params["input"][0].get("text", "").startswith("Notebook share\n"):
+            notebook = fixture_home().parent / "second"
+            assert Path.cwd() == notebook
+            text, photo = params["input"]
+            assert photo["type"] == "localImage"
+            image = Path(photo["path"])
+            assert image.parents[2] == notebook / "attachments" and image.is_file()
+            note = image.parents[1] / "1" / "说明.txt"
+            assert str(note) in text["text"] and note.read_bytes() == b"Local test"
+            finish("Notebook received both files")
         elif params["input"][0].get("text") in ("Retry setup", "Branch setup"):
             phase = "busy-fork" if params["input"][0]["text"] == "Branch setup" else "busy"
             (fixture_home() / f"writer-{thread}").write_text(phase)

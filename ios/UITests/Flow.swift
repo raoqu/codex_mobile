@@ -197,6 +197,8 @@ final class Flow: XCTestCase {
     app.buttons["分享或用其他应用打开"].firstMatch.tap()
     let create = openShareEntry(app)
     checkPreview("markdown-share")
+    let page = app.scrollViews["markdown-share"].firstMatch
+    XCTAssertLessThan(abs(create.frame.minY - page.frame.maxY), 8)
     create.tap()
     let preview = app.buttons["预览 迭代计划.md"].firstMatch
     XCTAssertTrue(preview.wait(for: \.isHittable, toEqual: true, timeout: 8))
@@ -660,6 +662,92 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testHostSharing() throws {
+    #if !targetEnvironment(simulator)
+      throw XCTSkip("仅在模拟器使用分享样例")
+    #endif
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["--share-fixtures"]
+    app.launch()
+    let share = app.buttons["混合样例"].firstMatch
+    XCTAssertTrue(share.waitForExistence(timeout: 12))
+    app.buttons["new-chat-mac-p"].tap()
+    XCTAssertTrue(app.staticTexts["Desktop example"].firstMatch.waitForExistence(timeout: 6))
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(share.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    // Notebook was paired in bulk and has never been selected in the app.
+    share.tap()
+    let first = openShareEntry(app)
+    let choices = app.buttons.matching(NSPredicate(format: "label == '创建会话'"))
+    XCTAssertEqual(choices.count, 2)
+    XCTAssertEqual(first.value as? String, "Studio · Desktop example")
+    let notebook = choices.element(boundBy: 1)
+    XCTAssertEqual(notebook.value as? String, "Notebook · sample")
+    capture("share-hosts")
+    notebook.tap()
+    let editor = app.descendants(matching: .any)["share-composer"].firstMatch
+    XCTAssertTrue(editor.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["sample"].firstMatch.exists)
+    XCTAssertTrue(app.staticTexts["Notebook · 独立主机"].firstMatch.exists)
+    XCTAssertEqual(app.buttons.matching(identifier: "remove-attachment").count, 2)
+    editor.typeText("Notebook share")
+    app.buttons["share-send"].firstMatch.tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 12))
+    let settings = app.buttons["连接设置"]
+    XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    XCTAssertTrue(app.buttons["new-chat-mac-p"].exists)
+    let created = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Notebook share'"))
+      .firstMatch
+    XCTAssertFalse(created.exists)
+    settings.tap()
+    app.buttons["连接 Notebook"].tap()
+    XCTAssertTrue(created.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    created.tap()
+    XCTAssertTrue(
+      app.staticTexts["Notebook received both files"].firstMatch.waitForExistence(timeout: 12))
+    archiveExample(app)
+    settings.tap()
+    app.buttons["连接 Studio"].tap()
+    XCTAssertTrue(share.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    app.buttons["链接样例"].firstMatch.tap()
+    _ = openShareEntry(app)
+    XCTAssertEqual(choices.count, 2)
+    notebook.tap()
+    XCTAssertTrue(editor.waitForExistence(timeout: 8))
+    XCTAssertEqual(editor.value as? String, "https://example.invalid/a%20b?q=1&v=2#top ")
+    XCTAssertTrue(app.staticTexts["sample"].firstMatch.exists)
+    app.buttons["取消"].firstMatch.tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
+
+    // Disabling the active host must leave the other destination usable.
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(share.waitForExistence(timeout: 10))
+    app.buttons["设置"].tap()
+    let project = app.buttons["默认项目"]
+    XCTAssertTrue(project.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    project.tap()
+    app.buttons["关闭分享"].tap()
+    XCTAssertTrue(project.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    app.buttons["项目"].tap()
+    XCTAssertTrue(share.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    share.tap()
+    let remaining = openShareEntry(app)
+    XCTAssertEqual(choices.count, 1)
+    XCTAssertEqual(remaining.value as? String, "Notebook · sample")
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(share.waitForExistence(timeout: 10))
+    app.buttons["设置"].tap()
+    XCTAssertTrue(project.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    project.tap()
+    app.buttons["share-automatic"].tap()
+    XCTAssertTrue(project.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertEqual(project.value as? String, "自动选择最近项目")
+  }
+
+  @MainActor
   func testHostSwitch() throws {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -758,6 +846,18 @@ final class Flow: XCTestCase {
     settings.tap()
     XCTAssertTrue(app.buttons["连接 Studio"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["连接 Notebook"].exists)
+    #if targetEnvironment(simulator)
+      app.terminate()
+      app.launchArguments = ["--share-fixtures"]
+      app.launch()
+      let share = app.buttons["多图样例"].firstMatch
+      XCTAssertTrue(share.wait(for: \.isHittable, toEqual: true, timeout: 10))
+      share.tap()
+      let only = openShareEntry(app)
+      XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == '创建会话'")).count, 1)
+      XCTAssertTrue((only.value as? String)?.hasPrefix("Studio · ") == true)
+      app.buttons["关闭"].firstMatch.tap()
+    #endif
   }
 
   @MainActor
@@ -1647,10 +1747,18 @@ final class Flow: XCTestCase {
       button.tap()
       selectShareExtension(app)
       let result = app.descendants(matching: .any).matching(
-        NSPredicate(format: "identifier == 'share-composer' OR label CONTAINS '无法接收分享'")
+        NSPredicate(
+          format: "identifier == 'share-composer' OR label == '创建会话' OR label CONTAINS '无法接收分享'")
       ).firstMatch
       XCTAssertTrue(result.waitForExistence(timeout: 60))
-      XCTAssertTrue(editor.exists)
+      // Running this test alone leaves both hosts paired.
+      if !editor.exists {
+        let choices = app.buttons.matching(NSPredicate(format: "label == '创建会话'"))
+        XCTAssertEqual(choices.count, 2)
+        XCTAssertEqual(choices.firstMatch.value as? String, "Studio · Desktop example")
+        choices.firstMatch.tap()
+      }
+      XCTAssertTrue(editor.waitForExistence(timeout: 8))
       XCTAssertTrue(app.staticTexts["Desktop example"].firstMatch.exists)
     }
     openLink(share)
@@ -1843,7 +1951,7 @@ final class Flow: XCTestCase {
       share.tap()
       let create = openShareEntry(app)
       XCTAssertFalse(editor.exists)
-      XCTAssertEqual(create.value as? String, "Desktop example")
+      XCTAssertEqual(create.value as? String, "Studio · Desktop example")
       if label == "下载高清成品" {
         XCTAssertTrue(app.descendants(matching: .any)["share-single"].firstMatch.exists)
         capture("share-single")

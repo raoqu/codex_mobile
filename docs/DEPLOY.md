@@ -11,7 +11,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.42、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.43、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.43（iOS 构建号 50）在系统分享列表中为每台启用分享且有可写默认项目的主机显示「创建会话」，副标题为「主机名 · 项目名」。用 `./deploy.sh ios` 更新客户端与内嵌分享扩展，沿用配对、主机和中继。升级后打开一次主应用，联网时自动补齐其他主机的分享目标。模拟器 testHostSharing 用两台隔离主机验证列表顺序、链接草稿和跨主机发送附件。testHostSwitch、testShareExtension、testShareLink 和快捷指令测试覆盖切换、移除及单主机流程。
 
 1.42（iOS 构建号 49）在项目栏加入收藏星标，项目组菜单首项「收藏」可跨组查看常用项目。用 `./deploy.sh ios` 更新客户端，沿用配对、主机和中继。模拟器 testProjectFavorites 检查星标位置、跨组收藏、搜索、重启和取消收藏。testHostSwitch 检查切换主机后的收藏与筛选。testGroupOrder、testGroupSearch 和 testTabsAndGroups 复查原有分组行为。
 

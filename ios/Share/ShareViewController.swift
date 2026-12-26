@@ -123,58 +123,56 @@ extension DraftFile {
 }
 
 // The preview and draft refer to the same batch. Providers are read once.
-private enum ShareAction: CaseIterable, Identifiable, Hashable {
-  case create
-  var id: Self { self }
-  var title: String {
-    switch self {
-    case .create: return "创建会话"
-    }
+private struct ShareDraft: View {
+  let destination: ShareDestination
+  let content: ShareContent
+  let finish: (Bool) -> Void
+  @StateObject private var client: Client
+
+  init(_ destination: ShareDestination, content: ShareContent, finish: @escaping (Bool) -> Void) {
+    self.destination = destination
+    self.content = content
+    self.finish = finish
+    _client = StateObject(wrappedValue: Client(sharing: destination.pair))
   }
-  var symbol: String {
-    switch self {
-    case .create: return "square.and.pencil"
-    }
+
+  var body: some View {
+    NewConversation(
+      project: destination.project, files: content.files,
+      share: .init(destination: destination, links: content.links, cancel: { finish(false) })
+    ) { _ in finish(true) }
+    .environmentObject(client)
   }
 }
 
 private struct ShareEntry: View {
   let providers: [NSItemProvider]
   let finish: (Bool) -> Void
-  @State private var destination: ShareDestination?
-  @State private var client: Client?
+  @State private var destinations = [ShareDestination]()
   @State private var content = ShareContent()
   @State private var error: String?
 
   var body: some View {
     NavigationStack {
-      if let destination, let client, !content.links.isEmpty {
-        conversation(destination, client: client)
+      if !content.links.isEmpty, destinations.count == 1, let target = destinations.first {
+        ShareDraft(target, content: content, finish: finish)
       } else {
         preview
       }
     }
     .tint(.iris)
     .task {
-      guard destination == nil, error == nil else { return }
+      guard destinations.isEmpty, error == nil else { return }
       do {
-        guard let target = try ShareDestination.read() else {
+        let targets = try ShareDestination.readAll()
+        guard !targets.isEmpty else {
           throw Failure("请先在 Codex Mobile 连接主机，并在「设置」中确认默认项目。")
         }
         content = try await ShareContent.load(providers)
-        client = Client(sharing: target.pair)
-        destination = target
+        destinations = targets
       } catch is CancellationError {
       } catch { self.error = error.localizedDescription }
     }
-  }
-
-  private func conversation(_ destination: ShareDestination, client: Client) -> some View {
-    NewConversation(
-      project: destination.project, files: content.files,
-      share: .init(destination: destination, links: content.links, cancel: { finish(false) })
-    ) { _ in finish(true) }
-    .environmentObject(client)
   }
 
   private var preview: some View {
@@ -182,27 +180,32 @@ private struct ShareEntry: View {
       if let error {
         ContentUnavailableView(
           "无法接收分享", systemImage: "square.and.arrow.down", description: Text(error))
-      } else if let destination, let client {
-        VStack(spacing: 0) {
-          if let text = singleDocument?.markdown {
-            MarkdownPreview(text: text).accessibilityIdentifier("markdown-share")
-              .frame(maxWidth: .infinity, maxHeight: .infinity)
-            actions(destination)
-          } else {
-            ScrollView {
-              VStack(spacing: 0) {
-                SharePreview(files: content.files)
-                  .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 24)
-                actions(destination)
-              }.frame(maxWidth: 600)
-            }.scrollBounceBehavior(.basedOnSize)
+      } else if !destinations.isEmpty {
+        if let text = singleDocument?.markdown {
+          GeometryReader { bounds in
+            VStack(spacing: 0) {
+              MarkdownPreview(text: text).accessibilityIdentifier("markdown-share")
+                .frame(maxWidth: .infinity, minHeight: bounds.size.height / 2, maxHeight: .infinity)
+              ViewThatFits(in: .vertical) {
+                actions.fixedSize(horizontal: false, vertical: true)
+                ScrollView { actions }
+              }.layoutPriority(1)
+            }
           }
-        }
-        .navigationDestination(for: ShareAction.self) { action in
-          switch action {
-          case .create:
-            conversation(destination, client: client)
-          }
+        } else {
+          ScrollView {
+            VStack(spacing: 0) {
+              VStack(spacing: 12) {
+                ForEach(content.links, id: \.self) { link in
+                  Label(link.absoluteString, systemImage: "link")
+                    .lineLimit(3).truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if !content.files.isEmpty { SharePreview(files: content.files) }
+              }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 24)
+              actions
+            }.frame(maxWidth: 600)
+          }.scrollBounceBehavior(.basedOnSize)
         }
       } else {
         ProgressView("正在读取分享内容…")
@@ -219,23 +222,27 @@ private struct ShareEntry: View {
   }
 
   private var singleDocument: DraftFile? {
-    guard content.files.count == 1, let file = content.files.first, file.markdown != nil else {
+    guard content.links.isEmpty, content.files.count == 1, let file = content.files.first,
+      file.markdown != nil
+    else {
       return nil
     }
     return file
   }
 
-  private func actions(_ destination: ShareDestination) -> some View {
+  private var actions: some View {
     VStack(spacing: 0) {
       Divider()
-      ForEach(ShareAction.allCases) { action in
-        NavigationLink(value: action) {
+      ForEach(destinations) { destination in
+        NavigationLink {
+          ShareDraft(destination, content: content, finish: finish)
+        } label: {
           HStack(spacing: 14) {
-            Image(systemName: action.symbol).font(.title2.weight(.medium))
+            Image(systemName: "square.and.pencil").font(.title2.weight(.medium))
               .foregroundStyle(Color.iris).frame(width: 28)
             VStack(alignment: .leading, spacing: 4) {
-              Text(action.title).font(.body.weight(.medium))
-              Text("\(destination.project.name) · \(destination.pair.label)")
+              Text("创建会话").font(.body.weight(.medium))
+              Text(destination.label)
                 .font(.footnote).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer(minLength: 4)
@@ -244,8 +251,8 @@ private struct ShareEntry: View {
           }
           .padding(.horizontal, 18).padding(.vertical, 14)
           .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel(action.title)
-          .accessibilityValue(destination.project.name)
+        }.buttonStyle(.plain).accessibilityLabel("创建会话")
+          .accessibilityValue(destination.label)
         Divider().padding(.leading, 60)
       }
     }

@@ -41,13 +41,13 @@ struct SharedConversationIntent: AppIntent {
   }
 
   func perform() async throws -> some IntentResult {
-    guard let destination = try ShareDestination.read() else {
+    guard let destination = try ShareDestination.current() else {
       throw Failure("请在 Codex Mobile 中连接主机并启用默认项目。")
     }
     let files = try await DraftFile.batch(attachments) { item in
       try autoreleasepool { try Self.importFile(item) }
     }
-    guard try ShareDestination.read() == destination else {
+    guard try ShareDestination.current() == destination else {
       throw Failure("分享目标已更改，请重新分享。")
     }
     let draft = ShortcutDraft(pin: destination.pair.pin, project: destination.project, files: files)

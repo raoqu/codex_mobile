@@ -123,7 +123,7 @@ struct NewConversation: View {
           return
         }
         if !original.isEmpty {
-          guard let target = try ShareDestination.read(), target.pair == client.pair,
+          guard let target = try ShareDestination.current(), target.pair == client.pair,
             target.project.id == project.id, client.shareProjectID == project.id
           else { throw Failure("分享目标已更改，请重新分享。") }
         }
