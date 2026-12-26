@@ -1,5 +1,15 @@
 import SwiftUI
 
+struct Mark: View {
+  var size: CGFloat = 34
+
+  var body: some View {
+    Image(.dog).renderingMode(.original).resizable().frame(width: size, height: size)
+      .clipShape(.rect(cornerRadius: size * 0.23, style: .continuous))
+      .accessibilityLabel("二狗子")
+  }
+}
+
 enum Appearance: String, CaseIterable {
   static let storageKey = "appearance"
   case system, light, dark

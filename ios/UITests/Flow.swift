@@ -1229,7 +1229,7 @@ final class Flow: XCTestCase {
     app.launch()
     let original = app.staticTexts["UI 验证"]
     XCTAssertTrue(original.waitForExistence(timeout: 10))
-    XCTAssertFalse(app.staticTexts["Codex Mobile"].exists)
+    XCTAssertFalse(app.staticTexts["二狗子"].exists)
     XCTAssertFalse(app.staticTexts["研发工作台"].exists)
     let settings = app.buttons["默认项目"]
     XCTAssertTrue(original.isHittable)
@@ -1984,11 +1984,18 @@ final class Flow: XCTestCase {
 
   @MainActor
   private func selectShareExtension(_ app: XCUIApplication) {
-    let action = app.cells.matching(NSPredicate(format: "label == 'Codex Mobile'")).firstMatch
+    let action = app.cells.matching(NSPredicate(format: "label == '二狗子'")).firstMatch
     XCTAssertTrue(action.wait(for: \.isHittable, toEqual: true, timeout: 10))
     // The sheet reports hittable cells while its remote preview is still resizing.
     Thread.sleep(forTimeInterval: 1)
     action.tap()
+  }
+
+  @MainActor
+  private func checkShareTitle(_ app: XCUIApplication) {
+    let bar = app.navigationBars.containing(.image, identifier: "二狗子").firstMatch
+    XCTAssertTrue(bar.waitForExistence(timeout: 5))
+    XCTAssertFalse(bar.staticTexts.firstMatch.exists)
   }
 
   @MainActor
@@ -1997,6 +2004,7 @@ final class Flow: XCTestCase {
     // The simulator may spend tens of seconds launching the separate extension process.
     let create = app.buttons["创建会话"].firstMatch
     XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 60))
+    checkShareTitle(app)
     return create
   }
 
@@ -2033,6 +2041,7 @@ final class Flow: XCTestCase {
         choices.firstMatch.tap()
       }
       XCTAssertTrue(editor.waitForExistence(timeout: 8))
+      checkShareTitle(app)
       XCTAssertTrue(app.staticTexts["Desktop example"].firstMatch.exists)
     }
     openLink(share)
@@ -2145,9 +2154,11 @@ final class Flow: XCTestCase {
     XCTAssertTrue(input.waitForExistence(timeout: 6))
     input.tap()
     input.typeText("Keep this")
+    XCTAssertTrue(app.navigationBars.staticTexts["新会话"].firstMatch.exists)
     app.buttons["导入快捷指令样例"].firstMatch.tap()
     let remove = app.buttons.matching(identifier: "remove-attachment")
     XCTAssertTrue(remove.firstMatch.waitForExistence(timeout: 10))
+    checkShareTitle(app)
     XCTAssertEqual(remove.count, 2)
     XCTAssertTrue(remove.element(boundBy: 0).label.contains("示例.png"))
     XCTAssertTrue(remove.element(boundBy: 1).label.contains("说明.txt"))
@@ -2235,6 +2246,7 @@ final class Flow: XCTestCase {
       }
       create.tap()
       XCTAssertTrue(editor.waitForExistence(timeout: 12))
+      checkShareTitle(app)
       XCTAssertTrue(app.staticTexts["Desktop example"].firstMatch.exists)
       XCTAssertTrue(app.buttons["remove-attachment"].firstMatch.waitForExistence(timeout: 6))
       XCTAssertTrue(app.buttons["添加附件"].firstMatch.exists)
@@ -2246,7 +2258,7 @@ final class Flow: XCTestCase {
     func closePreview() {
       XCTAssertTrue(editor.waitForNonExistence(timeout: 12))
       // Cancel returns to the system share sheet. Tap its backdrop to dismiss.
-      if app.cells.matching(NSPredicate(format: "label == 'Codex Mobile'")).firstMatch.exists {
+      if app.cells.matching(NSPredicate(format: "label == '二狗子'")).firstMatch.exists {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).tap()
       }
       let done = app.buttons["完成"].firstMatch

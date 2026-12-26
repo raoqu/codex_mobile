@@ -109,7 +109,7 @@ final class ReceivedFile {
   func addToPhotos() async throws {
     let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
     guard status == .authorized || status == .limited else {
-      throw Failure("请在系统设置中允许 Codex Mobile 添加照片，或选择「存储到文件」。")
+      throw Failure("请在系统设置中允许「二狗子」添加照片，或选择「存储到文件」。")
     }
     try await PHPhotoLibrary.shared().performChanges {
       PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: self.url, options: nil)

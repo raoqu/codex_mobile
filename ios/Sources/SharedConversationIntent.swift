@@ -42,7 +42,7 @@ struct SharedConversationIntent: AppIntent {
 
   func perform() async throws -> some IntentResult {
     guard let destination = try ShareDestination.current() else {
-      throw Failure("请在 Codex Mobile 中连接主机并启用默认项目。")
+      throw Failure("请在「二狗子」中连接主机并启用默认项目。")
     }
     let files = try await DraftFile.batch(attachments) { item in
       try autoreleasepool { try Self.importFile(item) }

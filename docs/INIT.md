@@ -213,7 +213,7 @@ trap - EXIT
 
 ### 4.1 准备个人工程
 
-已有兼容客户端时直接按 4.3 扫码。自行构建时先用 `xcodebuild -version` 和 `xcrun simctl list runtimes` 确认 Xcode 和 iOS 运行时。下面的命令只改动新解压的 iOS 副本，不修改 Mac 主机或发布工程。
+iPhone 上安装后的名称是「二狗子」，图标是斜吐舌头的卡通狗头。已有兼容客户端时直接按 4.3 扫码。自行构建时先用 `xcodebuild -version` 和 `xcrun simctl list runtimes` 确认 Xcode 和 iOS 运行时。下面的命令只改动新解压的 iOS 副本，不修改 Mac 主机或发布工程。
 
 首次运行生成唯一的应用标识。保存输出的工程路径和标识。以后升级源码时先 `export IOS_APP_ID=上次的标识`，再用新安装包重复第 2 节验签和下方命令。避免每周换标识。
 

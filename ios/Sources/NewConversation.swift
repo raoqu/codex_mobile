@@ -98,9 +98,13 @@ struct NewConversation: View {
         }
       }
       ToolbarItem(placement: .principal) {
-        HStack(spacing: 5) {
-          Text("新会话").font(.headline)
-          if project.mode == "serial" { SerialIndicator() }
+        if share != nil || !original.isEmpty {
+          Mark()
+        } else {
+          HStack(spacing: 5) {
+            Text("新会话").font(.headline)
+            if project.mode == "serial" { SerialIndicator() }
+          }
         }
       }
     }

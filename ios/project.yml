@@ -8,8 +8,8 @@ settings:
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: 4KWT6HL672
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: "1.48"
-    CURRENT_PROJECT_VERSION: 59
+    MARKETING_VERSION: "1.49"
+    CURRENT_PROJECT_VERSION: 60
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     TARGETED_DEVICE_FAMILY: "1,2"
 targets:
@@ -39,7 +39,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: cc.raoqu.codex-mobile
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: Codex Mobile
+        INFOPLIST_KEY_CFBundleDisplayName: 二狗子
         INFOPLIST_KEY_NSCameraUsageDescription: 扫描 Mac 上的主机配对二维码
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: 连接你的 Codex 研发主机以发送任务和接收实时输出
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
@@ -52,6 +52,7 @@ targets:
     platform: iOS
     sources:
       - Share
+      - Sources/Shared.xcassets
       - Sources/Appearance.swift
       - Sources/Attachments.swift
       - Sources/Client.swift
@@ -75,7 +76,7 @@ targets:
         ShareAccessGroup: "$(AppIdentifierPrefix)cc.raoqu.codex-mobile.sharing"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
-        CFBundleDisplayName: Codex Mobile
+        CFBundleDisplayName: 二狗子
         NSLocalNetworkUsageDescription: 发送时连接你的 Codex 研发主机
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

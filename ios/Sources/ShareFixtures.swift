@@ -17,7 +17,7 @@
       else { return }
       let intent = SharedConversationIntent()
       intent.attachments = [
-        IntentFile(data: UIImage(named: "Terminal")!.pngData()!, filename: "示例.png", type: .png),
+        IntentFile(data: UIImage(resource: .dog).pngData()!, filename: "示例.png", type: .png),
         IntentFile(data: Data("Local test".utf8), filename: "说明.txt", type: .plainText),
       ]
       _ = try await intent.perform()
@@ -73,7 +73,7 @@
             let second = directory.appending(path: "图标.png")
             let text = directory.appending(path: "说明.txt")
             let plan = directory.appending(path: "排期.markdown")
-            try UIImage(named: "Terminal")!.pngData()!.write(to: first)
+            try UIImage(resource: .dog).pngData()!.write(to: first)
             try UIImage(
               systemName: "photo.fill",
               withConfiguration: UIImage.SymbolConfiguration(pointSize: 176))!.withTintColor(

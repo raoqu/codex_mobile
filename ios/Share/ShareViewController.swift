@@ -168,7 +168,7 @@ private struct ShareEntry: View {
       do {
         let targets = try ShareDestination.readAll()
         guard !targets.isEmpty else {
-          throw Failure("请先在 Codex Mobile 连接主机，并在「设置」中确认默认项目。")
+          throw Failure("请先在「二狗子」中连接主机，并在「设置」中确认默认项目。")
         }
         content = try await ShareContent.load(providers)
         destinations = targets
@@ -183,7 +183,8 @@ private struct ShareEntry: View {
         ContentUnavailableView(
           "无法接收分享", systemImage: "square.and.arrow.down", description: Text(error))
       } else if !destinations.isEmpty {
-        if let text = singleDocument?.markdown {
+        if content.links.isEmpty, content.files.count == 1, let text = content.files.first?.markdown
+        {
           GeometryReader { bounds in
             VStack(spacing: 0) {
               MarkdownPreview(text: text).accessibilityIdentifier("markdown-share")
@@ -215,21 +216,11 @@ private struct ShareEntry: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(Color(uiColor: .systemBackground))
-    .navigationTitle(singleDocument?.displayName ?? "Codex Mobile").navigationBarTitleDisplayMode(
-      .inline
-    )
+    .navigationBarTitleDisplayMode(.inline)
     .toolbar {
+      ToolbarItem(placement: .principal) { Mark() }
       ToolbarItem(placement: .cancellationAction) { Button("关闭") { finish(false) } }
     }
-  }
-
-  private var singleDocument: DraftFile? {
-    guard content.links.isEmpty, content.files.count == 1, let file = content.files.first,
-      file.markdown != nil
-    else {
-      return nil
-    }
-    return file
   }
 
   private var actions: some View {

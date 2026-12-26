@@ -1,13 +1,5 @@
 import SwiftUI
 
-struct Mark: View {
-  var size: CGFloat = 36
-  var body: some View {
-    Image("Terminal").resizable().frame(width: size, height: size)
-      .clipShape(.rect(cornerRadius: size * 0.23, style: .continuous)).accessibilityHidden(true)
-  }
-}
-
 @main struct MobileApp: App {
   @StateObject private var client = Client()
   @AppStorage(Appearance.storageKey) private var appearance = Appearance.system

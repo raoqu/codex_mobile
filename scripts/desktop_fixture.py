@@ -13,7 +13,7 @@ project.mkdir(mode=0o700)
 picture = project / ".local/share/成品 图.png"
 picture.parent.mkdir(parents=True)
 picture.write_bytes((Path(__file__).resolve().parents[1] /
-                     "ios/Sources/Assets.xcassets/Terminal.imageset/Terminal.png").read_bytes())
+                     "ios/Sources/Shared.xcassets/Dog.imageset/Dog.png").read_bytes())
 note = project / f"编辑 提示词{home.parent.suffix}.txt"
 note.write_text("Offline file contents", encoding="utf-8")
 plan = project / "迭代计划.md"

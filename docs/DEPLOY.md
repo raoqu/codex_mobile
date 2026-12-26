@@ -7,11 +7,15 @@
 - `./dev.sh check` 检查格式、脚本语法、go vet、竞态、单元测试、TLS 中继、真实 Codex 程序对本地 Responses 测试接口的恢复、引导和压缩，最后编译模拟器应用。安装桌面版时，TestMobileDesktopRoundTrip 在隔离的 CODEX_HOME 下经 HTTP 创建会话，验证重复提交、首轮 SSE 增量、临时命名请求和标题回写，再用独立的桌面 App Server 进程验证项目列表、标题、跨端续写、重启、归档和恢复。不使用线上模型。
 - `./dev.sh` 启动签名开发主机和 iOS 模拟器。回环端口 DEV_PORT 默认 18764，状态在 .local/dev。发送任务会调用真实模型并有权修改本项目。Ctrl+C 停止主机。
 - `SIMULATOR_ID=<模拟器UDID> ./dev.sh ui` 在隔离目录和回环端口 18763、18762 上使用 Python 测试替身跑 XCUITest。外观测试会切换深浅色并重启应用，截图存入测试报告，结束时恢复为跟随系统。用 `xcrun simctl list devices available` 查找 UDID。开发和测试会更换所选模拟器的配对，重新运行部署可切回正式主机。
-- 直接开发 Swift 可打开 ios/CodexMobile.xcodeproj。修改工程定义后在 ios 下运行 `xcodegen generate`。脚本的模拟器目标为 arm64。仓库根目录运行 `xcrun swift scripts/icon.swift` 可重新生成桌面图标和应用内标记。
+- 直接开发 Swift 可打开 ios/CodexMobile.xcodeproj。修改工程定义后在 ios 下运行 `xcodegen generate`。脚本的模拟器目标为 arm64。替换 `ios/Sources/Assets.xcassets/AppIcon.appiconset/Icon.png`（1024 × 1024、不透明）后，在仓库根目录运行 `xcrun swift scripts/icon.swift` 更新主应用和分享扩展共用的 256 × 256 图标，并提交两张图。
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.48、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.49、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.49（iOS 构建号 60）将主屏幕和系统分享菜单中的名称改为「二狗子」，图标换成斜吐舌头的卡通狗头。执行 `./deploy.sh ios` 即可覆盖安装，沿用应用标识、钥匙串、配对和分享设置，无需更新主机或中继。旧版 Mac 配对提示中的 Codex Mobile 指手机上的「二狗子」。
+
+在主屏幕核对图标和名称，从系统分享菜单打开「二狗子」，检查预览和草稿的标题只显示同一图标。模拟器 testMarkdownFile、testShareBatches、testShareExtension、testShareLink 和 testShortcutDraft 覆盖文档、图片、链接和快捷指令入口。
 
 1.48（iOS 构建号 59，Mac 保持 1.47.3 构建号 58）在「设置」→「接收分享」增加「提示模板」。用 `./deploy.sh ios` 同步升级主应用和分享扩展，保留配对与默认项目，无需更新主机或中继。模板只保存在当前设备。旧版客户端不识别含模板的分享设置，如需回滚到旧版，先另存提示词并删除模板，恢复旧版分享目标格式。
 
@@ -213,7 +217,7 @@ open "$HOME/Library/Application Support/codex-mobile/pair.png"
 
 Mac 安装根目录为 ~/Library/Application Support/codex-mobile，版本目录 releases/提交-时间戳，current 指向当前版本目录。部署时把签名主机复制到同一文件系统的临时文件，验签并与版本目录中的文件逐字节比较后，原子替换固定启动文件 host。回滚时同步恢复该文件、版本指针及相应的服务定义。以当前用户通过 ~/Library/LaunchAgents/cc.raoqu.codex-mobile.host.plist 启动。部署会记录 codex 与 node 的实际位置，升级 Node 后可重新部署。主机默认监听 0.0.0.0:8765，仅接受私网及回环。MOBILE_LISTEN 可指定固定 IPv4 地址和端口。开启桌面同步时直接展示桌面项目。旧版部署自动注册的「移动应用 / codex-mobile」在匹配原安装目录、没有会话且未自定义分组时隐藏，保留原记录。工作区搬迁后，已隐藏的空记录保持隐藏。首次以 MOBILE_DESKTOP=0 独立运行时仍注册当前工程。首次访问受 macOS 保护的项目目录时系统可能询问权限。日志为 host.log，数据为 state.json，认证为 identity.json。MOBILE_INBOX 默认未开启。
 
-手机打开 Codex Mobile，允许局域网和相机，扫描 Mac 上的 pair.png。也可将同目录的 pair.json 仅通过可信通道粘贴进手机。模拟器自动使用回环地址。配对地址优先使用 PAIR_ADDRESS，默认取 IPv4 默认路由的网卡地址，再回退到 en0。MOBILE_HOST_NAME 默认取 LocalHostName。地址变动或改用 VPN 时用以下命令重新生成配对码。不会更换原有身份。
+手机打开「二狗子」，允许局域网和相机，扫描 Mac 上的 pair.png。也可将同目录的 pair.json 仅通过可信通道粘贴进手机。模拟器自动使用回环地址。配对地址优先使用 PAIR_ADDRESS，默认取 IPv4 默认路由的网卡地址，再回退到 en0。MOBILE_HOST_NAME 默认取 LocalHostName。地址变动或改用 VPN 时用以下命令重新生成配对码。不会更换原有身份。
 
 ```bash
 D="$HOME/Library/Application Support/codex-mobile"
