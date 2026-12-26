@@ -73,24 +73,35 @@ struct NewConversation: View {
     }
   }
 
+  private var showSuggestions: Bool {
+    share == nil && original.isEmpty && draft.isEmpty && project.readOnly != true
+  }
+
+  private var introduction: some View {
+    VStack(spacing: 10) {
+      Image(systemName: "text.bubble").font(.largeTitle).foregroundStyle(.secondary)
+      Text(project.name).font(.title3.bold()).lineLimit(2)
+      if let host = client.pair?.label {
+        Text("\(host) · \(project.displayGroup)").font(.subheadline).foregroundStyle(.secondary)
+      }
+      #if !SHARE_EXTENSION
+        if showSuggestions, let templateScope {
+          TaskSuggestions(library: .init(scope: templateScope), insert: insert)
+        }
+      #endif
+    }.multilineTextAlignment(.center).padding()
+  }
+
   private var editor: some View {
     VStack(spacing: 0) {
       ViewThatFits(in: .vertical) {
-        VStack(spacing: 10) {
-          Image(systemName: "text.bubble").font(.largeTitle).foregroundStyle(.secondary)
-          Text(project.name).font(.title3.bold()).lineLimit(2)
-          if let host = client.pair?.label {
-            Text("\(host) · \(project.displayGroup)").font(.subheadline).foregroundStyle(.secondary)
-          }
-          #if !SHARE_EXTENSION
-            if share == nil, original.isEmpty, draft.isEmpty, project.readOnly != true,
-              let templateScope
-            {
-              TaskSuggestions(library: .init(scope: templateScope), insert: insert)
-            }
-          #endif
-        }.multilineTextAlignment(.center).padding()
-        Text(project.name).font(.headline).lineLimit(1)
+        introduction
+        if showSuggestions {
+          ScrollView { introduction.frame(maxWidth: .infinity) }
+            .scrollDismissesKeyboard(.never)
+        } else {
+          Text(project.name).font(.headline).lineLimit(1)
+        }
       }.frame(maxWidth: .infinity, maxHeight: .infinity)
       VStack(spacing: 8) {
         if share == nil && !client.online {

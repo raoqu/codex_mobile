@@ -141,8 +141,8 @@ struct TaskSuggestions: View {
   let insert: (TaskTemplate) -> Void
 
   var body: some View {
-    ForEach(library.available.prefix(2)) { template in
-      Button(template.name) { insert(template) }.lineLimit(1).buttonStyle(.bordered)
+    ForEach(library.available) { template in
+      Button(template.name) { insert(template) }.buttonStyle(.bordered)
     }
   }
 }
