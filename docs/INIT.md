@@ -35,12 +35,12 @@
 
 苹果允许免费个人团队在自己的设备上测试。描述文件签发后 **7 天**到期，到期后要重新构建并安装。账户最多注册 10 个 App ID 和 3 台设备，每台设备最多装 3 个此类 App。主应用和分享扩展各需一个标识。[Apple 账户与个人测试限制](https://developer.apple.com/help/account/basics/about-your-developer-account)
 
-从可信发布者取得下列文件，放进同一个私有目录。没有仓库权限也可以安装。
+从可信发布者取得 `CodexMobile-Setup.zip` 并解压，或按需取得下列文件，放进同一个私有目录。Mac 程序的证书可显示签名者身份。每台 Mac 只使用自己生成的配对信息和中继部署包。没有仓库权限也可以安装。
 
 - Mac 必需 `CodexMobile-Mac.zip`、`CodexMobile-Mac.zip.sig` 和 `release.pub`。
 - 自行安装 iOS 时另取**同一提交**的 `CodexMobile-iOS-source.zip` 和 `CodexMobile-iOS-source.zip.sig`。仅向获准查看源码的人提供。发布者自己的开发版 IPA 受设备描述文件限制。
 
-让机主通过独立渠道核对下文公钥指纹。禁止索要发布私钥、修改原仓库签名设置、绕过验签或关闭系统安全检查。不要运行仓库根目录的发布流程，特别是 `./deploy.sh relay`，其默认目标属于维护者。
+让机主通过独立渠道核对下文公钥指纹。禁止索要发布私钥、修改原仓库签名设置、绕过验签或关闭系统安全检查。只从已验签的安装包运行下方命令。仓库的 `./deploy.sh relay` 用于另一种部署方式，安装独立中继时请按第 3 节操作。
 
 ## 2. 安装 Mac 主机
 

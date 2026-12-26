@@ -28,7 +28,7 @@ func TestTunnel(t *testing.T) {
 			t.Fatal("accepted unsafe target")
 		}
 	}
-	routes := map[string]string{digest(one): "10.6.0.2:8765", digest(two): "10.6.0.3:8765"}
+	routes := map[string]string{digest(one): "10.0.0.2:8765", digest(two): "10.0.0.3:8765"}
 	handler, err := tunnel(routes)
 	if err != nil {
 		t.Fatal(err)

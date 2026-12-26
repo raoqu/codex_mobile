@@ -2,9 +2,9 @@
 # Only called by ./deploy.sh relay after verifying the complete release.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-remote="${DEPLOY_HOST:-root@10.6.0.1}"
+remote="${DEPLOY_HOST:?请明确指定中继服务器的 SSH 目标}"
 root="${DEPLOY_ROOT:-/opt/codex-mobile}"
-listen="${RELAY_IP:-10.6.0.1}"
+listen="${RELAY_IP:-${remote#*@}}"
 port="${DEPLOY_PORT:-8766}"
 target="${RELAY_TARGET:?set RELAY_TARGET to the host VPN address and port}"
 [[ "$remote" =~ ^[a-zA-Z0-9_]+@[a-zA-Z0-9.-]+$ && "$root" =~ ^/opt/[A-Za-z0-9_-]+$ ]] || exit 2
@@ -18,7 +18,7 @@ PY
 id="$(git rev-parse HEAD)-$(date +%s)"
 pin=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["pin"])' "$HOME/Library/Application Support/codex-mobile/pair.json")
 [[ "$pin" =~ ^[0-9a-f]{64}$ ]] || exit 1
-arch="$(ssh -o BatchMode=yes "$remote" bash -s -- "$root" "$port" "$id" <<'REMOTE'
+arch="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$remote" bash -s -- "$root" "$port" "$id" <<'REMOTE'
 set -euo pipefail
 [[ $(uname) = Linux ]]
 for bin in systemctl openssl ss sha256sum;do command -v "$bin" >/dev/null;done
@@ -40,9 +40,9 @@ mkdir -p "$1/releases/$3"
 REMOTE
 )"
 [[ $arch = amd64 || $arch = arm64 ]]
-scp -q -o BatchMode=yes "dist/linux-$arch/relay" dist/{SHA256SUMS,SHA256SUMS.sig,release.pub,COMMIT} "$remote:$root/releases/$id/"
+scp -q -o BatchMode=yes -o StrictHostKeyChecking=yes "dist/linux-$arch/relay" dist/{SHA256SUMS,SHA256SUMS.sig,release.pub,COMMIT} "$remote:$root/releases/$id/"
 fingerprint=$(shasum -a256 scripts/release.pub|awk '{print $1}')
-ssh -o BatchMode=yes "$remote" bash -s -- "$root" "$id" "$fingerprint" "$arch" "$listen:$port" "$target" "$pin" <<'REMOTE'
+ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$remote" bash -s -- "$root" "$id" "$fingerprint" "$arch" "$listen:$port" "$target" "$pin" <<'REMOTE'
 set -euo pipefail
 cd "$1/releases/$2"
 echo "$3  release.pub" | sha256sum -c -

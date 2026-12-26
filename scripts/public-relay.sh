@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
-remote="${DEPLOY_HOST:-root@10.6.0.1}"
+remote="${DEPLOY_HOST:?请明确指定中继服务器的 SSH 目标}"
 root="${DEPLOY_ROOT:-/opt/codex-mobile}"
 caddy="${CADDY_DIR:-/www/server}"
 url="${RELAY_URL:?set RELAY_URL}"

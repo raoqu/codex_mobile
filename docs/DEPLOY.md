@@ -11,7 +11,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.47.2、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.47.3、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.47.3（Mac 构建号 58，iOS 保持 1.47.1 构建号 56）将旧中继发布目标移至仓库外，新增分发检查、朋友安装包与无历史源码包。无需更新远程中继。开发机执行 `./dev.sh check`，提交后执行 `./build.sh` 与 `./deploy.sh`。
 
 1.47.2（Mac 构建号 57，iOS 保持 1.47.1 构建号 56）增加交互式安装指南和本机命令行配置。签名 Mac 包附带 `scripts/pair-device.sh`。个人工程安装与配对无需维护者的设备签名。维护者的发布流程和服务器协议不变，无需更新在用中继。
 
@@ -212,7 +214,7 @@ Mac 安装根目录为 ~/Library/Application Support/codex-mobile，版本目录
 ```bash
 D="$HOME/Library/Application Support/codex-mobile"
 umask 077
-"$D/current/host" pair https://10.6.0.14:8765
+"$D/current/host" pair https://10.0.0.14:8765
 xcrun swift "$D/current/qr.swift" "$D/pair.json"
 open "$D/pair.png"
 ```
@@ -220,6 +222,13 @@ open "$D/pair.png"
 二维码等同于提交任务的授权，勿公开分享。解除配对仅删除本机钥匙串条目。泄露或证书到期时停止服务，将 identity.json、pair.json、pair.png 移出并妥善保管或销毁，重新部署并为所有客户端重新配对。保留 state.json 和原有 Codex 数据。
 
 ## Mac 菜单栏与独立中继
+
+### 选择可分享的文件
+
+- 给已获准查看 iOS 源码的朋友提供 `dist/CodexMobile-Setup.zip`。内含 INIT.md、发布公钥、Mac 安装包、iOS 源码包及这两个包的签名。仅装 Mac 时只提供下一节列出的三个文件。
+- 给需要完整源码的人提供 `dist/CodexMobile-Source.zip`。由当前提交导出，无 .git、旧版本、提交者和标签信息。源码包含公开验签配置、团队标识和应用标识。开发签名的 Mac 程序另含签名者证书身份。分享 Git 历史会一并公开旧配置示例与作者邮箱。不要将完整仓库目录或工作区压缩分发。
+- 新增两个 ZIP 均生成同名 `.sig`。将签名与压缩包一起提供，另行核对公钥指纹后执行 `openssl dgst -sha256 -verify release.pub -signature 文件名.zip.sig 文件名.zip`。完整安装包也要分别核对内层签名。
+- `scripts/check-share.py` 检查 Git 跟踪的文件和构建出的源码、Mac、iOS 源码归档，拦截常见凭据格式、运行数据、私钥、描述文件和固定的中继目标。规则仅覆盖已知特征，分发前仍应检查文件列表和提交内容。切勿分发开发版 IPA、整份 dist、本机导出的中继部署包、主机目录、配对二维码或截图。
 
 ### 朋友的 Mac
 
@@ -266,14 +275,14 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://relay.example.com/v1/tunnel
 
 ## 通过 SSH 安装到另一台 Mac
 
-目标为已登录图形桌面的 Apple Silicon Mac。使用已核实主机密钥的 SSH 连接，以 Codex 桌面用户运行。目标机需要 Python 3、Swift 命令行工具、已登录的桌面版和至少一个可同步项目。未安装独立 Codex 命令时会使用桌面内置程序。目标机不需要 Go、Git 工作区、iOS 工程或签名私钥。请先在构建机完成检查和签名构建。以下示例将 SSH 别名为 ultra 的 Mac 加入主机列表，替换为实际的可信目标。
+目标为已登录图形桌面的 Apple Silicon Mac。使用已核实主机密钥的 SSH 连接，以 Codex 桌面用户运行。目标机需要 Python 3、Swift 命令行工具、已登录的桌面版和至少一个可同步项目。未安装独立 Codex 命令时会使用桌面内置程序。目标机不需要 Go、Git 工作区、iOS 工程或签名私钥。请先在构建机完成检查和签名构建。以下示例将 SSH 别名为 lab-mac 的 Mac 加入主机列表，替换为实际的可信目标。
 
 ```bash
 set -o pipefail
 test "$(cat dist/COMMIT)" = "$(git rev-parse HEAD)" && test -z "$(git status --porcelain)" &&
 COPYFILE_DISABLE=1 tar -cf - deploy.sh scripts/host.req scripts/release.pub \
   dist/COMMIT dist/RELEASE dist/qr.swift dist/release.pub dist/macos-arm64 dist/linux-{amd64,arm64} dist/SHA256SUMS dist/SHA256SUMS.sig |
-  ssh -o BatchMode=yes -o StrictHostKeyChecking=yes ultra 'MOBILE_HOST_NAME=ultra python3 -c "
+  ssh -o BatchMode=yes -o StrictHostKeyChecking=yes lab-mac 'MOBILE_HOST_NAME=lab-mac python3 -c "
 import subprocess, tempfile
 with tempfile.TemporaryDirectory() as stage:
     subprocess.run([\"tar\", \"-xf\", \"-\"], cwd=stage, check=True)
@@ -286,7 +295,7 @@ with tempfile.TemporaryDirectory() as stage:
 手机点右上角主机名，扫码添加，或从已有列表切换。也可对已配对且解锁的开发设备，安装新版后运行下列命令。它会启动应用并选择第一个主机，保留原有的其他配对。确保开发机和手机都可信。
 
 ```bash
-ssh -o BatchMode=yes -o StrictHostKeyChecking=yes ultra 'cat "$HOME/Library/Application Support/codex-mobile/pair.json"' |
+ssh -o BatchMode=yes -o StrictHostKeyChecking=yes lab-mac 'cat "$HOME/Library/Application Support/codex-mobile/pair.json"' |
   IOS_DEVICE_ID=<设备ID> scripts/pair-device.sh - "$HOME/Library/Application Support/codex-mobile/pair.json"
 ```
 
@@ -332,6 +341,8 @@ ls "$D/releases"
 
 ## 公网中继
 
+以下两种旧式中继的 SSH 目标只在明确执行 `./deploy.sh relay` 时读取。优先使用 `DEPLOY_HOST`，未指定时读取仓库外 `~/.config/codex-mobile/relay-target`，没有目标就停止。文件只写一行 `用户名@主机`，权限为 0600，不写密码或 shell 语句。私网模式使用主机名时另设 `RELAY_IP`。首次安装、普通升级和朋友自建中继均不读取此文件。
+
 以下是原有的私网转发部署流程。普通公网服务器请优先使用[菜单栏独立中继](#mac-菜单栏与独立中继)。显式设置 MOBILE_RELAY 使用已有转发方式，未设置时保留同一指纹的地址与主动连接选项。
 
 手机只需普通网络。服务器需要能够访问各台 Mac 的私网地址，公网域名指向该服务器，现有 Caddy 在 443 端口提供 HTTPS。脚本集成默认 CADDY_DIR=/www/server 下的 caddy、Caddyfile 和 conf/*.caddy，要求管理接口在 127.0.0.1:2019。使用支持 LoadCredential 的 systemd 和 Python 3。使用已核实密钥的 SSH 连接。以下域名和主机地址为示例。
@@ -340,7 +351,7 @@ ls "$D/releases"
 export MOBILE_RELAY=wss://codex-mobile.example.com/v1/tunnel
 IOS_DEVICE_ID=<设备ID> ./deploy.sh
 # 安装另一台 Mac 时，在目标机 ./deploy.sh host 前也设置同一个 MOBILE_RELAY。
-RELAY_URL="$MOBILE_RELAY" RELAY_ROUTES="local=10.6.0.10:8765 notebook=10.6.0.22:8765" ./deploy.sh relay
+DEPLOY_HOST=deploy@relay.example.com RELAY_URL="$MOBILE_RELAY" RELAY_ROUTES="local=10.0.0.10:8765 notebook=10.0.0.22:8765" ./deploy.sh relay
 ```
 
 local 指发布机，其他名称为 SSH 别名。RELAY_ROUTES 每次传完整列表。发布机分别在目标 Mac 上运行 host relay-verifier，仅向服务端传递验证摘要和私网地址。服务端验签后切换 /opt/codex-mobile/current，启动 codex-mobile-relay.service，监听 127.0.0.1:8766。Caddy 脚本仅管理 conf/codex-mobile.caddy，检查运行配置与磁盘配置一致，确认除该站点之外的路由保持一致。首次等待证书签发后检查公开入口对未授权访问返回 401，再由每台 Mac 经 WSS 校验原始指纹、提交和 SSE。探测失败时恢复原版本，首次部署失败则撤销新服务和新增站点。私网直连仍可用。
@@ -351,13 +362,13 @@ local 指发布机，其他名称为 SSH 别名。RELAY_ROUTES 每次传完整�
 
 ## 可选的私网 TCP 中继
 
-仅用于手机可访问私网中继的场景。保留 RELAY_URL 为空。SSH 目标默认 root@10.6.0.1，可通过 DEPLOY_HOST、DEPLOY_ROOT、RELAY_IP、DEPLOY_PORT 和 RELAY_TARGET 覆盖。需要预先验证 SSH 主机密钥及批处理登录，Linux x86_64 或 aarch64、systemd、OpenSSL、ss 和 coreutils。保持端口位于可信私网。中继不存储密钥、不终止 TLS。
+仅用于手机可访问私网中继的场景。保留 RELAY_URL 为空。通过 DEPLOY_HOST 指定 SSH 目标。RELAY_IP 指定私网监听地址，缺省使用 SSH 目标的主机部分，须为私网 IPv4。可另设 DEPLOY_ROOT、DEPLOY_PORT 和 RELAY_TARGET。需要预先验证 SSH 主机密钥及批处理登录，Linux x86_64 或 aarch64、systemd、OpenSSL、ss 和 coreutils。保持端口位于可信私网。中继不存储密钥、不终止 TLS。
 
 ```bash
-RELAY_TARGET=10.6.0.14:8765 ./deploy.sh relay
+DEPLOY_HOST=deploy@relay.example.com RELAY_IP=10.0.0.1 RELAY_TARGET=10.0.0.14:8765 ./deploy.sh relay
 ```
 
-默认在 /opt/codex-mobile/releases 下发布签名二进制，切换 current/relay，systemd 单元 codex-mobile-relay，监听 10.6.0.1:8766。脚本检查独占目录、架构和端口，远端验签，切换后验证进程、证书和 /health，再从 Mac 验证认证流。成功后将手机配对地址改成 https://10.6.0.1:8766。远端进程或 TLS 健康失败会切回旧版，首次失败移除新建服务。手工回滚时在中继上执行以下命令。
+以上示例在 /opt/codex-mobile/releases 下发布签名二进制，切换 current/relay，systemd 单元 codex-mobile-relay，监听 10.0.0.1:8766。脚本检查独占目录、架构和端口，远端验签，切换后验证进程、证书和 /health，再从 Mac 验证认证流。成功后将手机配对地址改成 https://10.0.0.1:8766。远端进程或 TLS 健康失败会切回旧版，首次失败移除新建服务。手工回滚时在中继上执行以下命令。
 
 ```bash
 cd /opt/codex-mobile

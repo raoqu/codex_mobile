@@ -165,6 +165,13 @@ else
   openssl dgst -sha256 -verify scripts/release.pub -signature dist/SHA256SUMS.sig dist/SHA256SUMS
   (cd dist && shasum -a 256 -c SHA256SUMS >/dev/null)
   if [[ "$mode" = relay ]]; then
+    # Optional per-user destination. Treat its contents as data, never shell code.
+    targetFile="$HOME/.config/codex-mobile/relay-target"
+    if [[ -z "${DEPLOY_HOST:-}" && -f "$targetFile" ]]; then
+      DEPLOY_HOST="$(cat "$targetFile")"
+      export DEPLOY_HOST
+    fi
+    : "${DEPLOY_HOST:?请先设置 DEPLOY_HOST 或配置本机 relay-target}"
     if [[ -n "${RELAY_URL:-}" ]]; then exec scripts/public-relay.sh; fi
     exec scripts/relay.sh
   fi

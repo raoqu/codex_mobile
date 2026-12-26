@@ -39,7 +39,7 @@ done
 cp docs/{DEPLOY,INIT}.md .env.example scripts/release.pub scripts/qr.swift "$stage/"
 echo "$revision" > "$stage/COMMIT"
 cat > "$stage/RELEASE" <<META
-Codex Mobile 1.47.2 ($revision)
+Codex Mobile 1.47.3 ($revision)
 macOS arm64, iOS arm64, iOS Simulator arm64, Linux amd64/arm64
 Apple SHA1 F819C0842C0FAC385565783C2CE60FB902D8F241
 Release public key SHA256 $(shasum -a 256 scripts/release.pub | awk '{print $1}')
@@ -63,10 +63,23 @@ ditto -c -k --norsrc --keepParent "$kit" "$stage/CodexMobile-Mac.zip"
 rm -rf "$kit"
 # Personal device builds use an independent copy of the tracked iOS project.
 git archive --format=zip --output="$stage/CodexMobile-iOS-source.zip" "$commit" ios
-for archive in "$stage"/CodexMobile-{Mac,iOS-source}.zip; do
+git archive --format=zip --prefix=CodexMobile-Source/ --output="$stage/CodexMobile-Source.zip" "$commit"
+python3 scripts/check-share.py "$stage"/CodexMobile-{Mac,iOS-source,Source}.zip
+sign_archive() {
+  local archive="$1"
   openssl dgst -sha256 -sign "$private" -out "$archive.sig" "$archive"
   openssl dgst -sha256 -verify scripts/release.pub -signature "$archive.sig" "$archive"
+}
+for archive in "$stage"/CodexMobile-{Mac,iOS-source,Source}.zip; do
+  sign_archive "$archive"
 done
+# Share only these six files. In particular, never copy the iOS device build or a host export.
+setup="$stage/CodexMobile-Setup"
+mkdir "$setup"
+cp "$stage"/{INIT.md,release.pub,CodexMobile-{Mac,iOS-source}.zip{,.sig}} "$setup/"
+ditto -c -k --norsrc --keepParent "$setup" "$setup.zip"
+rm -rf "$setup"
+sign_archive "$setup.zip"
 sign_manifest "$stage"
 if [[ -e dist ]]; then mv dist "$stage.previous"; fi
 mv "$stage" dist

@@ -258,8 +258,8 @@ func TestInbox(t *testing.T) {
 }
 
 func TestRelayConfiguration(t *testing.T) {
-	const route = "https://10.6.0.1:8766"
-	for _, raw := range []string{"https://8.8.8.8:8766", "http://10.6.0.1:8766", "https://user@10.6.0.1:88", "https://10.6.0.1:99/path", "https://0.0.0.0:8766", "https://10.6.0.1:65536"} {
+	const route = "https://10.0.0.1:8766"
+	for _, raw := range []string{"https://8.8.8.8:8766", "http://10.0.0.1:8766", "https://user@10.0.0.1:88", "https://10.0.0.1:99/path", "https://0.0.0.0:8766", "https://10.0.0.1:65536"} {
 		if validRelay(raw) {
 			t.Fatalf("accepted invalid route %s", raw)
 		}

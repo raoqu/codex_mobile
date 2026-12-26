@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p .local
 if [[ "${1:-}" = check ]]; then
+  python3 scripts/check-share.py
   test -z "$(gofmt -l host server internal)" || { gofmt -l host server internal; exit 1; }
   for f in *.sh scripts/*.sh server/standalone/*.sh macos/*.command; do bash -n "$f"; done
   go vet ./...
