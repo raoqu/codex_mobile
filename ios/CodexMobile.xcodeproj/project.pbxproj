@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		0584279DFE35A3193E6267AC /* Tunnel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52D01E5C332A5886FE727524 /* Tunnel.swift */; };
 		06368089EA168C22E3762DBE /* InlineSyntax.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEA9CD019878A5BE8AAD9FA5 /* InlineSyntax.swift */; };
+		0FB52E7C91D260ED3EA0C134 /* ViewedFileCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00ADCB46F9D83A8C77CE87DA /* ViewedFileCache.swift */; };
 		0FD0CD3A68B241B97D129CAB /* ReplyPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 604789026CFC0A5ECE9938FF /* ReplyPrompt.swift */; };
 		1A7AAE7461E13A413370B972 /* Client.swift in Sources */ = {isa = PBXBuildFile; fileRef = 558C547ED23C7EB4A61BEB6C /* Client.swift */; };
 		1BAB23E6FC23B91C69796CE9 /* Tunnel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52D01E5C332A5886FE727524 /* Tunnel.swift */; };
@@ -34,6 +35,7 @@
 		A0E6B0F1A6FDACCCDA36E6F2 /* Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F1612C06B8102AEC1FD67BD /* Settings.swift */; };
 		A5B2AE546CED9AC6192EA222 /* History.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE9092BE8B6C66A835416FD0 /* History.swift */; };
 		A8599AC8200EEB39329C015F /* Conversation.swift in Sources */ = {isa = PBXBuildFile; fileRef = E51FCE88D136DDE833213E27 /* Conversation.swift */; };
+		AFCB00337DE828A54867AACA /* ViewedFileCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00ADCB46F9D83A8C77CE87DA /* ViewedFileCache.swift */; };
 		B517387B5AE956DC3842797D /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2CC860ED840BB25925656C7 /* ShareViewController.swift */; };
 		BA58A81126BE18CCFB3C14DA /* Attachments.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49528D34AAD62A5B03D64EB8 /* Attachments.swift */; };
 		C239B1FB3F7E705CD042B3BB /* ReplyCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90E118D51FC78733FA5CC18D /* ReplyCard.swift */; };
@@ -81,6 +83,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		00ADCB46F9D83A8C77CE87DA /* ViewedFileCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewedFileCache.swift; sourceTree = "<group>"; };
 		0933702250397D5E222540E7 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		094DCCB26CA74DBF1AE1090F /* MobileUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MobileUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		17965486CD376A3E1ADC1EA5 /* Sessions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sessions.swift; sourceTree = "<group>"; };
@@ -144,6 +147,7 @@
 				A462BDD2FB53E8BA50B387D5 /* ShareDestination.swift */,
 				D93E23E6E81E80C11A5D06E6 /* ShareFixtures.swift */,
 				52D01E5C332A5886FE727524 /* Tunnel.swift */,
+				00ADCB46F9D83A8C77CE87DA /* ViewedFileCache.swift */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -329,6 +333,7 @@
 				9159236AF8FD1DCAA1ADE025 /* ShareFixtures.swift in Sources */,
 				762D6A2B8A3B628A463FDF0C /* SharedConversationIntent.swift in Sources */,
 				1BAB23E6FC23B91C69796CE9 /* Tunnel.swift in Sources */,
+				0FB52E7C91D260ED3EA0C134 /* ViewedFileCache.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -357,6 +362,7 @@
 				3E4FFB4B7ECC2765ED7721BC /* ShareDestination.swift in Sources */,
 				B517387B5AE956DC3842797D /* ShareViewController.swift in Sources */,
 				0584279DFE35A3193E6267AC /* Tunnel.swift in Sources */,
+				AFCB00337DE828A54867AACA /* ViewedFileCache.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -479,7 +485,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 52;
+				CURRENT_PROJECT_VERSION = 53;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = 4KWT6HL672;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -500,7 +506,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.45;
+				MARKETING_VERSION = 1.46;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -583,7 +589,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 52;
+				CURRENT_PROJECT_VERSION = 53;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = 4KWT6HL672;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -598,7 +604,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.45;
+				MARKETING_VERSION = 1.46;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";

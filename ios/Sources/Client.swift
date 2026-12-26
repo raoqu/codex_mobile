@@ -9,6 +9,10 @@ struct Pair: Codable, Identifiable, Equatable {
   var id: String { pin }
   var groupFilterKey: String { "groupFilter." + pin }
   var favoritesKey: String { "favoriteProjects." + pin }
+  // A route change keeps the pairing. Replacing its credentials starts fresh.
+  var fileCacheID: String {
+    Data(SHA256.hash(data: Data((pin + token).utf8))).base64EncodedString()
+  }
   var label: String {
     if let name, !name.isEmpty { return name }
     return URL(string: url)?.host ?? url
@@ -154,6 +158,7 @@ final class Client: ObservableObject {
   private var session: URLSession?
   private var tunnel: Tunnel?
   private var history = HistoryCache()
+  private let viewedFiles = ViewedFileCache()
   private var completionHistory = CompletionHistory()
   @Published private(set) var sessions = SessionLists()
   @Published private(set) var replaying = false
@@ -273,6 +278,7 @@ final class Client: ObservableObject {
     do {
       let saved = try Vault.read()
       hosts = saved
+      pruneFiles()
       #if targetEnvironment(simulator)
         // Simulator deployments replace their isolated fixture list.
         let file = URL.documentsDirectory.appending(path: "pair.json")
@@ -368,7 +374,12 @@ final class Client: ObservableObject {
       UserDefaults.standard.removeObject(forKey: ShareDestination.recent(for: host.pin))
     }
     hosts = list
+    pruneFiles()
     if changed || session == nil { connect() }
+  }
+  private func pruneFiles() {
+    let paired = Set(hosts.map(\.fileCacheID))
+    Task { await viewedFiles.retainHosts(paired) }
   }
   // Update only the route of an existing pair. Keep its credentials,
   // selection, any open conversation and the other hosts intact.
@@ -575,6 +586,10 @@ final class Client: ObservableObject {
             }
             first = false
             history.update(snapshot, limit: limit, indexChanged: indexChanged)
+            if !sharing && indexChanged && snapshot.syncIssue == nil {
+              let visible = Set(snapshot.chats.map(\.id))
+              Task { await viewedFiles.retainChats(visible, on: pair.fileCacheID) }
+            }
             if replaying != stale { replaying = stale }
             if loadingHistory { loadingHistory = false }
             let refreshProject =
@@ -672,7 +687,7 @@ final class Client: ObservableObject {
         guard let file = ChatFile(job: job, attachment: attachment, index: index) else {
           throw Failure("无法找回原附件「\(attachment.name)」，消息未重发。")
         }
-        let original = try await receive(file, preview: false)
+        let original = try await download(file, preview: false)
         return try await Task.detached {
           let data = try Data(contentsOf: original.url)
           guard data.count == attachment.size, data.count <= DraftFile.maximumSize else {
@@ -736,7 +751,34 @@ final class Client: ObservableObject {
     }
     return try JSONDecoder().decode([String: String].self, from: bytes)
   }
-  func receive(_ file: ChatFile, preview: Bool) async throws -> ReceivedFile {
+  func receive(_ file: ChatFile, preview: Bool, reload: Bool = false) async throws -> ReceivedFile {
+    guard let pair, let origin = session, !sharing else { throw Failure("请先连接主机") }
+    let key = ViewedFileCache.Key(
+      host: pair.fileCacheID, chat: file.chat, job: file.job, ref: file.ref)
+    func checkAccess() throws {
+      guard !Task.isCancelled, origin === session,
+        data.chats.contains(where: { $0.id == file.chat })
+      else { throw CancellationError() }
+    }
+    try checkAccess()
+    if !reload {
+      let hit = await viewedFiles.read(key, preview: preview) { url, name, size in
+        try ReceivedFile(
+          source: url, name: name, length: Int64(size), preview: preview, cached: true)
+      }
+      try checkAccess()
+      if let hit { return hit }
+    }
+    let result = try await download(file, preview: preview)
+    try checkAccess()
+    if !preview {
+      await viewedFiles.store(result.url, for: key)
+      try checkAccess()
+    }
+    return result
+  }
+
+  private func download(_ file: ChatFile, preview: Bool) async throws -> ReceivedFile {
     guard online, let endpoint, let pair, let session,
       let address = endpoint.hasPrefix("wss://") ? tunnel?.local : endpoint,
       var parts = URLComponents(string: address + "/v1/file")
@@ -771,7 +813,9 @@ final class Client: ObservableObject {
     default: throw Failure("主机无法提供此文件，请稍后重试")
     }
     let result = try await Task.detached {
-      try ReceivedFile(temp: temp, response: http, file: file, preview: preview)
+      try ReceivedFile(
+        source: temp, name: preview ? "preview" : http.suggestedFilename ?? file.name,
+        length: http.expectedContentLength, preview: preview, cached: false)
     }.value
     guard session === self.session, !Task.isCancelled else { throw CancellationError() }
     return result

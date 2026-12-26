@@ -278,6 +278,30 @@ final class Flow: XCTestCase {
     XCTAssertTrue(imageLink.wait(for: \.isHittable, toEqual: true, timeout: 5))
     imageLink.tap()
     XCTAssertTrue(save.waitForExistence(timeout: 8))
+
+    // Reopening a document or image after a cold launch uses the original,
+    // including its server-provided name. Only a cached copy offers refresh.
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    row.tap()
+    let refresh = app.buttons["从 Mac 重新下载"].firstMatch
+    for link in [imageLink, package, textLink] {
+      XCTAssertTrue(link.wait(for: \.isHittable, toEqual: true, timeout: 6))
+      link.tap()
+      XCTAssertTrue(refresh.waitForExistence(timeout: 6))
+      if link == imageLink {
+        XCTAssertTrue(save.exists)
+      } else if link == package {
+        XCTAssertTrue(app.navigationBars["Example.ipa"].exists)
+      } else {
+        XCTAssertTrue(app.staticTexts["Offline file contents"].exists)
+        refresh.tap()
+        XCTAssertTrue(refresh.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["Offline file contents"].waitForExistence(timeout: 8))
+      }
+      app.buttons["完成"].firstMatch.tap()
+    }
   }
 
   @MainActor

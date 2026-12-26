@@ -54,21 +54,26 @@ final class ReceivedFile {
   let url: URL
   let isPhoto: Bool
   let text: String?
+  let cached: Bool
 
-  init(temp: URL, response: HTTPURLResponse, file: ChatFile, preview: Bool) throws {
+  init(source: URL, name: String, length: Int64, preview: Bool, cached: Bool) throws {
     let manager = FileManager.default
     let folder = URL.temporaryDirectory.appending(
       path: UUID().uuidString, directoryHint: .isDirectory)
-    let name = preview ? "preview" : response.suggestedFilename ?? file.name
+    self.cached = cached
     guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\\"),
-      let size = try temp.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+      let size = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize,
       size <= 128 * 1024 * 1024,
-      response.expectedContentLength == -1 || response.expectedContentLength == Int64(size)
+      length == -1 || length == Int64(size)
     else { throw Failure("文件接收不完整，请重试") }
     url = folder.appending(component: name)
     try manager.createDirectory(at: folder, withIntermediateDirectories: false)
     do {
-      try manager.moveItem(at: temp, to: url)
+      if cached {
+        try manager.copyItem(at: source, to: url)
+      } else {
+        try manager.moveItem(at: source, to: url)
+      }
     } catch {
       try? manager.removeItem(at: folder)
       throw error
@@ -177,7 +182,18 @@ struct FileViewer: View {
           }
           .sheet(isPresented: $exporting) { ExportFile(file: received).ignoresSafeArea() }
           .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+              if received.cached {
+                Button {
+                  self.received = nil
+                  saved = false
+                  attempt += 1
+                } label: {
+                  Image(systemName: "arrow.clockwise")
+                }
+                .accessibilityLabel("从 Mac 重新下载")
+                .disabled(saving || !client.online)
+              }
               ShareLink(item: received.url) {
                 Image(systemName: "square.and.arrow.up")
               }.accessibilityLabel("分享或用其他应用打开")
@@ -225,7 +241,7 @@ struct FileViewer: View {
       guard received == nil else { return }
       failure = nil
       do {
-        received = try await client.receive(file, preview: false)
+        received = try await client.receive(file, preview: false, reload: attempt > 0)
       } catch {
         if !Task.isCancelled { failure = error.localizedDescription }
       }

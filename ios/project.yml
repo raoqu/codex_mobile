@@ -8,8 +8,8 @@ settings:
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: 4KWT6HL672
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: "1.45"
-    CURRENT_PROJECT_VERSION: 52
+    MARKETING_VERSION: "1.46"
+    CURRENT_PROJECT_VERSION: 53
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     TARGETED_DEVICE_FAMILY: "1,2"
 targets:
@@ -63,6 +63,7 @@ targets:
       - Sources/ShareDestination.swift
       - Sources/Tunnel.swift
       - Sources/ReceivedFile.swift
+      - Sources/ViewedFileCache.swift
     entitlements:
       path: Share.entitlements
       properties:

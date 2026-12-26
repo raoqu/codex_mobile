@@ -37,7 +37,7 @@ struct InlinePhoto: View {
     .accessibilityValue(image != nil ? "缩略图已加载" : (failed ? "缩略图不可用" : "正在加载"))
     .sheet(isPresented: $viewing) { FileViewer(file: file) }
     .task(id: client.online) {
-      guard client.online, image == nil else { return }
+      guard image == nil else { return }
       failed = false
       do {
         let result = try await client.receive(file, preview: true)
