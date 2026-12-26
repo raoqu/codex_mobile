@@ -2,6 +2,44 @@ import XCTest
 
 final class WorkflowTests: XCTestCase {
   @MainActor
+  func testPlanHelp() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    let menu = app.buttons["codex-mobile 项目菜单"]
+    XCTAssertTrue(menu.waitForExistence(timeout: 10))
+    menu.tap()
+    app.buttons["项目计划"].tap()
+    for mode in ["项目体检", "定期体检"] {
+      app.buttons[mode].tap()
+      let form = app.navigationBars[mode]
+      let focus = app.textFields.firstMatch
+      focus.tap()
+      focus.typeText("sync")
+      form.buttons[mode + "说明"].tap()
+      let help = app.navigationBars[mode + "说明"]
+      XCTAssertTrue(help.waitForExistence(timeout: 5))
+      let specific = app.staticTexts[mode == "定期体检" ? "检查间隔" : "增量体检"]
+      if !specific.exists { app.swipeUp() }
+      XCTAssertTrue(specific.exists)
+      let topics = app.segmentedControls.firstMatch
+      topics.buttons["项目模板"].tap()
+      XCTAssertTrue(app.staticTexts["笔记应用 · 离线同步"].waitForExistence(timeout: 3))
+      topics.buttons["多阶段模板"].tap()
+      XCTAssertTrue(app.staticTexts["1 · 只读体检"].waitForExistence(timeout: 3))
+      XCTAssertTrue(app.staticTexts["2 · 设计与讨论"].exists)
+      let goal = app.staticTexts["3 · Goal 执行"]
+      if !goal.exists { app.swipeUp() }
+      XCTAssertTrue(goal.exists)
+      help.buttons["完成"].tap()
+      XCTAssertTrue(form.waitForExistence(timeout: 5))
+      XCTAssertEqual(focus.value as? String, "sync")
+      form.buttons["取消"].tap()
+    }
+    XCTAssertFalse(app.staticTexts["下次体检"].exists)
+  }
+
+  @MainActor
   func testPlan() {
     continueAfterFailure = false
     let app = XCUIApplication()

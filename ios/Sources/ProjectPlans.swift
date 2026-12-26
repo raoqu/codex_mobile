@@ -103,6 +103,7 @@ struct PlanStart: View {
   @State private var focus = ""
   @State private var limit = 5
   @State private var incremental = false
+  @State private var showingHelp = false
   @State private var key = UUID().uuidString
   @State private var busy = false
   @State private var error: String?
@@ -158,6 +159,16 @@ struct PlanStart: View {
           || (incremental && baseline == nil))
     }.disabled(busy || !client.online || client.replaying)
       .navigationTitle(scheduling ? "定期体检" : "项目体检").navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button(scheduling ? "定期体检说明" : "项目体检说明", systemImage: "questionmark.circle") {
+            showingHelp = true
+          }.labelStyle(.iconOnly)
+        }
+      }
+      .sheet(isPresented: $showingHelp) {
+        PlanHelp(scheduling: scheduling, supportsTemplates: client.data.reviews != nil)
+      }
       .onAppear {
         guard scheduling, !loaded else { return }
         loaded = true

@@ -12,7 +12,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.60.1、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.60.2、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.60.2（iOS 构建号 76）为「项目体检」和「定期体检」增加问号按钮，提供配置说明、项目模板和多阶段模板示例。运行 `./deploy.sh ios` 覆盖安装，保留配对和原有体检设置，无需更新主机或中继。隔离模拟器的 WorkflowTests/testPlanHelp 检查两种入口、示例切换和返回后的草稿。
 
 1.60.1（iOS 构建号 75）支持在「设置」中修改助手显示名称，分享预览和草稿顶部的图标增加歪头动效。执行 `./deploy.sh ios` 覆盖安装，保留配对，无需更新主机或中继。模拟器 testAssistantDisplayName 检查编辑、取消、重启和恢复默认名称，testShareLink 和 testShortcutDraft 覆盖分享预览和两种草稿。检查动效时确认「减弱动态效果」开启后图标保持静止。
 
