@@ -239,6 +239,8 @@ ssh -o BatchMode=yes -o StrictHostKeyChecking=yes ultra 'cat "$HOME/Library/Appl
 
 ## 桌面同步与缓存管理
 
+旧版主机可能对尖括号内路径两端带空格的截图链接返回 404。等任务和队列清空后，在服务外用 `./deploy.sh host` 更新提供文件的 Mac，按下文核对固定路径、签名和健康状态。原图仍在时，回到原会话点「重试」或重新打开链接即可，无需重跑任务、更新 iOS 或中继。`TestPaddedFileDestinations` 检查链接和图片的空格处理，模拟器 testReceivedFiles 用带空格的文件链接验证历史图片下载。
+
 项目根目录使用符号链接时，旧版主机可能把手机创建的会话误标为「仅供查看」。待该 Mac 的任务和队列清空后，用 `./deploy.sh host` 更新主机。同步完成后可在原会话继续输入，无需重新注册项目、重发任务、升级 iOS 或更新中继。`TestMobileSymlinkRoot` 使用临时目录和合成索引检查原会话排队、链接失效、目标变更和目录不匹配。
 
 部署时默认 MOBILE_DESKTOP=1，读取当前用户 CODEX_HOME，默认 ~/.codex。主机使用桌面内置程序 /Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex 来续接桌面会话。安装位置不同时，可设置 MOBILE_DESKTOP_BIN 后重新部署。未找到正确的桌面程序时历史仍可查看。点「+」进入空白会话后，直接返回不会保存。首次发送并开始执行时才写入桌面线程。桌面项目会在首轮额外发起一次临时的短标题生成请求，可能产生用量。生成前或失败时显示首条消息。手机可在桌面执行时排队，切换桌面会话后，后台进程仍可能持有写锁。确认其他任务已完成再退出占用会话的桌面应用，或在手机上选择「在分支中继续」。主机每约 2 秒同步桌面索引。下拉刷新或重新连接项目列表时会先读取索引。桌面移除项目后，手机草稿随项目隐藏，独立手动注册的目录保留。若桌面列表没有即时变化，可重新打开项目。开发环境默认关闭同步，按需运行 `MOBILE_DESKTOP=1 ./dev.sh`。UI 测试始终使用隔离项目目录和合成数据库。

@@ -119,6 +119,9 @@ func linkedPath(message, ref string) string {
 		default:
 			return ast.WalkContinue, nil
 		}
+		// Foundation trims padding inside <...> before decoding entities and
+		// percent escapes. Keep encoded and internal spaces in the file name.
+		dest = bytes.Trim(dest, " \t")
 		u, err := url.Parse(html.UnescapeString(string(util.UnescapePunctuations(dest))))
 		if err != nil || u.Path == "" || u.User != nil || (u.Host != "" && !(u.Scheme == "file" && u.Host == "localhost")) ||
 			(u.Scheme != "" && u.Scheme != "file" && u.Scheme != "sandbox") {

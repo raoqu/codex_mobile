@@ -114,6 +114,24 @@ func TestLinkedFiles(t *testing.T) {
 	}
 }
 
+func TestPaddedFileDestinations(t *testing.T) {
+	// Foundation strips literal padding inside <...> before decoding the URL.
+	for _, tc := range []struct{ message, key, want string }{
+		{"[查看截图](< /tmp/share-hosts-1.43.png >)", "/tmp/share-hosts-1.43.png", "/tmp/share-hosts-1.43.png"},
+		{"![图](<\t.local/share/成品 图.png  >)", ".local/share/成品 图.png", ".local/share/成品 图.png"},
+		{"[图](< file:///tmp/成品%20图.png >)", "/tmp/成品%20图.png", "/tmp/成品 图.png"},
+		{"[图](< %20name.png%20 >)", " name.png ", " name.png "},
+		{"[图](<&#32;name.png&#32;>)", " name.png ", " name.png "},
+		{"[图](< %20name.png%20 >)", "name.png", ""},
+		{"[图](< https://example.org/tmp/photo.png >)", "/tmp/photo.png", ""},
+		{"`[图](< /tmp/photo.png >)`", "/tmp/photo.png", ""},
+	} {
+		if got := linkedPath(tc.message, fileHash(tc.key)); got != tc.want {
+			t.Errorf("%q with key %q: got %q, want %q", tc.message, tc.key, got, tc.want)
+		}
+	}
+}
+
 func TestDownloadImage(t *testing.T) {
 	s, _ := load(context.Background(), filepath.Join(t.TempDir(), "state"), nil)
 	root := t.TempDir()
