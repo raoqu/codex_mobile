@@ -27,6 +27,7 @@
 		71A84FE370BD3B137AA09F0E /* Pairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 927F08F340BC89E9C0B0A959 /* Pairing.swift */; };
 		762D6A2B8A3B628A463FDF0C /* SharedConversationIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42CAE19BC4CF80D64EF55D96 /* SharedConversationIntent.swift */; };
 		7E890EC0AB6BCDBAC0C5B775 /* History.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE9092BE8B6C66A835416FD0 /* History.swift */; };
+		81F5DCCA87A4960565936545 /* QueueManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E038837F123493A3D50BD0F6 /* QueueManager.swift */; };
 		86EBCEB4182F117FCE49F65F /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD883A7ECD732ACD286C3C81 /* App.swift */; };
 		9159236AF8FD1DCAA1ADE025 /* ShareFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = D93E23E6E81E80C11A5D06E6 /* ShareFixtures.swift */; };
 		92EAC640ECA86D98233D7E21 /* ReceivedFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7738517F13361B3E2BD816FD /* ReceivedFile.swift */; };
@@ -119,6 +120,7 @@
 		D2CC860ED840BB25925656C7 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		D93E23E6E81E80C11A5D06E6 /* ShareFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareFixtures.swift; sourceTree = "<group>"; };
 		DE9092BE8B6C66A835416FD0 /* History.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = History.swift; sourceTree = "<group>"; };
+		E038837F123493A3D50BD0F6 /* QueueManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueueManager.swift; sourceTree = "<group>"; };
 		E51FCE88D136DDE833213E27 /* Conversation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Conversation.swift; sourceTree = "<group>"; };
 		FB936930D612D099E2B09826 /* GroupOrder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupOrder.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -143,6 +145,7 @@
 				3048EB10F5CCDE0BA47BC43F /* MessageMarkdown.swift */,
 				6B1E9F70A5A80298A42B206C /* NewConversation.swift */,
 				927F08F340BC89E9C0B0A959 /* Pairing.swift */,
+				E038837F123493A3D50BD0F6 /* QueueManager.swift */,
 				7738517F13361B3E2BD816FD /* ReceivedFile.swift */,
 				90E118D51FC78733FA5CC18D /* ReplyCard.swift */,
 				604789026CFC0A5ECE9938FF /* ReplyPrompt.swift */,
@@ -341,6 +344,7 @@
 				50BE3D2F55E6D458F958F7FE /* MessageMarkdown.swift in Sources */,
 				9633F9ACD98457CFFFE09C6A /* NewConversation.swift in Sources */,
 				71A84FE370BD3B137AA09F0E /* Pairing.swift in Sources */,
+				81F5DCCA87A4960565936545 /* QueueManager.swift in Sources */,
 				92EAC640ECA86D98233D7E21 /* ReceivedFile.swift in Sources */,
 				C239B1FB3F7E705CD042B3BB /* ReplyCard.swift in Sources */,
 				0FD0CD3A68B241B97D129CAB /* ReplyPrompt.swift in Sources */,
@@ -503,7 +507,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 65;
+				CURRENT_PROJECT_VERSION = 66;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = 4KWT6HL672;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -524,7 +528,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.52;
+				MARKETING_VERSION = 1.53;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -607,7 +611,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 65;
+				CURRENT_PROJECT_VERSION = 66;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = 4KWT6HL672;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -622,7 +626,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.52;
+				MARKETING_VERSION = 1.53;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";

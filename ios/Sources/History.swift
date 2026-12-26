@@ -367,6 +367,7 @@ struct Snapshot: Decodable, Equatable {
   var syncIssue: String?
   var autoArchive: ArchiveStatus?
   var weeklyQuota: WeeklyQuota?
+  var queueVersion: String?
   var indexVersion: String?
   var versions: [String: String]?
   var appends: [JobAppend]?
@@ -390,7 +391,12 @@ struct Snapshot: Decodable, Equatable {
     }
     reuseIndex = nil
 
-    if reuse, jobs.isEmpty, appends == nil, order == previous.order {
+    if queueVersion != nil {
+      guard selected.isEmpty, !older, appends == nil else { throw HistoryError.invalidDelta }
+    }
+    if reuse, jobs.isEmpty, appends == nil, order == previous.order,
+      queueVersion == previous.queueVersion, queueVersion == nil || chats == previous.chats
+    {
       jobs = previous.jobs
       versions = previous.versions
       return
@@ -401,7 +407,7 @@ struct Snapshot: Decodable, Equatable {
     var tokens = reuse ? previous.versions ?? [:] : [:]
     var changed = Set<String>()
     for job in jobs {
-      guard job.chat == selected, changed.insert(job.id).inserted else {
+      guard queueVersion != nil || job.chat == selected, changed.insert(job.id).inserted else {
         throw HistoryError.invalidDelta
       }
       byID[job.id] = job
@@ -430,7 +436,17 @@ struct Snapshot: Decodable, Equatable {
       guard let job = byID[$0] else { throw HistoryError.invalidDelta }
       return job
     }
-    versions = indexVersion == nil ? nil : tokens.filter { retained.contains($0.key) }
+    if queueVersion != nil {
+      var expected = Dictionary(
+        uniqueKeysWithValues: chats.filter { $0.waiting > 0 }.map { ($0.id, $0.waiting) })
+      for job in jobs {
+        guard job.waiting, let count = expected[job.chat] else { throw HistoryError.invalidDelta }
+        expected[job.chat] = count == 1 ? nil : count - 1
+      }
+      guard expected.isEmpty else { throw HistoryError.invalidDelta }
+    }
+    versions =
+      indexVersion == nil && queueVersion == nil ? nil : tokens.filter { retained.contains($0.key) }
     if let versions, versions.count != jobs.count { throw HistoryError.invalidDelta }
   }
 }
@@ -467,6 +483,7 @@ struct HistoryCache {
       page = hit
     }
     data.selected = chat
+    data.queueVersion = nil
     data.jobs = page?.jobs ?? []
     data.order = data.jobs.map(\.id)
     data.older = page?.older ?? false

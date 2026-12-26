@@ -155,6 +155,7 @@ func (c *ChatView) completion() *Completion {
 }
 
 type Snapshot struct {
+	QueueVersion string            `json:"queueVersion,omitempty"`
 	AutoArchive  *archiveStatus    `json:"autoArchive,omitempty"`
 	WeeklyQuota  *weeklyQuota      `json:"weeklyQuota,omitempty"`
 	Groups       []string          `json:"groups,omitempty"`
@@ -172,6 +173,7 @@ type Snapshot struct {
 }
 
 type streamState struct {
+	queue  bool
 	known  map[string]string
 	index  [32]byte
 	delta  bool
@@ -309,7 +311,7 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 			}
 		}
 	}
-	if len(prior) > 0 {
+	if len(prior) > 0 || s.active[selected] != nil {
 		v.Jobs = append(v.Jobs, prior...)
 		slices.SortStableFunc(v.Jobs, func(a, b *Job) int {
 			// Keep the explicit queue order, independent of enqueue time.
@@ -317,22 +319,26 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 				if j.waiting() {
 					return 2
 				}
-				if j.Status == "running" {
+				// A newly canceled input must not push a live turn into
+				// the lazy history section when reopening the conversation.
+				if j.Status == "running" || j.Status == "desktop" {
 					return 1
 				}
 				return 0
 			}
 			i, k := rank(a), rank(b)
-			if i != 0 || k != 0 {
+			if i != 0 || k != 0 || len(prior) == 0 {
 				return i - k
 			}
 			return cmp.Compare(a.Created, b.Created)
 		})
 	}
-	if n := len(v.Jobs); n > limit {
+	if client.queue && selected == "" {
+		v.Jobs, v.QueueVersion = s.queue()
+	} else if n := len(v.Jobs); n > limit {
 		start := n - limit
 		for i, j := range v.Jobs[:start] {
-			if j.Status == "running" || j.waiting() {
+			if j.Status == "running" || j.Status == "desktop" || j.waiting() {
 				start = i
 				break
 			}

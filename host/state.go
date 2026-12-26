@@ -103,6 +103,8 @@ type State struct {
 	Jobs              []*Job            `json:"jobs"`
 }
 type Action struct {
+	Version     string            `json:"version,omitempty"`  // queue order for a move, job content for edit/cancel
+	Position    *int              `json:"position,omitempty"` // zero-based final index
 	AutoArchive *archiveRule      `json:"autoArchive,omitempty"`
 	Request     string            `json:"request,omitempty"`
 	Answers     map[string]string `json:"answers,omitempty"`
@@ -462,7 +464,7 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 			if prompt == "" || a.ID == "" || !validJobID(a.ID) {
 				return "", invalid
 			}
-			a.Text = shortText(strings.Join(strings.Fields(prompt), " "), 110)
+			a.Text = initialTitle(prompt)
 			for _, j := range s.Jobs {
 				if j.ID != a.ID {
 					continue
@@ -560,13 +562,25 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 				}
 			}
 			s.Jobs = append(s.Jobs, &Job{ID: id, Chat: c.ID, Prompt: a.Text, Attachments: a.upload.take(), Created: time.Now().Unix(), Status: "queued", Compact: a.Op == "compact"})
-		case "cancel", "up":
+		case "cancel", "up", "moveQueued", "editQueued":
 			if i < 0 || s.Jobs[i].Status != "queued" {
 				return "", invalid
 			}
-			if a.Op == "cancel" {
+			switch a.Op {
+			case "moveQueued":
+				if err := s.moveQueued(s.Jobs[i], a); err != nil {
+					return "", err
+				}
+			case "editQueued":
+				if err := s.editQueued(c, s.Jobs[i], a); err != nil {
+					return "", err
+				}
+			case "cancel":
+				if a.Version != "" && a.Version != jobVersion(s.Jobs[i]) {
+					return "", errQueueChanged
+				}
 				s.Jobs[i].Status = "canceled"
-			} else {
+			case "up":
 				for k := i - 1; k >= 0; k-- {
 					if s.Jobs[k].Chat == a.Chat && s.Jobs[k].Status == "queued" {
 						s.Jobs[k], s.Jobs[i] = s.Jobs[i], s.Jobs[k]

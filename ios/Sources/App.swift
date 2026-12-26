@@ -42,6 +42,7 @@ import SwiftUI
 }
 
 enum Destination: Hashable {
+  case queue
   case draft(String, imported: ShortcutDraft? = nil)
   case chat(String)
 
@@ -186,7 +187,9 @@ private struct WorkspaceTabs: View {
     NavigationStack(path: $path) {
       TabView(selection: $selection.tab) {
         projects.tag(0)
-        Sessions(order: order, saveOrder: saveOrder, openChat: openChat, newChat: newChat).tag(1)
+        Sessions(order: order, saveOrder: saveOrder, openChat: openChat, newChat: newChat) {
+          if path.isEmpty { path = [.queue] }
+        }.tag(1)
         WorkspaceSettings(order: order) { settings = true }.tag(2)
       }
       .tabViewStyle(.page(indexDisplayMode: .never))
@@ -207,6 +210,7 @@ private struct WorkspaceTabs: View {
       .onChange(of: selection.tab) { _, _ in searching = false }
       .navigationDestination(for: Destination.self) { destination in
         switch destination {
+        case .queue: QueueManager()
         case .draft(let project, let imported):
           let current = client.data.projects.first(where: { $0.id == project })
           if let target = current ?? (client.online ? nil : imported?.project) {
@@ -256,9 +260,9 @@ private struct WorkspaceTabs: View {
           if let chat = client.data.chats.first(where: { $0.id == id }) {
             client.openedProject(chat.project)
           }
-        case nil: break
+        case .queue, nil: break
         }
-        client.select(ids.last?.selected ?? "")
+        client.select(ids.last?.selected ?? "", queue: ids.last == .queue)
       }
       .onChange(of: client.data.chats.map(\.id)) { previous, current in
         if case .chat(let id) = path.last, previous.contains(id), !current.contains(id) {

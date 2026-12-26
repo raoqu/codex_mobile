@@ -1919,6 +1919,84 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testQueueManager() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
+    app.buttons["会话"].tap()
+    let manage = app.buttons["manage-queue"]
+    let first = "Review changes"
+    let second = "Check tests"
+    let third = "Update docs"
+    let updated = third + " today"
+    func back() { app.navigationBars.buttons.firstMatch.tap() }
+    func queue(_ prompts: [String], in chat: String) {
+      let row = app.buttons["active-mac-busy-" + chat]
+      XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 6))
+      row.tap()
+      if chat == "a" {
+        let menu = app.buttons["会话菜单"]
+        XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        menu.tap()
+        app.buttons[prompts.isEmpty ? "跟随项目（并行）" : "独占执行"].tap()
+      }
+      let input = app.descendants(matching: .any)["composer"].firstMatch
+      for prompt in prompts {
+        XCTAssertTrue(input.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        input.tap()
+        input.typeText(prompt)
+        app.buttons["发送到任务队列"].tap()
+        XCTAssertTrue(app.buttons["waiting"].waitForExistence(timeout: 5))
+      }
+      back()
+    }
+    queue([first, second], in: "b")
+    queue([third], in: "a")
+    let heading = app.staticTexts["排队任务(2)"]
+    XCTAssertTrue(heading.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    XCTAssertEqual(manage.frame.midY, heading.frame.midY, accuracy: 2)
+    XCTAssertEqual(manage.frame.midX, app.buttons["session-list-mode"].frame.midX, accuracy: 2)
+    capture("manage-queue-button")
+    manage.tap()
+    let cells = app.cells.staticTexts
+    XCTAssertTrue(cells[third].wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertEqual(cells.matching(identifier: "项目并行").count, 2)
+    XCTAssertTrue(cells["独占项目"].exists)
+    XCTAssertTrue(cells["First task"].firstMatch.exists && cells["Second task"].firstMatch.exists)
+    XCTAssertLessThan(cells[first].frame.midY, cells[second].frame.midY)
+    XCTAssertLessThan(cells[second].frame.midY, cells[third].frame.midY)
+    capture("all-queued")
+    let start = cells[third].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    let end = start.withOffset(
+      CGVector(dx: 0, dy: cells[first].frame.midY - cells[third].frame.midY - 12))
+    start.press(forDuration: 0.8, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+    XCTAssertLessThan(cells[third].frame.midY, cells[first].frame.midY)
+    swipeQueueRow(app, third)
+    capture("queue-actions")
+    app.buttons["修改"].tap()
+    let editor = app.textViews["任务内容"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    XCTAssertEqual(editor.value as? String, third)
+    XCTAssertFalse(app.buttons["保存"].isEnabled)
+    editor.typeText(" today")
+    app.buttons["保存"].tap()
+    XCTAssertTrue(cells[updated].waitForExistence(timeout: 5))
+    back()
+    XCTAssertTrue(manage.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    manage.tap()
+    XCTAssertTrue(cells[updated].waitForExistence(timeout: 5))
+    XCTAssertLessThan(cells[updated].frame.midY, cells[first].frame.midY)
+    for prompt in [first, second, updated] { deleteQueueRow(app, prompt) }
+    XCTAssertTrue(app.staticTexts["队列已清空"].waitForExistence(timeout: 5))
+    back()
+    XCTAssertTrue(app.buttons["会话"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertTrue(app.buttons["会话"].isSelected)
+    XCTAssertFalse(manage.exists)
+    queue([], in: "a")  // Restore the fixture’s inherited scheduling mode.
+  }
+
+  @MainActor
   func testTaskNavigation() throws {
     continueAfterFailure = false
     let app = XCUIApplication()

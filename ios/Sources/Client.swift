@@ -164,6 +164,7 @@ final class Client: ObservableObject {
   @Published private(set) var replaying = false
   var canLoadMore: Bool { data.older && limit < 500 }
   private var limit = 20
+  private var managingQueue = false
   private var foreground = true
   private var discovering = Set<String>()
   private var resolvingShares = Set<String>()
@@ -476,6 +477,7 @@ final class Client: ObservableObject {
     session = nil
     loadingHistory = false
     data = Snapshot()
+    managingQueue = false
     replaying = false
     history = HistoryCache()
     sessions = SessionLists()
@@ -506,11 +508,12 @@ final class Client: ObservableObject {
       online = false
     }
   }
-  func select(_ chat: String) {
-    if data.selected == chat { return }
+  func select(_ chat: String, queue: Bool = false) {
+    if data.selected == chat && managingQueue == queue { return }
+    managingQueue = queue
     limit = history.select(chat, in: &data)
     replaying = !data.jobs.isEmpty
-    loadingHistory = !chat.isEmpty && !replaying
+    loadingHistory = queue || (!chat.isEmpty && !replaying)
     watch()
   }
   func markAllRead() {
@@ -556,7 +559,8 @@ final class Client: ObservableObject {
       return
     }
     let key = data.selected
-    let path = "/v1/stream?chat=\(key)&limit=\(limit)&delta=1"
+    let queue = managingQueue
+    let path = "/v1/stream?chat=\(key)&limit=\(limit)&delta=1" + (queue ? "&queue=1" : "")
     stream = Task {
       var finish = onRefresh
       defer { finish?() }
@@ -596,7 +600,10 @@ final class Client: ObservableObject {
             try Task.checkCancellation()
             var snapshot = try JSONDecoder().decode(
               Snapshot.self, from: Data(line.dropFirst(6).utf8))
-            guard session === self.session, key == data.selected else { return }
+            guard session === self.session, key == data.selected, queue == managingQueue else {
+              return
+            }
+            guard queue || snapshot.queueVersion == nil else { throw HistoryError.invalidDelta }
             let indexChanged = snapshot.reuseIndex != true
             try snapshot.merge(with: data, first: first, resumed: allowResume)
             // A failed desktop read is not evidence that the history was deleted.
@@ -703,6 +710,27 @@ final class Client: ObservableObject {
       files: [], answers: answers)
   }
 
+  func updateQueue(
+    _ op: String, job: Job, version: String, text: String = "", position: Int? = nil
+  ) async throws {
+    let changed = Failure("排队任务已变化，请核对最新列表后重试。")
+    guard managingQueue, online, !replaying, let before = data.queueVersion,
+      (position == nil ? data.versions?[job.id] : before) == version
+    else { throw changed }
+    _ = try await post(
+      ["op": op, "chat": job.chat, "job": job.id, "version": version, "text": text],
+      files: [], position: position)
+    // Hold the optimistic order until the subscription catches up. The scheduler
+    // may already have started one or more tasks after accepting the move.
+    if position != nil && data.queueVersion == before {
+      let updates = $data.combineLatest($online)
+        .first { $0.queueVersion != before || !$1 }
+        .timeout(.seconds(5), scheduler: RunLoop.main)
+      for await _ in updates.values { break }
+      if data.queueVersion == before { throw Failure("未能确认队列顺序，请刷新后核对。") }
+    }
+  }
+
   func moveQueued(_ move: QueueMove, chat: String) async throws {
     let changed = Failure("未能确认队列顺序，请核对主机返回的列表。")
     guard let origin = session else { throw changed }
@@ -774,7 +802,7 @@ final class Client: ObservableObject {
 
   private func post(
     _ fields: [String: String], files: [DraftFile], answers: [String: String]? = nil,
-    autoArchive: [String: Any]? = nil
+    autoArchive: [String: Any]? = nil, position: Int? = nil
   ) async throws -> [String: String] {
     // Never retry a POST on a second path. The first may already have arrived.
     guard online, let endpoint, let pair, let session,
@@ -792,6 +820,7 @@ final class Client: ObservableObject {
       var payload: [String: Any] = fields
       payload["answers"] = answers
       payload["autoArchive"] = autoArchive
+      payload["position"] = position
       r.httpBody = try JSONSerialization.data(withJSONObject: payload)
       (bytes, resp) = try await session.data(for: r)
     } else {

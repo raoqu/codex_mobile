@@ -7,6 +7,7 @@ struct Sessions: View {
   let saveOrder: ([String]) -> Void
   let openChat: (String) -> Void
   let newChat: (String) -> Void
+  let manageQueue: () -> Void
 
   var body: some View {
     let lists = client.sessions
@@ -28,7 +29,7 @@ struct Sessions: View {
         }
       }
       if !lists.queued.isEmpty {
-        section("排队任务", count: lists.queued.count, first: lists.active.isEmpty) {
+        section("排队任务", count: lists.queued.count, first: lists.active.isEmpty, queue: true) {
           ForEach(lists.queued) { chat in
             entry(chat, .queued, projects[chat.project])
           }
@@ -68,7 +69,7 @@ struct Sessions: View {
   }
 
   private func section<Rows: View>(
-    _ title: String, count: Int, first: Bool, canMarkAllRead: Bool = false,
+    _ title: String, count: Int, first: Bool, queue: Bool = false, canMarkAllRead: Bool = false,
     @ViewBuilder rows: () -> Rows
   ) -> some View {
     Section {
@@ -88,6 +89,13 @@ struct Sessions: View {
           }.buttonStyle(.plain).accessibilityLabel("全部已读")
         }
         if first { listMode }
+        if queue {
+          Button(action: manageQueue) {
+            Image(systemName: "list.bullet.clipboard").font(.title3).foregroundStyle(Color.iris)
+              .frame(width: 44, height: 44).contentShape(Rectangle())
+          }.buttonStyle(.plain).accessibilityLabel("管理排队任务")
+            .accessibilityIdentifier("manage-queue")
+        }
       }.textCase(nil).listRowInsets(EdgeInsets())
     }
   }

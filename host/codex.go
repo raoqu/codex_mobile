@@ -199,7 +199,7 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 			}
 			if c.source != nil {
 				s.Lock()
-				if c.source.Status != "queued" || s.active[j.Chat] != r {
+				if c.source.Status != "queued" || c.source.Prompt != c.text || s.active[j.Chat] != r {
 					s.Unlock()
 					c.reply <- invalid
 					continue

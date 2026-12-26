@@ -30,7 +30,12 @@ type jobAppend struct {
 func newStream(r *http.Request) *streamState {
 	query := r.URL.Query()
 	c := &streamState{known: map[string]string{}, delta: query.Get("delta") == "1"}
+	c.queue = query.Get("queue") == "1" && query.Get("chat") == ""
 	if !c.delta || query.Get("resume") != "1" {
+		// Queue edits need job versions even on a full, non-resumed stream.
+		if c.queue {
+			c.resume = &resumeState{}
+		}
 		return c
 	}
 	if value := r.Header.Get("X-Codex-Index"); len(value) == 64 {
@@ -109,8 +114,9 @@ func (c *streamState) selectJobs(v *Snapshot) {
 		// Completed mobile jobs are immutable. Desktop projections carry
 		// their own content signature. Avoid rehashing history on each tick.
 		status := job.Status + job.signature
-		if job.waiting() && job.WriterRetries > 0 {
-			status += strconv.Itoa(job.WriterRetries)
+		// Edits change content without changing the status or queue length.
+		if job.waiting() {
+			status = jobVersion(job)
 		}
 		next[job.ID] = status
 		live := job.Status == "running" || (c.resume != nil && job.Status == "desktop")
@@ -119,7 +125,9 @@ func (c *streamState) selectJobs(v *Snapshot) {
 		}
 		if c.resume != nil {
 			version := job.signature
-			if version == "" {
+			if job.waiting() {
+				version = status
+			} else if version == "" {
 				version = jobVersion(job)
 			}
 			if live {

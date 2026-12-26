@@ -69,6 +69,57 @@ func testQueueMove() {
 testQueueMove()
 print("队列上下跨行拖动、首尾位置与失效操作检查通过")
 
+func testManagedQueue() throws {
+  let chats = ["a", "b"].map {
+    Chat(
+      id: $0, project: "p", title: $0, mode: "inherit", last: "queued", thread: nil,
+      desktop: nil, readOnly: nil, busy: nil, pinned: nil, running: true, waiting: 1,
+      compactions: 0, used: 0, window: 0)
+  }
+  func task(_ chat: String, _ text: String, status: String = "queued") -> Job {
+    Job(
+      id: "task-" + chat, chat: chat, prompt: text, status: status, compact: false, created: 0,
+      turn: nil, error: nil, writerRetries: nil, attachments: nil)
+  }
+  let a = task("a", "one")
+  let b = task("b", "two")
+  let index = Snapshot(chats: chats, indexVersion: "catalog")
+  var queue = Snapshot(
+    jobs: [a, b], order: [a.id, b.id], reuseIndex: true, queueVersion: "original",
+    indexVersion: "catalog", versions: [a.id: "first", b.id: "second"])
+  try queue.merge(with: index, first: true, resumed: true)
+  var reordered = Snapshot(
+    order: [b.id, a.id], reuseIndex: true, queueVersion: "moved", indexVersion: "catalog")
+  try reordered.merge(with: queue, first: false, resumed: true)
+  precondition(reordered.jobs == [b, a] && reordered.resumeTokens == "second,first")
+  let edited = task("b", "new")
+  var update = Snapshot(
+    jobs: [edited], order: reordered.order, reuseIndex: true, queueVersion: "edited",
+    indexVersion: "catalog", versions: [b.id: "third"])
+  try update.merge(with: reordered, first: true, resumed: true)
+  precondition(update.jobs == [edited, a] && update.resumeTokens == "third,first")
+  for jobs in [
+    [a], [a, task("b", "active", status: "running")], [a, task("invisible", "hidden")],
+  ] {
+    var invalid = Snapshot(
+      chats: chats, jobs: jobs, order: jobs.map(\.id), queueVersion: "bad",
+      versions: Dictionary(uniqueKeysWithValues: jobs.map { ($0.id, "version") }))
+    do {
+      try invalid.merge(with: index, first: true, resumed: false)
+      preconditionFailure("Accepted an incomplete or invalid queue")
+    } catch HistoryError.invalidDelta {}
+  }
+  var cache = HistoryCache()
+  cache.update(update, limit: 20, indexChanged: true)
+  _ = cache.select("", in: &update)
+  precondition(update.queueVersion == nil && update.jobs.isEmpty && update.versions == nil)
+  _ = cache.select("a", in: &update)
+  precondition(update.jobs.isEmpty)
+}
+
+try testManagedQueue()
+print("跨会话队列增量、可见范围和缓存隔离检查通过")
+
 func testRetryUnsent() {
   func failed(
     id: String = "original", status: String = "failed", compact: Bool = false,
