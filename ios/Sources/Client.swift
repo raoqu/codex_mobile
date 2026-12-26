@@ -808,13 +808,14 @@ final class Client: ObservableObject {
   @discardableResult
   func planAction(
     _ kind: String, project: String, id: String, version: Int = 0,
-    ids: [String] = [], text: String = "", limit: Int = 5
+    ids: [String] = [], text: String = "", limit: Int = 5, base: String = ""
   ) async throws -> String {
     guard !replaying, data.plans != nil else { throw Failure("请等待主机同步计划") }
     let result = try await post(
       ["op": "plan", "project": project], files: [],
       plan: [
         "kind": kind, "id": id, "version": version, "ids": ids, "text": text, "limit": limit,
+        "base": base,
       ])
     guard let resultID = result["id"], resultID == id else { throw Failure("计划编号不匹配") }
     return resultID

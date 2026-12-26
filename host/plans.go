@@ -12,6 +12,13 @@ import (
 // The catalog carries counts and a version only. Full proposal and design
 // text is fetched for a single visible plan, never streamed per token.
 type planSummary struct {
+	ScanFocus       string `json:"scanFocus,omitempty"`
+	Head            string `json:"head,omitempty"`
+	Base            string `json:"base,omitempty"`
+	Filtered        int    `json:"filtered,omitempty"`
+	Rejected        int    `json:"rejected,omitempty"`
+	Deferred        int    `json:"deferred,omitempty"`
+	Delivered       int    `json:"delivered,omitempty"`
 	ReviewDesigns   int    `json:"reviewDesigns,omitempty"`
 	PlanningVersion int    `json:"planningVersion,omitempty"`
 	ID              string `json:"id"`
@@ -64,6 +71,7 @@ type feature struct {
 	Note     string `json:"note,omitempty"`
 }
 type planCommand struct {
+	Base    string   `json:"base,omitempty"`
 	Kind    string   `json:"kind"`
 	ID      string   `json:"id"`
 	Version int      `json:"version"`
@@ -91,13 +99,19 @@ func (p *plan) feature(id string) *feature {
 func (p *plan) update() {
 	p.Version++
 	p.ReviewDesigns = 0
+	p.Rejected, p.Deferred, p.Delivered = 0, 0, 0
 	p.Pending, p.Accepted = 0, 0
 	for _, f := range p.Features {
 		switch f.Decision {
+		case "later":
+			p.Deferred++
+		case "rejected":
+			p.Rejected++
 		case "review":
 			p.Pending++
 		case "accepted":
 			if f.Delivered {
+				p.Delivered++
 				continue
 			}
 			p.Accepted++
@@ -136,12 +150,18 @@ func (s *Store) planAction(project *Project, a *planCommand) (string, error) {
 			return "", invalid
 		}
 		if p != nil {
-			if p.Project == project.ID && a.Text == p.Focus && p.Limit == a.Limit {
+			if p.Project == project.ID && a.Text == p.Focus && p.Limit == a.Limit && p.Base == a.Base {
 				return p.ID, nil
 			}
 			return "", invalid
 		}
+		if a.Base != "" && a.Base != s.baseline(project.ID, a.Text) {
+			return "", errors.New("增量基线已更新，请重新选择")
+		}
 		p = &plan{planSummary: planSummary{ID: a.ID, Project: project.ID, Title: "项目体检", Created: time.Now().Unix()}, Focus: a.Text, Limit: a.Limit, Features: []*feature{}}
+		if a.Base != "" {
+			p.Base, p.Title = a.Base, "增量体检"
+		}
 		s.Plans = append(s.Plans, p)
 		s.analyze(p, "scan", "", p.scanPrompt())
 	} else {
@@ -301,6 +321,9 @@ func (s *Store) finishAnalysis(j *Job) {
 		err = s.parseDesign(p, j)
 	} else {
 		err = p.parseProposals(j.Summary)
+		if err == nil {
+			s.deduplicate(p)
+		}
 	}
 	if err != nil {
 		p.Remaining = nil

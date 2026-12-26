@@ -360,6 +360,9 @@ struct PlanSummary: Decodable, Equatable, Identifiable {
   let id, project, title, status: String
   let version, pending, accepted: Int
   let planningVersion, reviewDesigns: Int?
+  let head, base: String?
+  let rejected, deferred, delivered, filtered: Int?
+  let scanFocus: String?
   let created: Int64
   var subtitle: String {
     switch status {
@@ -374,6 +377,12 @@ struct PlanSummary: Decodable, Equatable, Identifiable {
     case "failed": return "分析未完成"
     default: return "\(pending) 项待评审 · \(accepted) 项已采纳"
     }
+  }
+  var decisions: String {
+    [("已交付", delivered), ("暂缓", deferred), ("拒绝", rejected)].compactMap { title, count -> String? in
+      guard let count, count > 0 else { return nil }
+      return title + " " + String(count)
+    }.joined(separator: " · ")
   }
   var needsReview: Bool {
     ["blocked", "paused", "verify", "failed"].contains(status)

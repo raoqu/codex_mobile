@@ -239,7 +239,8 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 	for _, p := range s.Plans {
 		if archiveProjects[p.Project] != nil {
 			summary := p.planSummary
-			summary.PlanningVersion = 4
+			summary.PlanningVersion = 5
+			summary.ScanFocus = fmt.Sprintf("%x", sha256.Sum256([]byte(p.Focus)))
 			plans = append(plans, summary)
 		}
 	}

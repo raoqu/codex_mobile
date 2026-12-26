@@ -248,3 +248,55 @@ for raw in sys.stdin:
 		t.Fatal("prompt sent despite permission mismatch")
 	}
 }
+
+// Use an isolated local Responses provider to verify that both installed
+// variants start and continue without an extra turn/start from the host.
+func TestInstalledGoalContinuation(t *testing.T) {
+	for _, bin := range []string{"codex", bundledCLI} {
+		t.Run(filepath.Base(bin)+"-goal", func(t *testing.T) {
+			if _, err := exec.LookPath(bin); err != nil {
+				t.Skip("not installed")
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+			defer cancel()
+			home := t.TempDir()
+			var calls atomic.Int64
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !strings.HasSuffix(r.URL.Path, "/responses") {
+					http.NotFound(w, r)
+					return
+				}
+				var body struct{ Input json.RawMessage }
+				json.NewDecoder(r.Body).Decode(&body)
+				if !strings.Contains(string(body.Input), "fixture-only-goal") {
+					http.Error(w, "wrong fixture", 400)
+					return
+				}
+				n := calls.Add(1)
+				if n >= 2 {
+					cancel()
+					return
+				}
+				fixtureAnswer(w, n)
+			}))
+			defer srv.Close()
+			s, err := load(ctx, filepath.Join(home, "state"), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := approvedPlan(s)
+			if err := s.executePlan(p, &planCommand{Kind: "start", IDs: []string{"a"}}); err != nil {
+				t.Fatal(err)
+			}
+			j := s.Jobs[0]
+			j.Prompt = "fixture-only-goal"
+			cmd := fixtureServer(ctx, bin, home, srv.URL)
+			cmd.Args = append([]string{cmd.Args[0], "--enable", "goals"}, cmd.Args[1:]...)
+			r := &run{path: home, job: j, commands: make(chan control)}
+			err = session(ctx, s, r, cmd)
+			if calls.Load() < 2 || j.Turn == "" || p.Features[0].GoalState != "active" || err == nil {
+				t.Fatalf("calls %d state %s err %v", calls.Load(), p.Features[0].GoalState, err)
+			}
+		})
+	}
+}

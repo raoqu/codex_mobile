@@ -92,6 +92,18 @@ func codex(ctx context.Context, s *Store, r *run) error {
 			return err
 		}
 	}
+	if r.job.Goal {
+		before := revisionAt(ctx, r.path)
+		s.Lock()
+		r.job.before = before
+		s.Unlock()
+	}
+	if r.job.Analysis == "scan" {
+		skip, err := s.scanContext(ctx, r)
+		if skip || err != nil {
+			return err
+		}
+	}
 	// Recheck the desktop writer after any wait for macOS permission.
 	bin := cliPath()
 	if r.desktop != nil {

@@ -377,16 +377,13 @@ func (s *Store) work(r *run) {
 		r.analysisCancel = cancel
 		s.Unlock()
 	}
-	var before, after string
-	if r.job.Goal {
-		before = revisionAt(ctx, r.path)
-	}
+	var after string
 	e := s.execute(ctx, s, r)
 	if r.job.Goal && e == nil {
 		after = revisionAt(ctx, r.path)
 	}
 	s.Lock()
-	r.job.before, r.job.after = before, after
+	r.job.after = after
 	defer s.Unlock()
 	j := r.job
 	j.expireQuestions()

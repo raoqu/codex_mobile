@@ -23,6 +23,7 @@ if [[ "${1:-}" = ui ]]; then
   export MOBILE_HOST_NAME="Studio"
   export MOBILE_RELAY=https://127.0.0.1:18761
   export MOBILE_HOME="$(mktemp -d "$PWD/.local/uitest.XXXXXX")"
+  export GIT_CEILING_DIRECTORIES="$MOBILE_HOME"
   export CODEX_BIN="$PWD/scripts/fixture.py"
   export DEV_PORT=18763
   export MOBILE_DESKTOP=1 MOBILE_DESKTOP_BIN="$CODEX_BIN" CODEX_HOME="$MOBILE_HOME/desktop"

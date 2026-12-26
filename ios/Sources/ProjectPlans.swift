@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 
 struct PlanRow: View {
@@ -10,6 +11,9 @@ struct PlanRow: View {
         VStack(alignment: .leading, spacing: 4) {
           Text(title).font(.headline)
           Text(plan.subtitle).font(.subheadline).foregroundStyle(.secondary)
+          if !plan.decisions.isEmpty {
+            Text(plan.decisions).font(.caption).foregroundStyle(Color.iris)
+          }
         }
         Spacer()
         Text(
@@ -73,6 +77,15 @@ struct PlanStart: View {
   @EnvironmentObject private var client: Client
   @State private var focus = ""
   @State private var limit = 5
+  @State private var incremental = false
+  private var baseline: String? {
+    let hash = SHA256.hash(data: Data(focus.trimmingCharacters(in: .whitespacesAndNewlines).utf8))
+      .map { String(format: "%02x", $0) }.joined()
+    return client.data.plans?.last(where: {
+      $0.project == project && $0.scanFocus == hash && $0.head != nil && $0.status != "scan"
+        && $0.status != "failed"
+    })?.head
+  }
   @State private var key = UUID().uuidString
   @State private var busy = false
   @State private var error: String?
@@ -81,6 +94,13 @@ struct PlanStart: View {
       Section("分析范围") {
         LabeledContent("项目", value: client.data.projects.first { $0.id == project }?.name ?? "不可用")
         TextField("整个项目，也可指定模块或场景", text: $focus, axis: .vertical).lineLimit(2...5)
+        if let baseline {
+          Toggle("增量体检", isOn: $incremental)
+          if incremental {
+            Text("仅检查 " + String(baseline.prefix(8)) + " 之后的提交。没有新提交时跳过模型请求。").font(.footnote)
+              .foregroundStyle(.secondary)
+          }
+        }
         Stepper("最多 \(limit) 条提案", value: $limit, in: 1...10)
       }
       Section {
@@ -95,7 +115,11 @@ struct PlanStart: View {
         !client.online || client.replaying || focus.utf8.count > 8192)
     }.disabled(busy)
       .navigationTitle("项目体检").navigationBarTitleDisplayMode(.inline)
-      .onChange(of: focus) { key = UUID().uuidString }.onChange(of: limit) {
+      .onChange(of: incremental) { key = UUID().uuidString }
+      .onChange(of: focus) {
+        incremental = false
+        key = UUID().uuidString
+      }.onChange(of: limit) {
         key = UUID().uuidString
       }
   }
@@ -106,7 +130,8 @@ struct PlanStart: View {
       defer { busy = false }
       do {
         let id = try await client.planAction(
-          "scan", project: project, id: key, text: focus, limit: limit)
+          "scan", project: project, id: key, text: focus, limit: limit,
+          base: incremental ? baseline ?? "" : "")
         open(id)
       } catch { self.error = error.localizedDescription }
     }
@@ -145,6 +170,13 @@ struct PlanDetail: View {
       if let plan = detail, let summary {
         Section {
           Text(plan.focus.isEmpty ? "整个项目" : plan.focus).font(.headline)
+          if let head = summary.head {
+            Text((summary.base.map { String($0.prefix(8)) + " → " } ?? "") + String(head.prefix(8)))
+              .font(.footnote.monospaced()).foregroundStyle(.secondary)
+          }
+          if let filtered = summary.filtered {
+            Text("已过滤历史重复提案 " + String(filtered) + " 项").font(.footnote)
+          }
           if let message = plan.error { Text(message).foregroundStyle(Color.errorText) }
           if plan.task != nil {
             HStack {
@@ -156,7 +188,8 @@ struct PlanDetail: View {
           } else if plan.status == "failed" {
             Button("重新体检") { change("retryScan") }.disabled(!ready)
           } else if plan.features.isEmpty {
-            Text("没有新的提案").foregroundStyle(.secondary)
+            Text(summary.base != nil && summary.head == summary.base ? "没有新提交，本次未调用模型" : "没有新的提案")
+              .foregroundStyle(.secondary)
           }
         } header: {
           Text(client.data.projects.first { $0.id == plan.project }?.name ?? summary.title)
