@@ -12,16 +12,20 @@ import (
 // The catalog carries counts and a version only. Full proposal and design
 // text is fetched for a single visible plan, never streamed per token.
 type planSummary struct {
-	ID       string `json:"id"`
-	Project  string `json:"project"`
-	Title    string `json:"title"`
-	Version  int    `json:"version"`
-	Created  int64  `json:"created"`
-	Status   string `json:"status"`
-	Pending  int    `json:"pending"`
-	Accepted int    `json:"accepted"`
+	ReviewDesigns   int    `json:"reviewDesigns,omitempty"`
+	PlanningVersion int    `json:"planningVersion,omitempty"`
+	ID              string `json:"id"`
+	Project         string `json:"project"`
+	Title           string `json:"title"`
+	Version         int    `json:"version"`
+	Created         int64  `json:"created"`
+	Status          string `json:"status"`
+	Pending         int    `json:"pending"`
+	Accepted        int    `json:"accepted"`
 }
 type plan struct {
+	Remaining []string `json:"remaining,omitempty"`
+	Question  string   `json:"question,omitempty"`
 	planSummary
 	Focus    string     `json:"focus"`
 	Limit    int        `json:"limit"`
@@ -40,6 +44,10 @@ type proposal struct {
 	Criteria     string `json:"criteria"`
 }
 type feature struct {
+	Designs    []design     `json:"designs,omitempty"`
+	Discussion []discussion `json:"discussion,omitempty"`
+	Approved   bool         `json:"approved,omitempty"`
+	Stale      bool         `json:"stale,omitempty"`
 	proposal
 	ID       string `json:"id"`
 	Decision string `json:"decision"`
@@ -72,6 +80,7 @@ func (p *plan) feature(id string) *feature {
 }
 func (p *plan) update() {
 	p.Version++
+	p.ReviewDesigns = 0
 	p.Pending, p.Accepted = 0, 0
 	for _, f := range p.Features {
 		switch f.Decision {
@@ -79,6 +88,9 @@ func (p *plan) update() {
 			p.Pending++
 		case "accepted":
 			p.Accepted++
+			if len(f.Designs) > 0 && !f.Approved {
+				p.ReviewDesigns++
+			}
 		}
 	}
 }
@@ -143,6 +155,10 @@ func (s *Store) planAction(project *Project, a *planCommand) (string, error) {
 			return "", invalid
 		}
 		switch a.Kind {
+		case "design", "discuss", "approve", "hold", "revise":
+			if err := s.designAction(p, a); err != nil {
+				return "", err
+			}
 		case "retryScan":
 			if p.Status != "failed" || len(p.Features) > 0 {
 				return "", invalid
@@ -160,9 +176,16 @@ func (s *Store) planAction(project *Project, a *planCommand) (string, error) {
 			for _, id := range a.IDs {
 				f := p.feature(id)
 				if a.Kind == "note" || a.Kind == "rejected" {
+					if f.Note != a.Text && len(f.Designs) > 0 {
+						f.Approved = false
+						f.Stale = true
+					}
 					f.Note = a.Text
 				}
 				if a.Kind != "note" {
+					if f.Decision != a.Kind {
+						f.Approved = false
+					}
 					f.Decision = a.Kind
 				}
 			}
@@ -185,6 +208,12 @@ func stringFields(keys ...string) object {
 	return object{"type": "object", "properties": props, "required": keys, "additionalProperties": false}
 }
 func analysisSchema(stage string) object {
+	if stage == "design" {
+		return designSchema()
+	}
+	if stage == "discuss" {
+		return stringFields("answer")
+	}
 	item := stringFields("title", "category", "problem", "evidence", "value", "effort", "dependencies", "criteria")
 	item["properties"].(object)["category"] = object{"type": "string", "enum": []string{"功能", "缺陷", "技术债"}}
 	return object{"type": "object", "properties": object{"proposals": object{"type": "array", "items": item}}, "required": []string{"proposals"}, "additionalProperties": false}
@@ -243,11 +272,17 @@ func (s *Store) finishAnalysis(j *Job) {
 		if j.Error != "" {
 			err = errors.New(j.Error)
 		}
+	} else if j.Analysis != "scan" {
+		err = s.parseDesign(p, j)
 	} else {
 		err = p.parseProposals(j.Summary)
 	}
 	if err != nil {
+		p.Remaining = nil
 		p.Status = "failed"
+		if j.Analysis != "scan" {
+			p.Status = "review"
+		}
 		p.Error = shortText(err.Error(), 512)
 	}
 	p.update()

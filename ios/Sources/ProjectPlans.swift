@@ -121,6 +121,7 @@ struct PlanDetail: View {
   @State private var expanded: String?
   @State private var editing: PlanFeature?
   @State private var note = ""
+  @State private var editVersion: Int?
   @State private var busy = false
   @State private var error: String?
   @State private var reload = 0
@@ -161,6 +162,19 @@ struct PlanDetail: View {
           Text(client.data.projects.first { $0.id == plan.project }?.name ?? summary.title)
             .textCase(nil)
         }
+        if (summary.planningVersion ?? 0) >= 3 {
+          let missing = plan.features.filter {
+            $0.decision == "accepted" && ($0.designs == nil || $0.stale == true)
+          }
+          if !missing.isEmpty {
+            Section {
+              Button("为待办生成设计（\(missing.count)）") { change("design", ids: missing.map(\.id)) }
+                .disabled(!ready || plan.task != nil)
+            } footer: {
+              Text("每项单独生成，只读分析。通过设计后仍需批准执行。")
+            }
+          }
+        }
         proposals(plan)
       } else if error == nil {
         if client.online && summary == nil { Text("正在同步计划，或项目已不可用") } else { ProgressView("载入计划") }
@@ -172,7 +186,9 @@ struct PlanDetail: View {
     .safeAreaInset(edge: .bottom) {
       if !selected.isEmpty {
         Button("采纳到待办（\(selected.count)）") { change("accepted", ids: Array(selected)) }
-          .buttonStyle(.borderedProminent).controlSize(.large).disabled(!ready)
+          .buttonStyle(.borderedProminent).controlSize(.large).disabled(
+            !ready || detail?.task != nil
+          )
           .frame(maxWidth: .infinity).padding(10).background(.bar)
       }
     }
@@ -183,10 +199,11 @@ struct PlanDetail: View {
             TextEditor(text: $note).frame(minHeight: 130).accessibilityLabel("补充要求或拒绝原因")
           }
           if let error { Text(error).foregroundStyle(Color.errorText) }
+          if editVersion != detail?.version { Text("计划已更新，请重新打开评审意见。") }
           Section {
             Button("保存补充要求") { change("note", ids: [item.id], text: note) }
             Button("拒绝提案", role: .destructive) { change("rejected", ids: [item.id], text: note) }
-          }.disabled(!ready || note.utf8.count > 8192)
+          }.disabled(!ready || editVersion != detail?.version || note.utf8.count > 8192)
         }
         .navigationTitle("评审意见").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { editing = nil } } }
@@ -250,6 +267,12 @@ struct PlanDetail: View {
                       Image(systemName: expanded == item.id ? "chevron.up" : "chevron.down").font(
                         .caption)
                     }
+                    if let designs = item.designs {
+                      Text(
+                        item.stale == true
+                          ? "需要重新设计" : item.approved == true ? "设计已通过" : "第 \(designs.count) 版待确认"
+                      ).font(.caption).foregroundStyle(Color.iris)
+                    }
                     Text(item.value).font(.subheadline).foregroundStyle(.secondary)
                     Text(item.category + " · " + item.effort).font(.caption).foregroundStyle(
                       Color.iris)
@@ -270,14 +293,21 @@ struct PlanDetail: View {
       field("依赖", item.dependencies)
       field("验收条件", item.criteria)
       if let note = item.note { field("评审意见", note) }
+      if let detail, (summary?.planningVersion ?? 0) >= 3 {
+        DesignReview(item: item, features: detail.features, ready: ready && detail.task == nil) {
+          kind, text in change(kind, ids: [item.id], text: text)
+        }
+        .id(item.id + "-\(detail.version)")
+      }
       HStack(spacing: 18) {
         if item.decision != "accepted" { Button("采纳") { change("accepted", ids: [item.id]) } }
         if item.decision != "later" { Button("暂缓") { change("later", ids: [item.id]) } }
         Button("补充或拒绝") {
           note = item.note ?? ""
+          editVersion = detail?.version
           editing = item
         }
-      }.disabled(!ready).frame(minHeight: 44)
+      }.disabled(!ready || detail?.task != nil).frame(minHeight: 44)
     }
   }
   private func field(_ label: String, _ text: String) -> some View {

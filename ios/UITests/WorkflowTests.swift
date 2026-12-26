@@ -18,6 +18,21 @@ final class WorkflowTests: XCTestCase {
     app.buttons["采纳到待办（1）"].tap()
     XCTAssertTrue(pick.waitForNonExistence(timeout: 5))
     XCTAssertTrue(app.buttons["选择样例排序"].exists)
+    let design = app.buttons["为待办生成设计（1）"]
+    XCTAssertTrue(design.waitForExistence(timeout: 6))
+    design.tap()
+    let version = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "第 1 版待确认"))
+      .firstMatch
+    XCTAssertTrue(version.waitForExistence(timeout: 10))
+    version.tap()
+    let approve = app.buttons["通过设计"]
+    if !approve.isHittable { app.swipeUp() }
+    if !approve.isHittable { app.swipeUp() }
+    approve.tap()
+    let approved = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "设计已通过"))
+      .firstMatch
+    if !approved.isHittable { app.swipeDown() }
+    XCTAssertTrue(approved.waitForExistence(timeout: 6))
   }
 
   @MainActor

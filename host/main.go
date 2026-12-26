@@ -238,7 +238,9 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 	plans := []planSummary{}
 	for _, p := range s.Plans {
 		if archiveProjects[p.Project] != nil {
-			plans = append(plans, p.planSummary)
+			summary := p.planSummary
+			summary.PlanningVersion = 3
+			plans = append(plans, summary)
 		}
 	}
 	v.Plans = &plans

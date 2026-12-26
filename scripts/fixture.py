@@ -121,6 +121,8 @@ for line in sys.stdin:
         if ephemeral and "proposals" in params.get("outputSchema",{}).get("properties",{}):
             assert "sandboxPolicy" not in params
             finish(json.dumps({"proposals":[dict(title=t,category="功能",problem="清单过长", evidence="Example.swift",value="节省时间",effort="小", dependencies="无",criteria="列表可见") for t in ["样例分组","样例排序"]]}))
+        elif ephemeral and "screens" in params.get("outputSchema",{}).get("properties",{}):
+            finish(json.dumps(dict(scenario="查找文件",scope="清单",excluded="导出",interaction="选择",edgeCases="空",implementation="本地排序",criteria="排序符合预期",requires=[],screens=[dict(title="预览",body="清单一",action="下一屏"),dict(title="预览二",body="清单二",action="返回")])) )
         elif ephemeral:
             time.sleep(5)
             finish('{"title":"Phone title"}')

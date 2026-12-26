@@ -358,15 +358,21 @@ struct WeeklyQuota: Decodable, Equatable {
 struct PlanSummary: Decodable, Equatable, Identifiable {
   let id, project, title, status: String
   let version, pending, accepted: Int
+  let planningVersion, reviewDesigns: Int?
   let created: Int64
   var subtitle: String {
     switch status {
     case "scan": return "正在体检"
+    case "design": return "正在完善设计"
+    case "discuss": return "正在分析问题"
+    case "review" where (reviewDesigns ?? 0) > 0: return "\(reviewDesigns ?? 0) 项设计待确认"
     case "failed": return "分析未完成"
     default: return "\(pending) 项待评审 · \(accepted) 项已采纳"
     }
   }
-  var needsReview: Bool { status == "failed" || pending > 0 }
+  var needsReview: Bool {
+    status == "failed" || (status == "review" && (pending > 0 || (reviewDesigns ?? 0) > 0))
+  }
 }
 
 struct ProjectPlan: Decodable, Identifiable {
@@ -376,10 +382,22 @@ struct ProjectPlan: Decodable, Identifiable {
   let error, task: String?
 }
 
+struct FeatureDesign: Decodable {
+  let scenario, scope, excluded, interaction, edgeCases, implementation, criteria: String
+  let requires: [String]
+  let screens: [PreviewScreen]
+}
+struct PreviewScreen: Decodable {
+  let title, body, action: String
+}
+struct FeatureDiscussion: Decodable { let question, answer: String }
 struct PlanFeature: Decodable, Identifiable {
   let id, title, category, problem, evidence, value, effort, dependencies, criteria,
     decision: String
   let note: String?
+  let approved, stale: Bool?
+  let designs: [FeatureDesign]?
+  let discussion: [FeatureDiscussion]?
   var label: String {
     switch decision {
     case "accepted": return "已采纳"
