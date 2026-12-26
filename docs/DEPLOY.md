@@ -147,7 +147,7 @@
 
 `./dev.sh check` 中的 TestStreamResume、TestStreamAppend 和 scripts/history-check.swift 覆盖增量与回退、LRU 淘汰、分页和归档清理。模拟器运行 `./dev.sh ui`，testDesktopHistory 检查回放、暂停和恢复，testQueueAndHistory 检查正在执行的任务重开后继续追加，testTaskNavigation 检查跨入口重开。
 
-1.17（iOS 构建号 19）更新 Mac 主机和 iOS。主机升级后，原有手机可直接重开历史会话，读取项目指定目录内的截图和已打包的真机应用。旧的 `dist/iphoneos/名称.app` 链接下载当前同名 `.ipa`。构建脚本将已签名的真机包封装为 `dist/iphoneos/CodexMobile.ipa`，解包复核主应用和分享扩展的签名，并将 IPA 纳入发布校验清单。下载后可以存储到「文件」，安装仍使用已配对开发设备的部署流程。无需更改配对或重新部署中继。
+1.17（iOS 构建号 19）更新 Mac 主机和 iOS。主机升级后，原有手机可直接重开历史会话，读取项目指定目录内的截图和已打包的真机应用。旧的 `dist/iphoneos/名称.app` 链接下载当前同名 `.ipa`。构建脚本将已签名的真机包封装为 `dist/iphoneos/CodexMobile.ipa`，解包复核主应用和分享扩展的签名，并将 IPA 纳入发布校验清单。下载到「文件」仅保存副本。真机优先直装，网络不可达时见[限时远程安装](#限时远程安装)。无需更改配对或重新部署中继。
 
 主机对原线程恢复时的写入冲突进行有限重试。新版手机可在桌面任务执行时排队并取消，旧版手机仍需等待桌面任务结束后输入。用 TestWriterConflict 验证排队、并行、取消和防止重复提交，用 TestProjectDeliverables、TestTunnel 及模拟器的 testReceivedFiles、testTaskNavigation 检查截图、安装包、WSS 传输及桌面忙碌时的排队行为。公网中继可用 `"$D/current/host" probe "$(jq -r .relay "$D/pair.json")" "$(cat "$D/current/COMMIT")"` 复核，D 为下文 Mac 安装根目录。
 
@@ -232,6 +232,17 @@ open "$D/pair.png"
 ```
 
 二维码等同于提交任务的授权，勿公开分享。解除配对仅删除本机钥匙串条目。泄露或证书到期时停止服务，将 identity.json、pair.json、pair.png 移出并妥善保管或销毁，重新部署并为所有客户端重新配对。保留 state.json 和原有 Codex 数据。
+
+## 限时远程安装
+
+为机主已登记的 iPhone 发布时，先按上节检查直装。`./deploy.sh ios` 仅负责直装。因网络不可达而无法直装时，由执行发布的 Codex 按下列步骤开通安装页。若安装后失联，先核对已装版本，避免重复更新。
+
+1. 核对工作区干净、`dist/COMMIT` 与 HEAD 一致，按「构建与身份」验证签名清单和文件。解包 `dist/iphoneos/CodexMobile.ipa`，用 `scripts/sign.sh device` 验证其中的主应用与分享扩展。用 `security cms -D -i` 分别检查两个 `embedded.mobileprovision` 的团队、有效期和 `ProvisionedDevices`，确认都包含目标 UDID。任一检查失败都停止发布，保留原应用。
+2. 按[公网中继](#公网中继)选择 SSH 目标，严格校验主机密钥。从 Mac 的 `pair.json` 读取 `relay` 的 WSS 域名，核实服务器的项目归属、Caddy 专用站点及受信任的 HTTPS 证书。先检查直连和中继健康。目标缺失或不匹配时停止，禁止改用第三方托管、公开下载目录或临时证书。
+3. 在服务器 `/run` 的 tmpfs 中建本次专用目录，权限 0700。为安装页、清单、图标和原签名 IPA 分别生成不可猜测的随机文件名。页面的「安装更新」链接使用 `itms-services://?action=download-manifest&url=<编码后的清单 HTTPS 地址>`。清单使用 XML plist，按包内 Info.plist 填写应用标识、构建号和名称，所有资源使用 HTTPS。清单返回 `text/xml`，IPA 返回 `application/octet-stream`。
+4. 用服务器端 `systemd-run` 定时在两小时后删除本次文件及临时路由，核实定时器已激活及到期时间。仅在项目域名下通过 Caddy 本机管理接口添加带唯一 ID 的临时静态路由，根目录只含上述分发文件，严禁上传配对文件、令牌或私钥。只允许 GET 和 HEAD，禁用目录浏览、缓存、索引及链接日志。核对其他路由未变，不改永久站点配置或重启中继。启用和撤回时共用 Caddy 的长连接可能短暂重连。
+5. 从外网验证页面、清单、完整及分段下载。核对 IPA 的 SHA-256 与签名清单一致，确认无随机文件名的请求返回 404、未授权的 `/v1/tunnel` 返回 401，并复测直连和 WSS 的 HTTPS、SSE。任一步失败时立即清理本次文件并按唯一 ID 撤回已添加的路由，复查原服务。不要覆盖其他发布或无关配置。
+6. 仅向机主提供可点击的安装页链接、版本、构建号和北京时间到期时刻，提醒勿转发。在 iPhone 上用 Safari 打开，点「安装更新」并确认系统的「安装」，保留原应用和配对。页面可用或下载成功时仍标记真机安装待确认，收到机主确认或查到设备已装版本后再报告成功。真实地址、设备号和临时链接均不得入库。
 
 ## Mac 菜单栏与独立中继
 
@@ -353,7 +364,7 @@ ls "$D/releases"
 
 ## 公网中继
 
-以下两种旧式中继的 SSH 目标只在明确执行 `./deploy.sh relay` 时读取。优先使用 `DEPLOY_HOST`，未指定时读取仓库外 `~/.config/codex-mobile/relay-target`，没有目标就停止。文件只写一行 `用户名@主机`，权限为 0600，不写密码或 shell 语句。私网模式使用主机名时另设 `RELAY_IP`。首次安装、普通升级和朋友自建中继均不读取此文件。
+执行 `./deploy.sh relay` 或为机主开通[限时远程安装](#限时远程安装)时，SSH 目标优先使用 `DEPLOY_HOST`，未指定时读取仓库外 `~/.config/codex-mobile/relay-target`，没有目标就停止。文件只写一行 `用户名@主机`，权限为 0600，不写密码或 shell 语句。私网模式使用主机名时另设 `RELAY_IP`。普通直装和朋友自建中继均不读取此文件。开通安装页不执行 `./deploy.sh relay`。
 
 以下是原有的私网转发部署流程。普通公网服务器请优先使用[菜单栏独立中继](#mac-菜单栏与独立中继)。显式设置 MOBILE_RELAY 使用已有转发方式，未设置时保留同一指纹的地址与主动连接选项。
 
