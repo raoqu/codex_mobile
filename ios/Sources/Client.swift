@@ -703,6 +703,32 @@ final class Client: ObservableObject {
       files: [], answers: answers)
   }
 
+  func moveQueued(_ move: QueueMove, chat: String) async throws {
+    let changed = Failure("未能确认队列顺序，请核对主机返回的列表。")
+    guard let origin = session else { throw changed }
+    func matches(_ snapshot: Snapshot, _ order: [String]) -> Bool {
+      snapshot.selected == chat
+        && snapshot.jobs.lazy.filter(\.waiting).elementsEqual(order) {
+          $0.status == "queued" && $0.id == $1
+        }
+    }
+    var order = move.original
+    guard online, !replaying, matches(data, order) else { throw changed }
+    for index in move.steps {
+      let previous = order
+      try await perform("up", chat: chat, job: order[index])
+      order.swapAt(index, index - 1)
+      // "up" is relative. Wait for the actual swap before sending the next one.
+      let updates = $data.combineLatest($online, $replaying)
+        .first { snapshot, online, replaying in
+          !online || replaying || !matches(snapshot, previous)
+        }
+        .timeout(.seconds(5), scheduler: RunLoop.main)
+      for await _ in updates.values { break }
+      guard origin === session, online, !replaying, matches(data, order) else { throw changed }
+    }
+  }
+
   func retry(_ job: Job, fork: Bool) async throws -> String? {
     guard let key = job.retryID, let origin = session, data.selected == job.chat,
       !replaying, data.jobs.transcriptTurns.contains(job), !fork || job.retry == "fork"

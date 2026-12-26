@@ -109,10 +109,10 @@ for line in sys.stdin:
         with sqlite3.connect(fixture_home() / "state_5.sqlite") as db:
             db.execute("UPDATE threads SET archived=1 WHERE id=?", (params["threadId"],))
         emit(id=m["id"], result={})
-    elif m["method"] == "turn/steer" and params["input"][0]["text"] == "Blue":
+    elif m["method"] == "turn/steer" and params["input"][0]["text"] in ("Blue", "Finish queue test"):
         assert params["expectedTurnId"] == "round"
         emit(id=m["id"], result=dict(turnId="round"))
-        finish("本轮收到 Blue")
+        finish("本轮收到 " + params["input"][0]["text"])
     elif m["method"] == "turn/start":
         if project == "p":
             record_thread(branch_title or params["input"][0]["text"])
@@ -236,6 +236,8 @@ for line in sys.stdin:
             if params["input"][0].get("text") == "Hello":
                 threading.Timer(6, lambda: event("item/agentMessage/delta", itemId="intro",
                                                  delta=" 续传")).start()
+                # testQueueAndHistory ends the turn after checking the live queue.
+                continue
             if params["input"][0].get("text") == "Command batch":
                 first = dict(type="commandExecution", command="printf first", id="cmd1")
                 second = dict(type="commandExecution", command="printf second", id="cmd2")

@@ -34,6 +34,41 @@ func testPinnedGroups() {
 testPinnedGroups()
 print("桌面置顶、手机分组、收藏去重与旧版分组兼容检查通过")
 
+func testQueueMove() {
+  func task(_ id: String, _ status: String = "queued", chat: String = "chat") -> Job {
+    Job(
+      id: id, chat: chat, prompt: "同一条消息", status: status, compact: false, created: 0,
+      turn: nil, error: nil, writerRetries: nil, attachments: nil)
+  }
+  let rows = ["a", "b", "c", "d"].map { task($0) }
+  for source in rows.indices {
+    for destination in 0...rows.count {
+      let offsets = IndexSet(integer: source)
+      var expected = rows
+      expected.move(fromOffsets: offsets, toOffset: destination)
+      let move = QueueMove(rows, from: offsets, to: destination)
+      if expected == rows {
+        precondition(move == nil)
+      } else {
+        let plan = move!
+        precondition(plan.original == rows.map(\.id) && plan.result == expected)
+        var order = rows
+        for step in plan.steps { order.swapAt(step, step - 1) }
+        precondition(order == expected)
+      }
+    }
+  }
+  let first = IndexSet(integer: 0)
+  precondition(QueueMove(rows, from: first, to: 5) == nil)
+  precondition(QueueMove(rows, from: IndexSet(integer: 4), to: 0) == nil)
+  precondition(QueueMove(rows, from: IndexSet([0, 1]), to: 3) == nil)
+  precondition(QueueMove([rows[0], task("b", "steering")], from: first, to: 2) == nil)
+  precondition(QueueMove([rows[0], task("b", chat: "other")], from: first, to: 2) == nil)
+}
+
+testQueueMove()
+print("队列上下跨行拖动、首尾位置与失效操作检查通过")
+
 func testRetryUnsent() {
   func failed(
     id: String = "original", status: String = "failed", compact: Bool = false,

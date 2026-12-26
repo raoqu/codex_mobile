@@ -18,6 +18,8 @@ struct Conversation: View {
   @State private var replay: Job?
   @State private var queue = false
   @State private var steering: String?
+  @State private var queueMove: QueueMove?
+  @State private var sortJobID: String?
   @State private var queueError: String?
   @State private var confirm = false
   @State private var confirmArchive = false
@@ -181,7 +183,7 @@ struct Conversation: View {
         queueList
           .navigationTitle("任务队列").navigationBarTitleDisplayMode(.inline)
           .alert(
-            "引导未完成",
+            "队列操作未完成",
             isPresented: Binding(get: { queueError != nil }, set: { if !$0 { queueError = nil } })
           ) {
             Button("好") { queueError = nil }
@@ -193,54 +195,102 @@ struct Conversation: View {
       .preferredColorScheme(appearance.scheme)
     }
   }
+  private var canSortQueue: Bool {
+    current && queueMove == nil && steering == nil && waiting.count > 1
+      && waiting.allSatisfy { $0.status == "queued" }
+  }
+
   var queueList: some View {
-    List {
-      if waiting.isEmpty { ContentUnavailableView("队列已清空", systemImage: "checkmark.circle") }
-      ForEach(Array(waiting.enumerated()), id: \.element.id) { n, j in
-        let pending = j.status == "steering" || steering == j.id
-        HStack(alignment: .top, spacing: 12) {
-          Text("\(n + 1)").monospacedDigit().foregroundStyle(.secondary)
-          VStack(alignment: .leading, spacing: 2) {
-            Text(InlineSyntax.prompt(j.prompt)).lineLimit(4)
-            SentAttachments(job: j, files: j.attachments)
-            if (j.writerRetries ?? 0) > 0 {
-              Text("等待 Mac 释放会话，主机会自动重试。").font(.caption).foregroundStyle(.secondary)
+    let rows = queueMove?.result ?? waiting
+    let sortable = canSortQueue
+    return List {
+      ForEach(rows) { job in
+        let pending = job.status == "steering" || steering == job.id
+        VStack(alignment: .leading, spacing: 4) {
+          Text(InlineSyntax.prompt(job.prompt)).lineLimit(4)
+          SentAttachments(job: job, files: job.attachments)
+          if pending {
+            HStack {
+              ProgressView().controlSize(.small)
+              Text("引导中").font(.caption).foregroundStyle(.secondary)
             }
-            HStack(spacing: 6) {
-              if pending {
-                ProgressView().controlSize(.small)
-                Text("引导中").foregroundStyle(.secondary)
-              } else if let current = running, chat.running, !current.compact, !j.compact {
-                Button {
-                  steerQueued(j, into: current)
-                } label: {
-                  Label("引导", systemImage: "arrow.turn.down.right")
-                    .fontWeight(.semibold).frame(minHeight: 42)
-                }.disabled(current.turn == nil || steering != nil || unavailable)
-                  .accessibilityHint("将这条输入加入当前轮次，不再单独执行")
-                  .accessibilityIdentifier("steer-queued-\(n)")
-              }
-              Spacer()
-              Button {
-                client.act("up", chat: chat.id, job: j.id)
-              } label: {
-                Image(systemName: "arrow.up").frame(width: 44, height: 42)
-              }.disabled(n == 0 || pending).accessibilityLabel("上移")
-              Button(role: .destructive) {
-                client.act("cancel", chat: chat.id, job: j.id)
-              } label: {
-                Image(systemName: "trash").frame(width: 44, height: 42)
-              }.disabled(pending).accessibilityLabel("取消排队")
-            }.font(.subheadline).buttonStyle(.borderless).disabled(!current)
+          } else if (job.writerRetries ?? 0) > 0 {
+            Text("等待 Mac 释放会话，主机会自动重试。").font(.caption).foregroundStyle(.secondary)
           }
         }
-        .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 2, trailing: 20))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
         .listRowBackground(Color.paper)
+        .moveDisabled(!sortable)
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+          if current && !pending && queueMove == nil {
+            // A destructive swipe removes the cell immediately. Only the host
+            // snapshot should remove it, after cancellation is confirmed.
+            Button("删除", systemImage: "trash") {
+              Task {
+                do {
+                  try await client.perform("cancel", chat: job.chat, job: job.id)
+                } catch {
+                  queueError = error.localizedDescription
+                }
+              }
+            }.tint(.red).accessibilityHint("取消这条排队任务")
+            if sortable {
+              Button("排序", systemImage: "arrow.up.arrow.down") {
+                sortJobID = job.id
+              }.tint(.indigo)
+            }
+            if let active = running, chat.running, !active.compact, !job.compact,
+              active.turn != nil, steering == nil, !unavailable
+            {
+              Button("引导", systemImage: "arrow.turn.down.right") {
+                steerQueued(job, into: active)
+              }.tint(.blue).accessibilityHint("将这条输入加入当前轮次，不再单独执行")
+            }
+          }
+        }
+      }
+      .onMove { offsets, destination in
+        moveQueue(rows, from: offsets, to: destination)
       }
     }
+    .overlay {
+      if rows.isEmpty { ContentUnavailableView("队列已清空", systemImage: "checkmark.circle") }
+    }
+    .environment(\.defaultMinListRowHeight, 44)
     .contentMargins(.top, 0, for: .scrollContent)
     .scrollContentBackground(.hidden).background(Color.canvas)
+    .confirmationDialog(
+      "长按任务上下拖动可调整顺序",
+      isPresented: Binding(get: { sortJobID != nil }, set: { if !$0 { sortJobID = nil } }),
+      titleVisibility: .visible, presenting: sortJobID
+    ) { id in
+      if sortable, let index = rows.firstIndex(where: { $0.id == id }) {
+        if index > 0 {
+          Button("移至队首") { moveQueue(rows, from: IndexSet(integer: index), to: 0) }
+        }
+        if index < rows.count - 1 {
+          Button("移至队尾") { moveQueue(rows, from: IndexSet(integer: index), to: rows.count) }
+        }
+      }
+      Button("取消", role: .cancel) {}
+    }
   }
+
+  private func moveQueue(_ rows: [Job], from offsets: IndexSet, to destination: Int) {
+    guard canSortQueue, let move = QueueMove(rows, from: offsets, to: destination) else { return }
+    queueMove = move
+    Task {
+      defer { queueMove = nil }
+      do {
+        try await client.moveQueued(move, chat: chat.id)
+      } catch {
+        queueError = error.localizedDescription
+      }
+    }
+  }
+
   func steerQueued(_ input: Job, into current: Job) {
     guard steering == nil else { return }
     steering = input.id

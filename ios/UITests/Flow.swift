@@ -1212,6 +1212,21 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  private func swipeQueueRow(_ app: XCUIApplication, _ prompt: String) {
+    let cell = app.cells.containing(.staticText, identifier: prompt).firstMatch
+    XCTAssertTrue(cell.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    cell.swipeLeft(velocity: .fast)
+    XCTAssertTrue(app.buttons["删除"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+  }
+
+  @MainActor
+  private func deleteQueueRow(_ app: XCUIApplication, _ prompt: String) {
+    swipeQueueRow(app, prompt)
+    app.buttons["删除"].tap()
+    XCTAssertTrue(app.cells.staticTexts[prompt].waitForNonExistence(timeout: 5))
+  }
+
+  @MainActor
   func testQueueAndHistory() throws {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -1249,17 +1264,23 @@ final class Flow: XCTestCase {
     let queue = app.buttons["waiting"]
     XCTAssertTrue(queue.waitForExistence(timeout: 5))
     queue.tap()
-    let steer = app.buttons["steer-queued-1"]
-    XCTAssertTrue(steer.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    swipeQueueRow(app, "Priority")
+    let steer = app.collectionViews.buttons["引导"]
+    XCTAssertTrue(steer.isHittable)
+    XCTAssertTrue(app.buttons["排序"].isHittable)
     capture("queued-steering")
     steer.tap()
     XCTAssertTrue(app.staticTexts["Priority"].waitForNonExistence(timeout: 5))
     XCTAssertTrue(app.staticTexts["Next"].exists)
-    app.buttons["取消排队"].firstMatch.tap()
+    deleteQueueRow(app, "Next")
     XCTAssertTrue(app.staticTexts["队列已清空"].waitForExistence(timeout: 5))
     dismissQueue(app)
     XCTAssertTrue(app.staticTexts["引导 · Priority"].waitForExistence(timeout: 5))
-    XCTAssertTrue(app.buttons["全过程"].waitForExistence(timeout: 42))
+    input.tap()
+    input.typeText("Finish queue test")
+    app.buttons["引导"].tap()
+    XCTAssertTrue(app.staticTexts["本轮收到 Finish queue test"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["全过程"].waitForExistence(timeout: 5))
     app.buttons["全过程"].firstMatch.tap()
     XCTAssertTrue(app.buttons["仅总结"].waitForExistence(timeout: 4))
     XCTAssertEqual(app.staticTexts.matching(identifier: "引导 · Priority").count, 1)
@@ -1986,20 +2007,45 @@ final class Flow: XCTestCase {
         queued.tap()
         XCTAssertTrue(app.navigationBars.staticTexts[title].waitForExistence(timeout: 5))
         XCTAssertTrue(queue.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        input.tap()
+        input.typeText("Last task")
+        app.buttons["发送到任务队列"].tap()
         queue.tap()
         let queueTitle = app.navigationBars.staticTexts["任务队列"]
         let first = app.cells.staticTexts["After desktop"]
         let second = app.cells.staticTexts["Another message"]
+        let last = app.cells.staticTexts["Last task"]
         XCTAssertTrue(queueTitle.waitForExistence(timeout: 5))
-        XCTAssertTrue(second.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertLessThanOrEqual(first.frame.minY - queueTitle.frame.maxY, 40)
-        XCTAssertLessThanOrEqual(second.frame.minY - first.frame.maxY, 60)
+        XCTAssertLessThanOrEqual(second.frame.midY - first.frame.midY, 50)
+        for label in ["1", "2", "3"] { XCTAssertFalse(app.cells.staticTexts[label].exists) }
+        for label in ["排序", "删除", "上移", "引导"] { XCTAssertFalse(app.cells.buttons[label].exists) }
+        capture("compact-queue")
+        let start = last.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = start.withOffset(CGVector(dx: 0, dy: first.frame.midY - last.frame.midY - 6))
+        start.press(
+          forDuration: 0.8, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertLessThan(last.frame.midY, first.frame.midY)
         dismissQueue(app)
+        XCTAssertTrue(queue.label.contains("Last task"))
         queue.tap()
-        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        XCTAssertTrue(last.waitForExistence(timeout: 5))
+        XCTAssertLessThan(last.frame.midY, first.frame.midY)
         XCTAssertLessThan(first.frame.midY, second.frame.midY)
-        app.buttons["取消排队"].firstMatch.tap()
-        app.buttons["取消排队"].firstMatch.tap()
+        swipeQueueRow(app, "Last task")
+        XCTAssertFalse(app.collectionViews.buttons["引导"].exists)
+        app.buttons["排序"].tap()
+        app.buttons["移至队尾"].tap()
+        XCTAssertLessThan(second.frame.midY, last.frame.midY)
+        dismissQueue(app)
+        XCTAssertTrue(queue.label.contains("After desktop"))
+        queue.tap()
+        XCTAssertTrue(last.waitForExistence(timeout: 5))
+        XCTAssertLessThan(second.frame.midY, last.frame.midY)
+        for prompt in ["Another message", "After desktop", "Last task"] {
+          deleteQueueRow(app, prompt)
+        }
         XCTAssertTrue(app.staticTexts["队列已清空"].waitForExistence(timeout: 5))
         dismissQueue(app)
         XCTAssertTrue(queue.waitForNonExistence(timeout: 5))

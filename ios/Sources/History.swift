@@ -293,6 +293,30 @@ struct Job: Codable, Identifiable, Equatable {
   }
 }
 
+struct QueueMove {
+  let original: [String]
+  let result: [Job]
+  let steps: [Int]
+
+  init?(_ jobs: [Job], from offsets: IndexSet, to destination: Int) {
+    guard offsets.count == 1, let source = offsets.first, jobs.indices.contains(source),
+      (0...jobs.count).contains(destination),
+      jobs.allSatisfy({ $0.status == "queued" && $0.chat == jobs[source].chat })
+    else { return nil }
+    // onMove counts the source row when specifying the insertion point.
+    let target = destination > source ? destination - 1 : destination
+    guard source != target else { return nil }
+    original = jobs.map(\.id)
+    // The host can only promote a job one place. Moving down promotes each
+    // crossed job once, while moving up promotes the same job repeatedly.
+    steps =
+      source < target ? Array((source + 1)...target) : Array(((target + 1)...source).reversed())
+    var moved = jobs
+    for index in steps { moved.swapAt(index, index - 1) }
+    result = moved
+  }
+}
+
 extension Array where Element == Job {
   var transcriptTurns: [Job] {
     // Older hosts can have distinct failed requests for the same input.
