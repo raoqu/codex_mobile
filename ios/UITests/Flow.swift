@@ -381,6 +381,8 @@ final class Flow: XCTestCase {
     checkImagePrompt()
     capture("desktop-image-prompt")
     XCTAssertTrue(app.staticTexts["Earlier answer"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["二狗子"].firstMatch.exists)
+    XCTAssertFalse(app.staticTexts["Codex"].firstMatch.exists)
     XCTAssertFalse(app.staticTexts["Earlier progress"].exists)
     app.buttons["回放缓存"].firstMatch.tap()
     let playback = app.navigationBars["回放缓存"]
@@ -1163,6 +1165,7 @@ final class Flow: XCTestCase {
     XCTAssertTrue(app.buttons["new-chat-mac-p"].wait(for: \.isHittable, toEqual: true, timeout: 5))
     app.buttons["new-chat-mac-p"].tap()
     sendFirstMessage(app, "Phone task")
+    XCTAssertTrue(app.staticTexts["二狗子"].exists)
     XCTAssertTrue(app.navigationBars.staticTexts["Phone task"].exists)
     capture("first-message-stream")
     XCTAssertTrue(app.staticTexts["Fixture complete"].waitForExistence(timeout: 12))

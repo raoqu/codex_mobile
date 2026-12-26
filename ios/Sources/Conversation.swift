@@ -563,8 +563,8 @@ struct TurnView: View {
           .background(Color.prompt, in: .rect(cornerRadius: 18))
       }
       HStack(spacing: 8) {
-        Mark(size: 24)
-        Text("Codex").font(.subheadline.bold())
+        Mark(size: 24).accessibilityHidden(true)
+        Text(Mark.displayName).font(.subheadline.bold())
         Text(
           Date(timeIntervalSince1970: job.created), format: .dateTime.month().day().hour().minute()
         ).font(.caption).foregroundStyle(
