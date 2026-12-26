@@ -12,7 +12,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.61.1、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.61.2、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.61.2（iOS 构建号 79）在模板管理列表中增加「修改」入口，左滑也可修改预置模板。`./dev.sh check` 检查修改后的名称、提示词和项目启用状态。用 `./deploy.sh ios` 覆盖安装，保留已有模板和配对，无需更新 Mac 主机或中继。
 
 1.61.1（iOS 构建号 78）在「新会话」中显示当前项目全部可用的普通任务模板，空间不足时可上下滚动。用 `./deploy.sh ios` 覆盖安装，沿用已有模板和配对，无需更新 Mac 主机或中继。
 

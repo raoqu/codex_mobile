@@ -49,26 +49,31 @@ struct TemplateManager<Item: EditableTemplate, Header: View>: View {
         Button {
           edit = item
         } label: {
-          TemplateRow(item: item, optional: optional.contains(item.id))
-        }.buttonStyle(.plain).accessibilityLabel(item.name)
+          HStack(spacing: 12) {
+            TemplateRow(item: item, optional: optional.contains(item.id))
+            Text("修改").font(.subheadline).foregroundStyle(Color.iris).fixedSize()
+          }.contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel(item.name).accessibilityHint("修改模板")
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+          Button("删除", systemImage: "trash", role: .destructive) {
+            library.replace(items.filter { $0.id != item.id })
+          }
+          Button("修改", systemImage: "pencil") { edit = item }.tint(.indigo)
+        }
       }
       .onMove { from, to in
         var sorted = items
         sorted.move(fromOffsets: from, toOffset: to)
         library.replace(sorted)
       }
-      .onDelete { offsets in
-        var remaining = items
-        remaining.remove(atOffsets: offsets)
-        library.replace(remaining)
-      }
     } header: {
       Text(library.scope.map { "项目专属 · " + $0.name } ?? "全局模板").textCase(nil)
     } footer: {
       Text(
         library.scope == nil
-          ? "保存在此设备。轻点编辑，长按拖动排序，左滑删除。删除全局模板会从所有项目移除。"
-          : "仅在本项目中使用。轻点编辑，长按拖动排序，左滑删除。")
+          ? "修改会同步到本机已启用该模板的项目。长按拖动排序，左滑可修改或删除。删除后会从所有项目移除。"
+          : "仅在本项目中使用。长按拖动排序，左滑可修改或删除。")
     }
   }
 
