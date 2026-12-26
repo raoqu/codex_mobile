@@ -60,12 +60,9 @@ final class MenuModel: ObservableObject {
     Task {
       defer { busy = false }
       do {
-        try await Task.detached { try current.test(endpoint, mode: choice) }.value
-        var next = old
-        next.relay = endpoint.isEmpty ? nil : endpoint
-        next.reverse = choice == .reverse ? true : nil
-        try current.save(next, replacing: old)
-        pair = next
+        pair = try await Task.detached {
+          try current.apply(endpoint, mode: choice, replacing: old)
+        }.value
         online = true
         feedback(choice == .off ? "已关闭中继，配对码已更新。" : "验证通过，已保存并更新配对码。")
       } catch {
@@ -253,6 +250,18 @@ final class MenuApp: NSObject, NSApplicationDelegate {
 
   static func main() {
     umask(0o077)
+    let args = Array(CommandLine.arguments.dropFirst())
+    if args.first?.hasPrefix("--") == true {
+      do {
+        try Installation.current.relayCommand(args)
+        print(args.first == "--export-relay" ? "已导出中继部署包" : "中继验证通过，已保存并更新配对码")
+        return
+      } catch {
+        let message = (error as? MenuError)?.message ?? "请检查安装目录、文件权限和目标文件是否已存在"
+        FileHandle.standardError.write(Data((message + "\n").utf8))
+        exit(1)
+      }
+    }
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
     let delegate = MenuApp()

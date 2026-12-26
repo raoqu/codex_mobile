@@ -152,7 +152,31 @@ struct Installation {
     }
   }
 
-  func export(_ address: String, to destination: URL) throws {
+  func apply(_ address: String, mode: Mode, replacing old: Pairing) throws -> Pairing {
+    try test(address, mode: mode)
+    var next = old
+    next.relay = address.isEmpty ? nil : address
+    next.reverse = mode == .reverse ? true : nil
+    try save(next, replacing: old)
+    return next
+  }
+
+  func relayCommand(_ args: [String]) throws {
+    guard args.count >= 2, let endpoint = Mode.reverse.address(args[1]) else {
+      throw MenuError("请指定自建中继的独立域名")
+    }
+    switch (args[0], args.count) {
+    case ("--export-relay", 3):
+      let destination = URL(fileURLWithPath: args[2])
+      try export(endpoint, to: destination, overwrite: false)
+    case ("--enable-relay", 2):
+      _ = try apply(endpoint, mode: .reverse, replacing: pair)
+    default:
+      throw MenuError("用法：--export-relay 域名 新文件路径 或 --enable-relay 域名")
+    }
+  }
+
+  func export(_ address: String, to destination: URL, overwrite: Bool = true) throws {
     guard Mode.reverse.address(address) == address, let domain = URL(string: address)?.host else {
       throw MenuError("请填写独立域名")
     }
@@ -196,6 +220,7 @@ struct Installation {
     let archive = tmp.appendingPathComponent("server.tar.gz")
     _ = try run(
       URL(fileURLWithPath: "/usr/bin/tar"), ["-czf", archive.path, "codex-relay"], in: tmp)
-    try Data(contentsOf: archive).write(to: destination, options: .atomic)
+    try Data(contentsOf: archive).write(
+      to: destination, options: overwrite ? .atomic : .withoutOverwriting)
   }
 }

@@ -11,7 +11,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.47.1、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.47.2、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.47.2（Mac 构建号 57，iOS 保持 1.47.1 构建号 56）增加交互式安装指南和本机命令行配置。签名 Mac 包附带 `scripts/pair-device.sh`。个人工程安装与配对无需维护者的设备签名。维护者的发布流程和服务器协议不变，无需更新在用中继。
 
 1.47.1（构建号 56）修复 Mac 菜单栏弹窗越过屏幕上沿的问题，Mac 与 iPhone 都提示扫码会自动添加已启用的中继。菜单测试检查正常和受限屏幕尺寸，识别渲染后的配对码，并验证停用中继后新码仅含直连。配对协议兼容旧版，无需更新中继服务。更新 Mac 后核对菜单栏底部版本，确认二维码、标题和关闭按钮均可见。
 
@@ -233,6 +235,13 @@ openssl dgst -sha256 -verify release.pub -signature CodexMobile-Mac.zip.sig Code
 ```
 
 校验通过后解压，在图形桌面双击 `CodexMobile/Install.command`，或进入 CodexMobile 运行 `./deploy.sh host`。安装只使用朋友自己的用户目录和 Codex 登录。默认主机任务具有完整访问，需限制时改用 `MOBILE_SANDBOX=workspace-write ./deploy.sh host`。菜单栏终端图标打开「手机配对」→「显示配对码」，用自己的 iPhone 扫码。未启用中继时需要连接同一局域网。已保存的中继地址随配对码自动导入，手机无需另填。配对码具有主机访问权限，不要发给别人。关闭面板会隐藏配对码。
+
+### AI 代为完成首次部署
+
+按 [INIT.md](INIT.md) 确认 SSH 目标、登录方式、中继域名、服务器权限与手机。密码只在受信终端输入。机主选择密钥或 SSH 用户证书时只使用机主指定的本地文件路径。安装包内的脚本受外层 ZIP 签名保护，使用前先验签。
+
+- 第 3 节通过已安装的 `current/CodexMobileMenu.app/Contents/MacOS/CodexMobileMenu` 执行 `--export-relay 域名 新文件路径`，在授权服务器验签并启动后执行 `--enable-relay 域名`。命令成功后核对 WSS 探测，关闭临时 SSH 会话。
+- 第 4 节仅在机主已授权的个人工程副本中使用 Xcode 自动签名。给定 `IOS_TEAM_ID` 和 `IOS_DEVICE_ID` 后，`scripts/pair-device.sh --install-personal 应用路径 配对文件` 验签、安装并重启指定的个人应用导入配对。确认手机实际连接。未连接设备时可扫码，维护者已有的多主机导入方式保持不变。
 
 ### 用自己的公网服务器
 

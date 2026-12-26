@@ -27,10 +27,39 @@ struct MenuChecks {
     }
     precondition(Mode.existing.address("https://10.0.0.1:1234") != nil)
     precondition(Mode.off.address(address) == "")
-    var next = original
-    next.relay = address
-    next.reverse = true
     try original.qr().write(to: root.appendingPathComponent("pair.png"))
+    // The fixture accepts only the expected domain and listener. Never dial a real relay.
+    let cliRoot = root.appendingPathComponent("cli")
+    let fm = FileManager.default
+    try fm.createDirectory(
+      at: cliRoot.appendingPathComponent("current"), withIntermediateDirectories: true)
+    for name in ["pair.json", "pair.png"] {
+      try fm.copyItem(
+        at: root.appendingPathComponent(name), to: cliRoot.appendingPathComponent(name))
+    }
+    let listener = ["EnvironmentVariables": ["MOBILE_LISTEN": "127.0.0.1:18765"]]
+    try PropertyListEncoder().encode(listener).write(
+      to: cliRoot.appendingPathComponent("current/service.plist"))
+    let fixture = """
+      #!/bin/sh
+      test "$1" = relay-test && test "$2" = "\(address)" && test "$3" = 127.0.0.1:18765
+      """
+    precondition(
+      fm.createFile(
+        atPath: cliRoot.appendingPathComponent("host").path,
+        contents: Data(fixture.utf8), attributes: [.posixPermissions: 0o700]))
+    let cli = Installation(root: cliRoot)
+    for bad in ["other.example.com", "127.0.0.1"] {
+      do {
+        try cli.relayCommand(["--enable-relay", bad])
+        fatalError("an invalid relay was saved")
+      } catch is MenuError {}
+      let unchanged = try cli.pair
+      precondition(unchanged == original)
+    }
+    try cli.relayCommand(["--enable-relay", "Relay.Example.Com"])
+    let next = try cli.pair
+    precondition(next.relay == address && next.reverse == true)
     try install.save(next, replacing: original)
     let saved = try install.pair
     precondition(saved == next && saved.mode == .reverse)
@@ -48,7 +77,11 @@ struct MenuChecks {
       fatalError("overwrote changed pairing")
     } catch is MenuError {}
     let target = root.appendingPathComponent("server.tar.gz")
-    try install.export(address, to: target)
+    try install.relayCommand(["--export-relay", "relay.example.com", target.path])
+    do {
+      try install.relayCommand(["--export-relay", "relay.example.com", target.path])
+      fatalError("an existing file was overwritten")
+    } catch let error as CocoaError where error.code == .fileWriteFileExists {}
     let model = MenuModel(install)
     model.online = true
     let popover = NSPopover()
