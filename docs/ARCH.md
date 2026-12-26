@@ -290,3 +290,9 @@ jq '.chats[]? | {id,title,project}' "$HOME/Library/Application Support/codex-mob
 ## 任务模板
 
 iOS 主应用在「设置」→「任务模板」维护普通提示词，设备本地保存顺序和编辑结果，跨项目使用。项目菜单「从模板创建任务」打开新会话的模板选择页。新会话工具栏随时可追加模板，空草稿空间足够时显示前两项。沿用当前配对和项目，点击发送前不创建会话。分享扩展独立编译，继续使用指定主机及项目的分享模板。
+
+## 项目计划与体检
+
+项目菜单的「项目计划」及新会话的「任务模板」可发起体检。范围可选，默认最多 5 项，允许 1 至 10。Mac 按项目独占规则排队，使用独立的 ephemeral 线程，要求 read-only 沙箱、never 审批与结构化 outputSchema。分析不进入普通会话或排队管理，结束后清理临时任务。失败、中断可手动重试，格式错误不部分导入。提案按价值排序，分功能、缺陷、技术债，允许多选采纳、暂缓、拒绝及补充要求。采纳只写待办。
+
+主机 state.json 保存 plans。SSE 目录携带可见计划摘要及版本，空数组表示支持。GET /v1/plan?id= 仅按需返回单个计划。POST /v1/action 的 op=plan 使用 project 与 plan 对象，kind 指定 scan、stop、retryScan、accepted、later、rejected、review 或 note。创建时 id 幂等，后续操作核对版本和提案 ID。「会话」页显示待评审和分析失败的计划。

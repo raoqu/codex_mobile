@@ -27,6 +27,9 @@ struct TaskTemplate: Identifiable, Codable {
 
 struct TaskTemplateList: View {
   var choose: ((TaskTemplate) -> Void)?
+  var project: String?
+  var openPlan: ((String) -> Void)?
+  @EnvironmentObject private var client: Client
   @AppStorage(TaskTemplate.key) private var data = Data()
   @Environment(\.dismiss) private var dismiss
   @State private var edit: TaskTemplate?
@@ -36,6 +39,19 @@ struct TaskTemplateList: View {
   var body: some View {
     NavigationStack {
       List {
+        if let project, let openPlan {
+          Section("项目计划") {
+            NavigationLink {
+              PlanStart(project: project) { id in
+                dismiss()
+                openPlan(id)
+              }
+            } label: {
+              Label("项目体检", systemImage: "sparkle.magnifyingglass")
+            }
+            .disabled(client.data.plans == nil || !client.online)
+          }
+        }
         Section {
           ForEach(templates) { template in
             Button {

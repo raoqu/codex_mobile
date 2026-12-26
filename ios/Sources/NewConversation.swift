@@ -18,6 +18,7 @@ struct NewConversation: View {
 
   let project: Project
   let share: Share?
+  let openPlan: ((String) -> Void)?
   let didCreate: (String) -> Void
   @EnvironmentObject private var client: Client
   @FocusState private var focused: Bool
@@ -36,9 +37,11 @@ struct NewConversation: View {
 
   init(
     project: Project, files: [DraftFile] = [], share: Share? = nil, templates: Bool = false,
+    openPlan: ((String) -> Void)? = nil,
     didCreate: @escaping (String) -> Void
   ) {
     _templates = State(initialValue: templates)
+    self.openPlan = openPlan
     self.project = project
     self.share = share
     self.didCreate = didCreate
@@ -150,7 +153,10 @@ struct NewConversation: View {
     .onAppear { focused = !templates }
     #if !SHARE_EXTENSION
       .sheet(isPresented: $templates) {
-        TaskTemplateList(choose: insert).onDisappear { focused = true }
+        TaskTemplateList(
+          choose: insert, project: draft.isEmpty && files.isEmpty ? project.id : nil,
+          openPlan: openPlan
+        ).onDisappear { focused = true }
       }
     #endif
   }

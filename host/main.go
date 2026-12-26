@@ -155,6 +155,7 @@ func (c *ChatView) completion() *Completion {
 }
 
 type Snapshot struct {
+	Plans        *[]planSummary    `json:"plans,omitempty"`
 	QueueVersion string            `json:"queueVersion,omitempty"`
 	AutoArchive  *archiveStatus    `json:"autoArchive,omitempty"`
 	WeeklyQuota  *weeklyQuota      `json:"weeklyQuota,omitempty"`
@@ -234,9 +235,16 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 		}
 		v.Projects = append(v.Projects, x)
 	}
+	plans := []planSummary{}
+	for _, p := range s.Plans {
+		if archiveProjects[p.Project] != nil {
+			plans = append(plans, p.planSummary)
+		}
+	}
+	v.Plans = &plans
 	m := map[string]*ChatView{}
 	for _, c := range s.Chats {
-		if c.Hidden {
+		if c.Hidden || c.Analysis {
 			continue
 		}
 		x := &ChatView{Chat: *c}
@@ -348,10 +356,11 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 	}
 	client.selectJobs(&v)
 	if client.delta {
-		catalog, _ := json.Marshal([]any{v.Projects, v.Chats, v.Groups, v.AutoArchive})
+		catalog, _ := json.Marshal([]any{v.Projects, v.Chats, v.Groups, v.AutoArchive, v.Plans})
 		digest := sha256.Sum256(catalog)
 		if digest == client.index {
 			v.Reuse = true
+			v.Plans = nil
 			v.AutoArchive = nil
 			v.Groups = nil
 			v.Projects = []Project{}
@@ -367,6 +376,7 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 }
 func (s *Store) api(token string) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/plan", s.getPlan)
 	mux.HandleFunc("GET /v1/file", s.download)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, revision) })
 	mux.HandleFunc("GET /v1/relay", func(w http.ResponseWriter, r *http.Request) {

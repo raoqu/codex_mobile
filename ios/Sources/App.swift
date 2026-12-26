@@ -43,6 +43,8 @@ import SwiftUI
 
 enum Destination: Hashable {
   case queue
+  case plans(String)
+  case plan(String)
   case draft(String, imported: ShortcutDraft? = nil, templates: Bool = false)
   case chat(String)
 
@@ -211,10 +213,18 @@ private struct WorkspaceTabs: View {
       .navigationDestination(for: Destination.self) { destination in
         switch destination {
         case .queue: QueueManager()
+        case .plans(let project):
+          ProjectPlans(id: project) { id in if path.last == destination { path.append(.plan(id)) } }
+        case .plan(let id): PlanDetail(id: id)
         case .draft(let project, let imported, let templates):
           let current = client.data.projects.first(where: { $0.id == project })
           if let target = current ?? (client.online ? nil : imported?.project) {
-            NewConversation(project: target, files: imported?.files ?? [], templates: templates) {
+            NewConversation(
+              project: target, files: imported?.files ?? [], templates: templates,
+              openPlan: { id in
+                if path.last == destination { path = Array(path.dropLast()) + [.plan(id)] }
+              }
+            ) {
               id in
               guard path.last == destination else { return }
               collapsed.remove(project)
@@ -261,7 +271,7 @@ private struct WorkspaceTabs: View {
           if let chat = client.data.chats.first(where: { $0.id == id }) {
             client.openedProject(chat.project)
           }
-        case .queue, nil: break
+        case .queue, .plan, .plans, nil: break
         }
         client.select(ids.last?.selected ?? "", queue: ids.last == .queue)
       }
@@ -533,6 +543,7 @@ private struct WorkspaceTabs: View {
           if path.isEmpty { path = [.draft(p.id, templates: true)] }
         }
       }
+      Button("项目计划", systemImage: "checklist") { if path.isEmpty { path = [.plans(p.id)] } }
       Divider()
       Menu {
         ForEach(order.destinations, id: \.self) { name in

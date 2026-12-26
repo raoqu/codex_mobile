@@ -35,6 +35,7 @@ type Project struct {
 func (p *Project) linked() bool { return p.Desktop || p.nativeID != "" }
 
 type Chat struct {
+	Analysis    bool `json:"analysis,omitempty"`
 	archiving   bool
 	Archived    bool  `json:"archived,omitempty"`
 	Desktop     bool  `json:"desktop,omitempty"`
@@ -65,6 +66,9 @@ type Item struct {
 	Detail      string       `json:"detail,omitempty"`
 }
 type Job struct {
+	Plan          string       `json:"plan,omitempty"`
+	Feature       string       `json:"feature,omitempty"`
+	Analysis      string       `json:"analysis,omitempty"`
 	Attachments   []Attachment `json:"attachments,omitempty"`
 	FolderWait    string       `json:"waitingForFolder,omitempty"`
 	WriterRetries int          `json:"writerRetries,omitempty"`
@@ -94,6 +98,7 @@ func (j *Job) interruptSteer() {
 }
 
 type State struct {
+	Plans             []*plan           `json:"plans,omitempty"`
 	AutoArchive       archiveRule       `json:"autoArchive"`
 	SchedulingVersion int               `json:"schedulingVersion"`
 	CustomGroups      []string          `json:"customGroups,omitempty"`
@@ -103,6 +108,7 @@ type State struct {
 	Jobs              []*Job            `json:"jobs"`
 }
 type Action struct {
+	Plan        *planCommand      `json:"plan,omitempty"`
 	Version     string            `json:"version,omitempty"`  // queue order for a move, job content for edit/cancel
 	Position    *int              `json:"position,omitempty"` // zero-based final index
 	AutoArchive *archiveRule      `json:"autoArchive,omitempty"`
@@ -127,6 +133,7 @@ type control struct {
 	reply    chan error
 }
 type run struct {
+	analysisCancel   context.CancelFunc
 	desktop          *desktop
 	job              *Job
 	path, thread     string
@@ -292,6 +299,7 @@ func conflict(p *Project, a, b *Chat) bool {
 
 // A blocked exclusive task is a barrier for later conflicting tasks.
 func (s *Store) schedule() {
+	defer s.pruneAnalyses()
 	if s.ctx.Err() != nil {
 		return
 	}
@@ -359,6 +367,11 @@ func (s *Store) work(r *run) {
 	defer s.workers.Done()
 	ctx, cancel := context.WithTimeout(s.ctx, 2*time.Hour)
 	defer cancel()
+	if r.job.Analysis != "" {
+		s.Lock()
+		r.analysisCancel = cancel
+		s.Unlock()
+	}
 	e := s.execute(ctx, s, r)
 	s.Lock()
 	defer s.Unlock()
@@ -423,6 +436,7 @@ func (s *Store) work(r *run) {
 	}
 	close(r.done)
 	delete(s.active, j.Chat)
+	s.finishAnalysis(j)
 	s.commit()
 	s.schedule()
 }
@@ -451,6 +465,12 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 	i := slices.IndexFunc(s.Jobs, func(j *Job) bool { return j.ID == a.Job && j.Chat == a.Chat })
 	var id string
 	switch a.Op {
+	case "plan":
+		var e error
+		id, e = s.planAction(p, a.Plan)
+		if e != nil {
+			return "", e
+		}
 	case "new":
 		if p != nil && (p.ReadOnly || p.Hidden || p.linked() && (s.desktop == nil || s.syncIssue != "")) {
 			return "", errors.New("桌面项目不可用")
@@ -502,7 +522,7 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 			return "", err
 		}
 	default:
-		if c == nil || c.Hidden || c.archiving {
+		if c == nil || c.Hidden || c.archiving || c.Analysis {
 			return "", invalid
 		}
 		switch a.Op {

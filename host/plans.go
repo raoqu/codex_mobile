@@ -1,0 +1,272 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+)
+
+// The catalog carries counts and a version only. Full proposal and design
+// text is fetched for a single visible plan, never streamed per token.
+type planSummary struct {
+	ID       string `json:"id"`
+	Project  string `json:"project"`
+	Title    string `json:"title"`
+	Version  int    `json:"version"`
+	Created  int64  `json:"created"`
+	Status   string `json:"status"`
+	Pending  int    `json:"pending"`
+	Accepted int    `json:"accepted"`
+}
+type plan struct {
+	planSummary
+	Focus    string     `json:"focus"`
+	Limit    int        `json:"limit"`
+	Features []*feature `json:"features"`
+	Error    string     `json:"error,omitempty"`
+	Task     string     `json:"task,omitempty"`
+}
+type proposal struct {
+	Title        string `json:"title"`
+	Category     string `json:"category"`
+	Problem      string `json:"problem"`
+	Evidence     string `json:"evidence"`
+	Value        string `json:"value"`
+	Effort       string `json:"effort"`
+	Dependencies string `json:"dependencies"`
+	Criteria     string `json:"criteria"`
+}
+type feature struct {
+	proposal
+	ID       string `json:"id"`
+	Decision string `json:"decision"`
+	Note     string `json:"note,omitempty"`
+}
+type planCommand struct {
+	Kind    string   `json:"kind"`
+	ID      string   `json:"id"`
+	Version int      `json:"version"`
+	Limit   int      `json:"limit"`
+	Text    string   `json:"text"`
+	IDs     []string `json:"ids"`
+}
+
+func (s *Store) plan(id string) *plan {
+	for _, p := range s.Plans {
+		if p.ID == id {
+			return p
+		}
+	}
+	return nil
+}
+func (p *plan) feature(id string) *feature {
+	for _, f := range p.Features {
+		if f.ID == id {
+			return f
+		}
+	}
+	return nil
+}
+func (p *plan) update() {
+	p.Version++
+	p.Pending, p.Accepted = 0, 0
+	for _, f := range p.Features {
+		switch f.Decision {
+		case "review":
+			p.Pending++
+		case "accepted":
+			p.Accepted++
+		}
+	}
+}
+func (s *Store) getPlan(w http.ResponseWriter, r *http.Request) {
+	s.Lock()
+	p := s.plan(r.URL.Query().Get("id"))
+	if p != nil {
+		if project := s.project(p.Project); project == nil || project.Hidden {
+			p = nil
+		}
+	}
+	b, _ := json.Marshal(p)
+	s.Unlock()
+	if p == nil {
+		http.Error(w, "计划不存在或项目不可用", 404)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write(b)
+}
+func (s *Store) planAction(project *Project, a *planCommand) (string, error) {
+	if a == nil || project == nil || project.ReadOnly || project.Hidden || project.linked() && (s.desktop == nil || s.syncIssue != "") || len(a.Text) > 8192 || len(a.ID) > 80 || a.ID == "" {
+		return "", invalid
+	}
+	a.Text = strings.TrimSpace(a.Text)
+	p := s.plan(a.ID)
+	if a.Kind == "scan" {
+		if a.Limit < 1 || a.Limit > 10 {
+			return "", invalid
+		}
+		if p != nil {
+			if p.Project == project.ID && a.Text == p.Focus && p.Limit == a.Limit {
+				return p.ID, nil
+			}
+			return "", invalid
+		}
+		p = &plan{planSummary: planSummary{ID: a.ID, Project: project.ID, Title: "项目体检", Created: time.Now().Unix()}, Focus: a.Text, Limit: a.Limit, Features: []*feature{}}
+		s.Plans = append(s.Plans, p)
+		s.analyze(p, "scan", "", p.scanPrompt())
+	} else {
+		if p == nil || p.Project != project.ID || p.Version != a.Version {
+			return "", errors.New("计划已更新，请核对最新内容")
+		}
+		if p.Task != "" {
+			if a.Kind != "stop" {
+				return "", errors.New("请等待当前步骤完成")
+			}
+			for _, j := range s.Jobs {
+				if j.ID == p.Task && j.Plan == p.ID && j.Analysis != "" {
+					if j.Status == "queued" {
+						j.Status = "canceled"
+						s.finishAnalysis(j)
+						return p.ID, nil
+					}
+					if r := s.active[j.Chat]; r != nil && r.analysisCancel != nil {
+						r.analysisCancel()
+						return p.ID, nil
+					}
+				}
+			}
+			return "", invalid
+		}
+		switch a.Kind {
+		case "retryScan":
+			if p.Status != "failed" || len(p.Features) > 0 {
+				return "", invalid
+			}
+			s.analyze(p, "scan", "", p.scanPrompt())
+		case "accepted", "later", "rejected", "review", "note":
+			if len(a.IDs) == 0 || len(a.IDs) > 10 {
+				return "", invalid
+			}
+			for _, id := range a.IDs {
+				if p.feature(id) == nil {
+					return "", invalid
+				}
+			}
+			for _, id := range a.IDs {
+				f := p.feature(id)
+				if a.Kind == "note" || a.Kind == "rejected" {
+					f.Note = a.Text
+				}
+				if a.Kind != "note" {
+					f.Decision = a.Kind
+				}
+			}
+		default:
+			return "", invalid
+		}
+	}
+	p.update()
+	return p.ID, nil
+}
+func (p *plan) scanPrompt() string {
+	b, _ := json.Marshal(object{"关注范围": p.Focus, "数量上限": p.Limit})
+	return "只读审查当前项目的文档、核心实现、测试与用户路径。禁止修改、提交或部署。按用户价值、影响范围、成本综合降序给出功能、缺陷、技术债提案。每项注明实际文件和代码依据、痛点、收益、影响范围与成本、依赖（无则写无）、可测试的验收标准。不重复已有功能，证据不足可以少于上限或返回空数组。每个字段简洁、使用中文。要求：" + string(b)
+}
+func stringFields(keys ...string) object {
+	props := object{}
+	for _, key := range keys {
+		props[key] = object{"type": "string"}
+	}
+	return object{"type": "object", "properties": props, "required": keys, "additionalProperties": false}
+}
+func analysisSchema(stage string) object {
+	item := stringFields("title", "category", "problem", "evidence", "value", "effort", "dependencies", "criteria")
+	item["properties"].(object)["category"] = object{"type": "string", "enum": []string{"功能", "缺陷", "技术债"}}
+	return object{"type": "object", "properties": object{"proposals": object{"type": "array", "items": item}}, "required": []string{"proposals"}, "additionalProperties": false}
+}
+func validFields(max int, fields ...string) bool {
+	for _, v := range fields {
+		if strings.TrimSpace(v) == "" || len(v) > max {
+			return false
+		}
+	}
+	return true
+}
+func (p *plan) parseProposals(text string) error {
+	var out struct{ Proposals []proposal }
+	err := errors.New("体检结果格式不正确或超过数量上限，未导入提案")
+	if len(text) > 128<<10 || json.Unmarshal([]byte(text), &out) != nil || out.Proposals == nil || len(out.Proposals) > p.Limit {
+		return err
+	}
+	features := []*feature{}
+	titles := map[string]bool{}
+	for _, v := range out.Proposals {
+		v.Title = strings.TrimSpace(v.Title)
+		if titles[v.Title] || !validFields(240, v.Title) || !slices.Contains([]string{"功能", "缺陷", "技术债"}, v.Category) || !validFields(4096, v.Problem, v.Evidence, v.Value, v.Effort, v.Dependencies, v.Criteria) {
+			return err
+		}
+		titles[v.Title] = true
+		features = append(features, &feature{proposal: v, ID: uid(), Decision: "review"})
+	}
+	p.Features = features
+	p.Status = "review"
+	return nil
+}
+
+// Analyses use the same queue, folder checks and conflict rules as ordinary
+// jobs. Their ephemeral threads never become writable mobile conversations.
+func (s *Store) analyze(p *plan, stage, featureID, prompt string) {
+	c := &Chat{ID: uid(), Project: p.Project, Title: p.Title, Mode: "serial", Analysis: true}
+	j := &Job{ID: uid(), Chat: c.ID, Prompt: prompt, Created: time.Now().Unix(), Status: "queued", Plan: p.ID, Analysis: stage, Feature: featureID}
+	s.Chats = append(s.Chats, c)
+	s.Jobs = append(s.Jobs, j)
+	p.Task, p.Status, p.Error = j.ID, stage, ""
+}
+
+func (s *Store) finishAnalysis(j *Job) {
+	if j.Analysis == "" || j.waiting() || j.Status == "running" {
+		return
+	}
+	p := s.plan(j.Plan)
+	if p == nil || p.Task != j.ID {
+		return
+	}
+	p.Task = ""
+	var err error
+	if j.Status != "completed" {
+		err = errors.New("分析已中断，未自动重发")
+		if j.Error != "" {
+			err = errors.New(j.Error)
+		}
+	} else {
+		err = p.parseProposals(j.Summary)
+	}
+	if err != nil {
+		p.Status = "failed"
+		p.Error = shortText(err.Error(), 512)
+	}
+	p.update()
+}
+
+// Drop the transient trace once the structured result has been persisted.
+// Do so outside queue iteration, including on restart or project removal.
+func (s *Store) pruneAnalyses() {
+	retired := map[string]bool{}
+	s.Jobs = slices.DeleteFunc(s.Jobs, func(j *Job) bool {
+		if j.Analysis == "" || j.waiting() || j.Status == "running" || s.active[j.Chat] != nil {
+			return false
+		}
+		s.finishAnalysis(j)
+		retired[j.Chat] = true
+		return true
+	})
+	if len(retired) > 0 {
+		s.Chats = slices.DeleteFunc(s.Chats, func(c *Chat) bool { return retired[c.ID] && c.Analysis })
+		s.commit()
+	}
+}

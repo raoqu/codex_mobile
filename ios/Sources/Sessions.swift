@@ -21,6 +21,14 @@ struct Sessions: View {
           if noTasks && !hasCompleted { listMode }
         }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
       }
+      let pending = (client.data.plans ?? []).filter { $0.needsReview }
+      if !pending.isEmpty {
+        Section("待我处理") {
+          ForEach(pending.reversed()) { p in
+            PlanRow(plan: p, title: projects[p.project]?.name ?? p.title)
+          }
+        }
+      }
       if !lists.active.isEmpty {
         section("当前任务", count: lists.active.count, first: true) {
           ForEach(lists.active) { chat in

@@ -355,7 +355,43 @@ struct WeeklyQuota: Decodable, Equatable {
   }
 }
 
+struct PlanSummary: Decodable, Equatable, Identifiable {
+  let id, project, title, status: String
+  let version, pending, accepted: Int
+  let created: Int64
+  var subtitle: String {
+    switch status {
+    case "scan": return "正在体检"
+    case "failed": return "分析未完成"
+    default: return "\(pending) 项待评审 · \(accepted) 项已采纳"
+    }
+  }
+  var needsReview: Bool { status == "failed" || pending > 0 }
+}
+
+struct ProjectPlan: Decodable, Identifiable {
+  let id, project, status, focus: String
+  let version: Int
+  let features: [PlanFeature]
+  let error, task: String?
+}
+
+struct PlanFeature: Decodable, Identifiable {
+  let id, title, category, problem, evidence, value, effort, dependencies, criteria,
+    decision: String
+  let note: String?
+  var label: String {
+    switch decision {
+    case "accepted": return "已采纳"
+    case "rejected": return "已拒绝"
+    case "later": return "已暂缓"
+    default: return "待评审"
+    }
+  }
+}
+
 struct Snapshot: Decodable, Equatable {
+  var plans: [PlanSummary]?
   var projects: [Project] = []
   var groups: [String]?
   var chats: [Chat] = []
@@ -384,6 +420,7 @@ struct Snapshot: Decodable, Equatable {
     guard selected == previous.selected else { throw HistoryError.invalidDelta }
     if reuseIndex == true {
       guard reuse, indexVersion == previous.indexVersion else { throw HistoryError.invalidDelta }
+      plans = previous.plans
       autoArchive = previous.autoArchive
       projects = previous.projects
       groups = previous.groups

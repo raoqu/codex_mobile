@@ -12,7 +12,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.55、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.56、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.56（构建号 70）新增只读项目体检和提案待办。运行 ./deploy.sh ios 和 ./deploy.sh host 更新手机与 Mac，无需升级中继。等待所有分析及队列清空再切换主机。回滚到不认识计划的旧版前在服务外备份主机私有状态，以防旧版保存时丢弃未知字段。TestProjectPlan 和 WorkflowTests 使用合成数据。
 
 1.55（构建号 69）新增普通任务模板。只需更新 iOS，执行 ./deploy.sh ios 并检查版本。隔离模拟器可用 SIMULATOR_ID=<设备ID> ./dev.sh ui -only-testing:MobileUITests/WorkflowTests 验证模板草稿。
 

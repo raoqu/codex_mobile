@@ -1,0 +1,289 @@
+import SwiftUI
+
+struct PlanRow: View {
+  let plan: PlanSummary
+  let title: String
+  var body: some View {
+    NavigationLink(value: Destination.plan(plan.id)) {
+      HStack(spacing: 12) {
+        Image(systemName: plan.needsReview ? "checklist" : "doc.text").foregroundStyle(Color.iris)
+        VStack(alignment: .leading, spacing: 4) {
+          Text(title).font(.headline)
+          Text(plan.subtitle).font(.subheadline).foregroundStyle(.secondary)
+        }
+        Spacer()
+        Text(
+          Date(timeIntervalSince1970: TimeInterval(plan.created)),
+          format: .dateTime.month().day().hour().minute()
+        ).font(.caption).foregroundStyle(.secondary)
+      }.padding(.vertical, 4)
+    }
+  }
+}
+
+struct ProjectPlans: View {
+  let id: String
+  let open: (String) -> Void
+  @EnvironmentObject private var client: Client
+  @State private var creating = false
+  var body: some View {
+    let items = (client.data.plans ?? []).filter { $0.project == id }
+    let project = client.data.projects.first { $0.id == id }
+    List {
+      if let project {
+        Section {
+          Button("项目体检", systemImage: "sparkle.magnifyingglass") { creating = true }
+            .disabled(!client.online || project.readOnly == true || client.data.plans == nil)
+        } header: {
+          Text(project.name).textCase(nil)
+        } footer: {
+          if client.data.plans == nil {
+            Text("项目计划需要 1.56 或更高版本的主机。")
+          } else {
+            Text("只读分析项目，生成可评审的功能提案。")
+          }
+        }
+        if !items.isEmpty {
+          Section("历史计划") {
+            ForEach(items.reversed()) { plan in PlanRow(plan: plan, title: plan.title) }
+          }
+        }
+      } else {
+        Text("项目不可用")
+      }
+    }
+    .sheet(isPresented: $creating) {
+      NavigationStack {
+        PlanStart(project: id) { result in
+          creating = false
+          open(result)
+        }.toolbar {
+          ToolbarItem(placement: .cancellationAction) { Button("取消") { creating = false } }
+        }
+      }
+    }
+    .navigationTitle("项目计划").navigationBarTitleDisplayMode(.inline)
+    .refreshable { await client.refresh() }
+  }
+}
+
+struct PlanStart: View {
+  let project: String
+  let open: (String) -> Void
+  @EnvironmentObject private var client: Client
+  @State private var focus = ""
+  @State private var limit = 5
+  @State private var key = UUID().uuidString
+  @State private var busy = false
+  @State private var error: String?
+  var body: some View {
+    Form {
+      Section("分析范围") {
+        LabeledContent("项目", value: client.data.projects.first { $0.id == project }?.name ?? "不可用")
+        TextField("整个项目，也可指定模块或场景", text: $focus, axis: .vertical).lineLimit(2...5)
+        Stepper("最多 \(limit) 条提案", value: $limit, in: 1...10)
+      }
+      Section {
+        Label("只读检查文档、代码与测试", systemImage: "eye")
+        Label("按价值、影响范围和成本排序", systemImage: "list.number")
+        Label("由你选择采纳的提案", systemImage: "checklist")
+      } footer: {
+        Text("分析会使用模型额度。不会修改项目或自动启动实现。")
+      }
+      if let error { Text(error).foregroundStyle(Color.errorText) }
+      Button("开始体检") { scan() }.disabled(
+        !client.online || client.replaying || focus.utf8.count > 8192)
+    }.disabled(busy)
+      .navigationTitle("项目体检").navigationBarTitleDisplayMode(.inline)
+      .onChange(of: focus) { key = UUID().uuidString }.onChange(of: limit) {
+        key = UUID().uuidString
+      }
+  }
+  private func scan() {
+    busy = true
+    error = nil
+    Task {
+      defer { busy = false }
+      do {
+        let id = try await client.planAction(
+          "scan", project: project, id: key, text: focus, limit: limit)
+        open(id)
+      } catch { self.error = error.localizedDescription }
+    }
+  }
+}
+
+struct PlanDetail: View {
+  let id: String
+  @EnvironmentObject private var client: Client
+  @State private var detail: ProjectPlan?
+  @State private var selected = Set<String>()
+  @State private var expanded: String?
+  @State private var editing: PlanFeature?
+  @State private var note = ""
+  @State private var busy = false
+  @State private var error: String?
+  @State private var reload = 0
+  private var summary: PlanSummary? { client.data.plans?.first { $0.id == id } }
+  private var ready: Bool {
+    guard let summary, let detail, summary.version == detail.version, client.online,
+      !client.replaying, !busy,
+      let project = client.data.projects.first(where: { $0.id == summary.project })
+    else { return false }
+    return project.readOnly != true && (project.desktop != true || client.data.syncIssue == nil)
+  }
+  var body: some View {
+    List {
+      if let error {
+        Section {
+          Text(error).foregroundStyle(Color.errorText)
+          Button("重新载入") { reload += 1 }
+        }
+      }
+      if !client.online { Label("离线 · 等待主机同步", systemImage: "wifi.slash") }
+      if let plan = detail, let summary {
+        Section {
+          Text(plan.focus.isEmpty ? "整个项目" : plan.focus).font(.headline)
+          if let message = plan.error { Text(message).foregroundStyle(Color.errorText) }
+          if plan.task != nil {
+            HStack {
+              ProgressView()
+              Text(summary.subtitle)
+              Spacer()
+              Button("停止") { change("stop") }.disabled(!ready)
+            }
+          } else if plan.status == "failed" {
+            Button("重新体检") { change("retryScan") }.disabled(!ready)
+          } else if plan.features.isEmpty {
+            Text("没有新的提案").foregroundStyle(.secondary)
+          }
+        } header: {
+          Text(client.data.projects.first { $0.id == plan.project }?.name ?? summary.title)
+            .textCase(nil)
+        }
+        proposals(plan)
+      } else if error == nil {
+        if client.online && summary == nil { Text("正在同步计划，或项目已不可用") } else { ProgressView("载入计划") }
+      }
+    }
+    .navigationTitle(summary?.title ?? "项目计划").navigationBarTitleDisplayMode(.inline)
+    .task(id: "\(summary?.version ?? 0)-\(client.online)-\(reload)") { await fetch() }
+    .refreshable { await fetch() }
+    .safeAreaInset(edge: .bottom) {
+      if !selected.isEmpty {
+        Button("采纳到待办（\(selected.count)）") { change("accepted", ids: Array(selected)) }
+          .buttonStyle(.borderedProminent).controlSize(.large).disabled(!ready)
+          .frame(maxWidth: .infinity).padding(10).background(.bar)
+      }
+    }
+    .sheet(item: $editing) { item in
+      NavigationStack {
+        Form {
+          Section(item.title) {
+            TextEditor(text: $note).frame(minHeight: 130).accessibilityLabel("补充要求或拒绝原因")
+          }
+          if let error { Text(error).foregroundStyle(Color.errorText) }
+          Section {
+            Button("保存补充要求") { change("note", ids: [item.id], text: note) }
+            Button("拒绝提案", role: .destructive) { change("rejected", ids: [item.id], text: note) }
+          }.disabled(!ready || note.utf8.count > 8192)
+        }
+        .navigationTitle("评审意见").navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { editing = nil } } }
+      }
+    }
+  }
+  private func fetch() async {
+    guard client.online, let summary else { return }
+    do {
+      let next = try await client.fetchPlan(id)
+      try Task.checkCancellation()
+      guard next.project == summary.project, next.version >= summary.version,
+        next.version >= (detail?.version ?? 0)
+      else { return }
+      detail = next
+      selected.formIntersection(next.features.filter { $0.decision == "review" }.map(\.id))
+      error = nil
+    } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+  }
+  private func change(_ kind: String, ids: [String] = [], text: String = "") {
+    guard let detail, ready else { return }
+    busy = true
+    error = nil
+    Task {
+      defer { busy = false }
+      do {
+        try await client.planAction(
+          kind, project: detail.project, id: id, version: detail.version, ids: ids, text: text)
+        editing = nil
+        selected.subtract(ids)
+        await fetch()
+      } catch { self.error = error.localizedDescription }
+    }
+  }
+
+  @ViewBuilder private func proposals(_ plan: ProjectPlan) -> some View {
+    ForEach(["review", "accepted", "later", "rejected"], id: \.self) { state in
+      let items = plan.features.filter { $0.decision == state }
+      if let first = items.first {
+        Section("\(state=="accepted" ? "待办" : first.label)（\(items.count)）") {
+          ForEach(items) { item in
+            VStack(alignment: .leading, spacing: 10) {
+              HStack(alignment: .top, spacing: 8) {
+                if state == "review" {
+                  Button {
+                    if !selected.insert(item.id).inserted { selected.remove(item.id) }
+                  } label: {
+                    Image(
+                      systemName: selected.contains(item.id) ? "checkmark.circle.fill" : "circle"
+                    )
+                    .font(.title2).frame(width: 44, height: 44)
+                  }.accessibilityLabel("选择" + item.title).disabled(!ready)
+                }
+                Button {
+                  expanded = expanded == item.id ? nil : item.id
+                } label: {
+                  VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                      Text(item.title).font(.headline)
+                      Spacer()
+                      Image(systemName: expanded == item.id ? "chevron.up" : "chevron.down").font(
+                        .caption)
+                    }
+                    Text(item.value).font(.subheadline).foregroundStyle(.secondary)
+                    Text(item.category + " · " + item.effort).font(.caption).foregroundStyle(
+                      Color.iris)
+                  }.frame(minHeight: 44).contentShape(Rectangle())
+                }.foregroundStyle(.primary)
+              }
+              if expanded == item.id { evidence(item) }
+            }.buttonStyle(.borderless).padding(.vertical, 4)
+          }
+        }
+      }
+    }
+  }
+  private func evidence(_ item: PlanFeature) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      field("使用场景", item.problem)
+      field("代码依据", item.evidence)
+      field("依赖", item.dependencies)
+      field("验收条件", item.criteria)
+      if let note = item.note { field("评审意见", note) }
+      HStack(spacing: 18) {
+        if item.decision != "accepted" { Button("采纳") { change("accepted", ids: [item.id]) } }
+        if item.decision != "later" { Button("暂缓") { change("later", ids: [item.id]) } }
+        Button("补充或拒绝") {
+          note = item.note ?? ""
+          editing = item
+        }
+      }.disabled(!ready).frame(minHeight: 44)
+    }
+  }
+  private func field(_ label: String, _ text: String) -> some View {
+    VStack(alignment: .leading, spacing: 3) {
+      Text(label).foregroundStyle(.secondary).font(.caption)
+      Text(text).font(.subheadline).textSelection(.enabled)
+    }
+  }
+}

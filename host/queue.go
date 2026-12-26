@@ -18,7 +18,7 @@ func (s *Store) queue() ([]*Job, string) {
 	digest := sha256.New()
 	enc := json.NewEncoder(digest)
 	for _, j := range s.Jobs {
-		if !j.waiting() {
+		if !j.waiting() || j.Analysis != "" {
 			continue
 		}
 		c := s.chat(j.Chat)

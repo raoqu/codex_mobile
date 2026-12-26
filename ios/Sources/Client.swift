@@ -805,9 +805,43 @@ final class Client: ObservableObject {
       autoArchive: ["enabled": enabled, "keep": keep])
   }
 
+  @discardableResult
+  func planAction(
+    _ kind: String, project: String, id: String, version: Int = 0,
+    ids: [String] = [], text: String = "", limit: Int = 5
+  ) async throws -> String {
+    guard !replaying, data.plans != nil else { throw Failure("请等待主机同步计划") }
+    let result = try await post(
+      ["op": "plan", "project": project], files: [],
+      plan: [
+        "kind": kind, "id": id, "version": version, "ids": ids, "text": text, "limit": limit,
+      ])
+    guard let resultID = result["id"], resultID == id else { throw Failure("计划编号不匹配") }
+    return resultID
+  }
+
+  func fetchPlan(_ id: String) async throws -> ProjectPlan {
+    guard online, let endpoint, let pair, let session,
+      let base = endpoint.hasPrefix("wss://") ? tunnel?.local : endpoint,
+      var parts = URLComponents(string: base + "/v1/plan")
+    else { throw Failure("主机未连接") }
+    parts.queryItems = [URLQueryItem(name: "id", value: id)]
+    guard let url = parts.url else { throw Failure("地址无效") }
+    var request = URLRequest(url: url, timeoutInterval: 22)
+    request.setValue("Bearer " + pair.token, forHTTPHeaderField: "Authorization")
+    let (bytes, response) = try await session.data(for: request)
+    guard session === self.session else { throw CancellationError() }
+    guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+      throw Failure(String(decoding: bytes, as: UTF8.self))
+    }
+    let detail = try JSONDecoder().decode(ProjectPlan.self, from: bytes)
+    guard detail.id == id else { throw Failure("计划编号不匹配") }
+    return detail
+  }
+
   private func post(
     _ fields: [String: String], files: [DraftFile], answers: [String: String]? = nil,
-    autoArchive: [String: Any]? = nil, position: Int? = nil
+    autoArchive: [String: Any]? = nil, position: Int? = nil, plan: [String: Any]? = nil
   ) async throws -> [String: String] {
     // Never retry a POST on a second path. The first may already have arrived.
     guard online, let endpoint, let pair, let session,
@@ -824,6 +858,7 @@ final class Client: ObservableObject {
       r.setValue("application/json", forHTTPHeaderField: "Content-Type")
       var payload: [String: Any] = fields
       payload["answers"] = answers
+      payload["plan"] = plan
       payload["autoArchive"] = autoArchive
       payload["position"] = position
       r.httpBody = try JSONSerialization.data(withJSONObject: payload)

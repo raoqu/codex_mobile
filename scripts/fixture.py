@@ -118,7 +118,10 @@ for line in sys.stdin:
             record_thread(branch_title or params["input"][0]["text"])
         emit(id=m["id"], result=dict(turn=dict(id="round")))
         event("turn/started", turn=dict(id="round"))
-        if ephemeral:
+        if ephemeral and "proposals" in params.get("outputSchema",{}).get("properties",{}):
+            assert "sandboxPolicy" not in params
+            finish(json.dumps({"proposals":[dict(title=t,category="功能",problem="清单过长", evidence="Example.swift",value="节省时间",effort="小", dependencies="无",criteria="列表可见") for t in ["样例分组","样例排序"]]}))
+        elif ephemeral:
             time.sleep(5)
             finish('{"title":"Phone title"}')
         elif params["input"][0].get("text") in ("Pin desktop project", "Unpin desktop project"):
