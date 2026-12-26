@@ -168,6 +168,7 @@ final class Client: ObservableObject {
   private var discovering = Set<String>()
   private var resolvingShares = Set<String>()
   @Published private(set) var shareProjectID: String?
+  @Published private(set) var shareTemplates = [ShareTemplate]()
   // Missing preference follows recent projects. An empty value disables sharing.
   @Published private(set) var sharePreference: String?
   private let sharing: Bool
@@ -188,7 +189,7 @@ final class Client: ObservableObject {
     return try await withShareConnection {
       guard let project = data.projects.first(where: { $0.id == target.project.id }),
         project.readOnly != true, try ShareDestination.readAll().contains(target)
-      else { throw Failure("分享设置已更改或项目不可用，请在「设置」中确认默认项目后重新分享。") }
+      else { throw Failure("分享设置已更改或项目不可用，请在「设置」中确认分享目标后重新分享。") }
       if project.desktop == true, let issue = data.syncIssue { throw Failure(issue) }
       let result = try await create(project: project.id, prompt: prompt, id: id, files: files)
       guard result.queued else { throw Failure("主机未确认任务，请在应用中检查会话。") }
@@ -208,6 +209,36 @@ final class Client: ObservableObject {
     return try await action()
   }
 
+  func templateCatalog(for host: Pair) async throws -> Snapshot {
+    guard !sharing, hosts.contains(host) else { throw Failure("主机已更改，请重新选择。") }
+    if host == pair && online { return data }
+    let probe = Client(sharing: host)
+    let catalog = try await probe.withShareConnection { probe.data }
+    try Task.checkCancellation()
+    guard hosts.contains(host) else { throw Failure("主机已更改，请重新选择。") }
+    let preference = UserDefaults.standard.string(
+      forKey: ShareDestination.preference(for: host.pin))
+    try publishShareProject(preference: preference, for: host, from: catalog)
+    return catalog
+  }
+
+  private func updateShareMenu(_ edit: (inout ShareMenu) -> Void) throws {
+    let previous = try ShareMenu.read()
+    var menu = previous
+    edit(&menu)
+    if menu != previous { try menu.save() }
+    if shareTemplates != menu.templates { shareTemplates = menu.templates }
+  }
+
+  func saveShareTemplates(_ templates: [ShareTemplate]) throws {
+    guard !sharing, try Vault.read() == hosts else { throw Failure("主机列表已更改，请重新打开应用。") }
+    try updateShareMenu { menu in
+      menu.templates = templates
+      if online, let pair { menu.refreshTemplates(for: pair.pin, from: data) }
+      menu.sync(hosts)
+    }
+  }
+
   func chooseShareProject(_ project: Project?, automatic: Bool = false) throws {
     guard !sharing, let pair else { throw Failure("请先连接主机") }
     let preference = automatic ? nil : (project?.id ?? "")
@@ -222,7 +253,10 @@ final class Client: ObservableObject {
     let recentKey = ShareDestination.recent(for: host.pin)
     let recent = UserDefaults.standard.string(forKey: recentKey)
     let project = catalog.shareProject(preference: preference, recent: recent)
-    try ShareDestination.sync(hosts, updating: host.pin, project: project)
+    try updateShareMenu { menu in
+      if preference != "" { menu.refreshTemplates(for: host.pin, from: catalog) }
+      menu.sync(hosts, updating: host.pin, project: project, enabled: preference != "")
+    }
     if preference == nil, recent == nil, let project {
       // Keep the initial choice stable across catalog reordering and reconnects.
       UserDefaults.standard.set(project.id, forKey: recentKey)
@@ -233,7 +267,7 @@ final class Client: ObservableObject {
   // Upgrades and bulk pairing can leave inactive hosts without a cached
   // destination. Read just the first catalog frame, without switching the app.
   private func discoverShareProjects() {
-    guard hosts.count > 1, let targets = try? ShareDestination.readAll() else { return }
+    guard hosts.count > 1, let targets = try? ShareMenu.read().defaults else { return }
     let known = Set(targets.map(\.id))
     for host in hosts.dropFirst() where !known.contains(host.pin) {
       let key = ShareDestination.preference(for: host.pin)
@@ -246,7 +280,7 @@ final class Client: ObservableObject {
         guard let catalog = try? await probe.withShareConnection({ probe.data }),
           foreground,
           hosts.dropFirst().contains(where: { $0.pin == host.pin && $0.token == host.token }),
-          let current = try? ShareDestination.readAll(),
+          let current = try? ShareMenu.read().defaults,
           !current.contains(where: { $0.id == host.pin })
         else { return }
         let preference = UserDefaults.standard.string(forKey: key)
@@ -278,6 +312,7 @@ final class Client: ObservableObject {
     do {
       let saved = try Vault.read()
       hosts = saved
+      shareTemplates = try ShareMenu.read().templates
       pruneFiles()
       #if targetEnvironment(simulator)
         // Simulator deployments replace their isolated fixture list.
@@ -364,7 +399,7 @@ final class Client: ObservableObject {
     // Never overwrite a vault that could not be read at launch.
     guard try Vault.read() == hosts else { throw Failure("主机列表有变化，请重新打开应用") }
     let changed = list.first != pair
-    try ShareDestination.sync(list)
+    try updateShareMenu { $0.sync(list) }
     try Vault.replace(list)
     for host in hosts where !list.contains(where: { $0.pin == host.pin }) {
       UserDefaults.standard.removeObject(forKey: host.groupFilterKey)
@@ -399,7 +434,7 @@ final class Client: ObservableObject {
       guard try Vault.read() == hosts else { return }
       try Vault.replace(updated)
       hosts = updated
-      try ShareDestination.sync(updated)
+      try updateShareMenu { $0.sync(updated) }
     } catch {
       alert = error.localizedDescription
     }

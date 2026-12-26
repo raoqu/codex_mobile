@@ -781,6 +781,132 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testHostShareTemplates() throws {
+    #if !targetEnvironment(simulator)
+      throw XCTSkip("仅在模拟器使用分享样例")
+    #endif
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["--share-fixtures"]
+    app.launch()
+    let share = app.buttons["混合样例"].firstMatch
+    let templates = app.buttons["提示模板"].firstMatch
+    let name = app.descendants(matching: .any)["template-name"].firstMatch
+    let prompt = app.descendants(matching: .any)["template-prompt"].firstMatch
+    let save = app.buttons["保存"].firstMatch
+    let local = app.buttons["Review"].firstMatch
+    let remote = app.buttons["Moments"].firstMatch
+
+    func openTemplates() {
+      XCTAssertTrue(share.wait(for: \.isHittable, toEqual: true, timeout: 12))
+      app.buttons["设置"].tap()
+      XCTAssertTrue(templates.wait(for: \.isHittable, toEqual: true, timeout: 6))
+      templates.tap()
+    }
+    func add(_ title: String, _ text: String, notebook: Bool) {
+      let add = app.buttons["添加模板"].firstMatch
+      XCTAssertTrue(add.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      add.tap()
+      XCTAssertTrue(name.waitForExistence(timeout: 5))
+      XCTAssertFalse(save.isEnabled)
+      if notebook {
+        app.buttons["template-host"].firstMatch.tap()
+        app.buttons["Notebook"].firstMatch.tap()
+      }
+      let project = app.buttons["template-project"].firstMatch
+      XCTAssertTrue(project.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+      project.tap()
+      let target = app.buttons[notebook ? "Extra1" : "Desktop example"].firstMatch
+      XCTAssertTrue(target.wait(for: \.isHittable, toEqual: true, timeout: 8))
+      target.tap()
+      XCTAssertTrue(name.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      name.tap()
+      name.typeText(title)
+      XCTAssertFalse(save.isEnabled)
+      prompt.tap()
+      prompt.typeText(text)
+      capture("template-editor")
+      save.tap()
+      XCTAssertTrue(app.buttons[title].firstMatch.waitForExistence(timeout: 5))
+    }
+    openTemplates()
+    add("Review", "Review this", notebook: false)
+    add("Moments", "draft", notebook: true)
+    remote.tap()
+    XCTAssertTrue(prompt.waitForExistence(timeout: 6))
+    XCTAssertEqual(prompt.value as? String, "draft")
+    prompt.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.12)).doubleTap()
+    prompt.typeText("Notebook template")
+    XCTAssertEqual(prompt.value as? String, "Notebook template")
+    save.tap()
+    XCTAssertTrue(remote.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    XCTAssertGreaterThan(remote.frame.midY, local.frame.midY)
+    let start = remote.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+    let end = start.withOffset(CGVector(dx: 0, dy: local.frame.midY - remote.frame.midY - 6))
+    start.press(forDuration: 0.8, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+    XCTAssertLessThan(remote.frame.midY, local.frame.midY)
+    capture("templates-reordered")
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(share.wait(for: \.isHittable, toEqual: true, timeout: 12))
+    share.tap()
+    selectShareExtension(app)
+    XCTAssertTrue(remote.wait(for: \.isHittable, toEqual: true, timeout: 60))
+    XCTAssertLessThan(remote.frame.midY, local.frame.midY)
+    XCTAssertEqual(remote.value as? String, "Notebook · Extra1")
+    XCTAssertEqual(local.value as? String, "Studio · Desktop example")
+    let defaults = app.buttons.matching(NSPredicate(format: "label == '创建会话'"))
+    XCTAssertEqual(defaults.count, 2)
+    XCTAssertEqual(defaults.element(boundBy: 1).value as? String, "Notebook · sample")
+    capture("template-menu")
+    remote.tap()
+    let editor = app.descendants(matching: .any)["share-composer"].firstMatch
+    XCTAssertTrue(editor.waitForExistence(timeout: 8))
+    XCTAssertEqual(editor.value as? String, "Notebook template")
+    XCTAssertEqual(app.buttons.matching(identifier: "remove-attachment").count, 2)
+    XCTAssertTrue(app.staticTexts["Extra1"].firstMatch.exists)
+    capture("template-draft")
+    app.buttons["share-send"].firstMatch.tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 12))
+    let settings = app.buttons["连接设置"]
+    XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    XCTAssertTrue(app.buttons["new-chat-mac-p"].exists)
+    settings.tap()
+    app.buttons["连接 Notebook"].tap()
+    let created = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Notebook template'"))
+      .firstMatch
+    XCTAssertTrue(created.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    created.tap()
+    XCTAssertTrue(
+      app.staticTexts["Notebook received both files"].firstMatch.waitForExistence(timeout: 12))
+    archiveExample(app)
+    // Reading the new conversation made Extra1 the most recent project.
+    // Restore the first project for other tests using this fixture host.
+    app.buttons["新建会话"].firstMatch.tap()
+    XCTAssertTrue(app.staticTexts["sample"].firstMatch.waitForExistence(timeout: 6))
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    settings.tap()
+    app.buttons["连接 Studio"].tap()
+    openTemplates()
+    for row in [remote, local] {
+      XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 6))
+      row.swipeLeft(velocity: .fast)
+      if row.exists,
+        let delete = app.buttons.allElementsBoundByIndex.first(where: {
+          ["删除", "Delete"].contains($0.label)
+        })
+      {
+        delete.tap()
+      }
+      XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+    }
+    app.buttons["完成"].firstMatch.tap()
+    XCTAssertTrue(templates.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertEqual(templates.value as? String, "0 个")
+  }
+
+  @MainActor
   func testHostSharing() throws {
     #if !targetEnvironment(simulator)
       throw XCTSkip("仅在模拟器使用分享样例")

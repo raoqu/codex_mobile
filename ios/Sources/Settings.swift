@@ -7,6 +7,7 @@ struct WorkspaceSettings: View {
   @EnvironmentObject private var client: Client
   @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
   @State private var choosing = false
+  @State private var managingTemplates = false
   @State private var managingArchives = false
   let order: GroupOrder
   let showHosts: () -> Void
@@ -38,6 +39,9 @@ struct WorkspaceSettings: View {
       }.listRowBackground(Color.paper)
       Section {
         row("默认项目", icon: "folder", value: selection) { choosing = true }
+        row("提示模板", icon: "text.quote", value: "\(client.shareTemplates.count) 个") {
+          managingTemplates = true
+        }
         DisclosureGroup {
           VStack(alignment: .leading, spacing: 10) {
             Text(
@@ -56,7 +60,7 @@ struct WorkspaceSettings: View {
         if client.sharePreference == "" {
           Text("当前主机已关闭分享。选择默认项目即可重新开启。")
         } else if let current {
-          Text("当前主机的分享项目为「\(current.name)」。分享时，点目标主机对应的「创建会话」。快捷指令使用当前主机。")
+          Text("当前主机默认使用「\(current.name)」。分享时可选择模板或「创建会话」。快捷指令使用当前主机的默认项目。")
         } else {
           Text("请连接主机并选择可写项目。")
         }
@@ -79,6 +83,9 @@ struct WorkspaceSettings: View {
     .refreshable { await client.refresh() }
     .sheet(isPresented: $choosing) {
       ShareProjectPicker(order: order).preferredColorScheme(appearance.scheme)
+    }
+    .sheet(isPresented: $managingTemplates) {
+      ShareTemplateSettings().preferredColorScheme(appearance.scheme)
     }
     .sheet(isPresented: $managingArchives) {
       if let rule = client.data.autoArchive {
@@ -177,21 +184,25 @@ private struct WeeklyQuotaHeader: View {
 private struct ShareProjectPicker: View {
   @EnvironmentObject private var client: Client
   @Environment(\.dismiss) private var dismiss
-  @State private var filter = ""
   @State private var error: String?
   let order: GroupOrder
 
   var body: some View {
     let projects = client.data.projects.filter { $0.readOnly != true }
     NavigationStack {
-      Group {
-        if projects.count > 10 {
-          choices(query: filter.trimmingCharacters(in: .whitespacesAndNewlines))
-            .searchable(
-              text: $filter, placement: .navigationBarDrawer(displayMode: .always),
-              prompt: "搜索项目或分组")
-        } else {
-          choices(query: "")
+      ShareProjectList(
+        order: order, count: projects.count, selected: client.sharePreference,
+        online: client.online, syncIssue: client.data.syncIssue, choose: { choose($0) }
+      ) {
+        Section {
+          shareProjectOption(
+            automaticTitle, icon: "clock.arrow.circlepath", selected: client.sharePreference == nil
+          ) {
+            choose(nil, automatic: true)
+          }.accessibilityIdentifier("share-automatic").disabled(!client.online)
+          shareProjectOption("关闭分享", icon: "nosign", selected: client.sharePreference == "") {
+            choose(nil)
+          }
         }
       }
       .navigationTitle("默认项目").navigationBarTitleDisplayMode(.inline)
@@ -210,6 +221,37 @@ private struct ShareProjectPicker: View {
     .presentationDragIndicator(.visible)
   }
 
+  private func choose(_ project: Project?, automatic: Bool = false) {
+    do {
+      try client.chooseShareProject(project, automatic: automatic)
+      dismiss()
+    } catch {
+      self.error = error.localizedDescription
+    }
+  }
+}
+
+struct ShareProjectList<Options: View>: View {
+  let order: GroupOrder
+  let count: Int
+  let selected: String?
+  let online: Bool
+  let syncIssue: String?
+  let choose: (Project) -> Void
+  @ViewBuilder let options: Options
+  @State private var filter = ""
+
+  var body: some View {
+    if count > 10 {
+      choices(query: filter.trimmingCharacters(in: .whitespacesAndNewlines))
+        .searchable(
+          text: $filter, placement: .navigationBarDrawer(displayMode: .always),
+          prompt: "搜索项目或分组")
+    } else {
+      choices(query: "")
+    }
+  }
+
   private func choices(query: String) -> some View {
     var groups = [String: [Project]]()
     for name in order.visible {
@@ -220,18 +262,7 @@ private struct ShareProjectPicker: View {
       if !matches.isEmpty { groups[name] = matches }
     }
     return List {
-      if query.isEmpty {
-        Section {
-          option(
-            automaticTitle, icon: "clock.arrow.circlepath", selected: client.sharePreference == nil
-          ) {
-            choose(nil, automatic: true)
-          }.accessibilityIdentifier("share-automatic").disabled(!client.online)
-          option("关闭分享", icon: "nosign", selected: client.sharePreference == "") {
-            choose(nil)
-          }
-        }
-      }
+      if query.isEmpty { options }
       if groups.isEmpty {
         Text(query.isEmpty ? "暂无可用项目" : "未找到匹配的项目").foregroundStyle(.secondary)
       }
@@ -239,36 +270,27 @@ private struct ShareProjectPicker: View {
         if let members = groups[group] {
           Section(group) {
             ForEach(members) { project in
-              option(project.name, icon: "folder", selected: project.id == client.sharePreference) {
+              shareProjectOption(project.name, icon: "folder", selected: project.id == selected) {
                 choose(project)
               }
               .accessibilityIdentifier("share-project-" + project.id)
-              .disabled(!client.online || (project.desktop == true && client.data.syncIssue != nil))
+              .disabled(!online || (project.desktop == true && syncIssue != nil))
             }
           }
         }
       }
     }
   }
+}
 
-  private func option(_ title: String, icon: String, selected: Bool, action: @escaping () -> Void)
-    -> some View
-  {
-    Button(action: action) {
-      HStack {
-        Label(title, systemImage: icon).foregroundStyle(.primary)
-        Spacer()
-        if selected { Image(systemName: "checkmark").fontWeight(.semibold) }
-      }.contentShape(Rectangle())
-    }.accessibilityLabel(title).accessibilityAddTraits(selected ? .isSelected : [])
-  }
-
-  private func choose(_ project: Project?, automatic: Bool = false) {
-    do {
-      try client.chooseShareProject(project, automatic: automatic)
-      dismiss()
-    } catch {
-      self.error = error.localizedDescription
-    }
-  }
+private func shareProjectOption(
+  _ title: String, icon: String, selected: Bool, action: @escaping () -> Void
+) -> some View {
+  Button(action: action) {
+    HStack {
+      Label(title, systemImage: icon).foregroundStyle(.primary)
+      Spacer()
+      if selected { Image(systemName: "checkmark").fontWeight(.semibold) }
+    }.contentShape(Rectangle())
+  }.accessibilityLabel(title).accessibilityAddTraits(selected ? .isSelected : [])
 }

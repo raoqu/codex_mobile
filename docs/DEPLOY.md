@@ -11,7 +11,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.47.3、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.48、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.48（iOS 构建号 59，Mac 保持 1.47.3 构建号 58）在「设置」→「接收分享」增加「提示模板」。用 `./deploy.sh ios` 同步升级主应用和分享扩展，保留配对与默认项目，无需更新主机或中继。模板只保存在当前设备。旧版客户端不识别含模板的分享设置，如需回滚到旧版，先另存提示词并删除模板，恢复旧版分享目标格式。
+
+模拟器 testHostShareTemplates 用两台隔离主机检查新增、编辑、拖拽排序、重启后菜单顺序、跨主机选择非默认项目、照片与文件一同发送和删除。testHostSharing、testShareLink、testDefaultProject 和 testShortcutDraft 检查原有多主机、链接、默认项目和快捷指令流程。
 
 1.47.3（Mac 构建号 58，iOS 保持 1.47.1 构建号 56）将旧中继发布目标移至仓库外，新增分发检查、朋友安装包与无历史源码包。无需更新远程中继。开发机执行 `./dev.sh check`，提交后执行 `./build.sh` 与 `./deploy.sh`。
 

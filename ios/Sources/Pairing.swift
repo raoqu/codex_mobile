@@ -101,7 +101,11 @@ struct Pairing: View {
           Button("移除", role: .destructive) { update { try client.forget(host) } }
           Button("取消", role: .cancel) {}
         } message: { host in
-          Text("从这台设备移除「\(host.label)」的配对？主机上的任务和历史会保留。")
+          if client.shareTemplates.contains(where: { $0.pin == host.pin }) {
+            Text("从这台设备移除「\(host.label)」的配对和相关提示模板？主机上的任务和历史会保留。")
+          } else {
+            Text("从这台设备移除「\(host.label)」的配对？主机上的任务和历史会保留。")
+          }
         }
         .sheet(isPresented: $scanning) {
           NavigationStack {

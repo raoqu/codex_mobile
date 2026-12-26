@@ -154,7 +154,9 @@ private struct ShareEntry: View {
 
   var body: some View {
     NavigationStack {
-      if !content.links.isEmpty, destinations.count == 1, let target = destinations.first {
+      if !content.links.isEmpty, destinations.count == 1, let target = destinations.first,
+        target.template == nil
+      {
         ShareDraft(target, content: content, finish: finish)
       } else {
         preview
@@ -238,10 +240,11 @@ private struct ShareEntry: View {
           ShareDraft(destination, content: content, finish: finish)
         } label: {
           HStack(spacing: 14) {
-            Image(systemName: "square.and.pencil").font(.title2.weight(.medium))
+            Image(systemName: destination.template == nil ? "square.and.pencil" : "text.quote")
+              .font(.title2.weight(.medium))
               .foregroundStyle(Color.iris).frame(width: 28)
             VStack(alignment: .leading, spacing: 4) {
-              Text("创建会话").font(.body.weight(.medium))
+              Text(destination.title).font(.body.weight(.medium))
               Text(destination.label)
                 .font(.footnote).foregroundStyle(.secondary).lineLimit(2)
             }
@@ -251,7 +254,7 @@ private struct ShareEntry: View {
           }
           .padding(.horizontal, 18).padding(.vertical, 14)
           .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel("创建会话")
+        }.buttonStyle(.plain).accessibilityLabel(destination.title)
           .accessibilityValue(destination.label)
         Divider().padding(.leading, 60)
       }

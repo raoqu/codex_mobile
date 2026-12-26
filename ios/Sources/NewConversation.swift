@@ -37,7 +37,8 @@ struct NewConversation: View {
     self.didCreate = didCreate
     original = files
     _files = State(initialValue: files)
-    _draft = State(initialValue: share?.links.map { $0.absoluteString + " " }.joined() ?? "")
+    let links = share?.links.map { $0.absoluteString + " " }.joined() ?? ""
+    _draft = State(initialValue: links + (share?.destination.template?.prompt ?? ""))
   }
 
   private var canSend: Bool {
