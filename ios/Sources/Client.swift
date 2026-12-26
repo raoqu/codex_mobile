@@ -714,7 +714,12 @@ final class Client: ObservableObject {
     _ op: String, job: Job, version: String, text: String = "", position: Int? = nil
   ) async throws {
     let changed = Failure("排队任务已变化，请核对最新列表后重试。")
-    guard managingQueue, online, !replaying, let before = data.queueVersion,
+    let before = data.queueVersion
+    // A conversation has per-job versions, but no global queue order token.
+    let editingHere =
+      !managingQueue && op == "editQueued" && position == nil
+      && !job.chat.isEmpty && data.selected == job.chat
+    guard online, !replaying, editingHere || (managingQueue && before != nil),
       (position == nil ? data.versions?[job.id] : before) == version
     else { throw changed }
     _ = try await post(

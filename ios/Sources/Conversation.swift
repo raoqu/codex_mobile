@@ -19,6 +19,7 @@ struct Conversation: View {
   @State private var queue = false
   @State private var steering: String?
   @State private var queueMove: QueueMove?
+  @State private var queueEdit: QueueEdit?
   @State private var sortJobID: String?
   @State private var queueError: String?
   @State private var confirm = false
@@ -182,6 +183,7 @@ struct Conversation: View {
       NavigationStack {
         queueList
           .navigationTitle("任务队列").navigationBarTitleDisplayMode(.inline)
+          .sheet(item: $queueEdit) { edit in QueueEditor(edit: edit) }
           .alert(
             "队列操作未完成",
             isPresented: Binding(get: { queueError != nil }, set: { if !$0 { queueError = nil } })
@@ -203,6 +205,7 @@ struct Conversation: View {
   var queueList: some View {
     let rows = queueMove?.result ?? waiting
     let sortable = canSortQueue
+    let versions = client.data.versions
     return List {
       ForEach(rows) { job in
         let pending = job.status == "steering" || steering == job.id
@@ -236,6 +239,11 @@ struct Conversation: View {
                 }
               }
             }.tint(.red).accessibilityHint("取消这条排队任务")
+            if !job.compact, !unavailable, let version = versions?[job.id] {
+              Button("修改", systemImage: "pencil") {
+                queueEdit = QueueEdit(job: job, version: version, title: chat.title)
+              }.tint(Color(red: 0, green: 0.47, blue: 0.46))
+            }
             if sortable {
               Button("排序", systemImage: "arrow.up.arrow.down") {
                 sortJobID = job.id

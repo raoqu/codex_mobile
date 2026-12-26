@@ -167,13 +167,13 @@ private struct QueueRow: View {
   }
 }
 
-private struct QueueEdit: Identifiable {
+struct QueueEdit: Identifiable {
   let job: Job
   let version, title: String
   var id: String { job.id }
 }
 
-private struct QueueEditor: View {
+struct QueueEditor: View {
   let edit: QueueEdit
   @EnvironmentObject private var client: Client
   @Environment(\.dismiss) private var dismiss
@@ -205,8 +205,13 @@ private struct QueueEditor: View {
             Text("任务已变化或已离开队列。可复制修改的内容后返回。").foregroundStyle(Color.warningText)
           } else if !client.online {
             Text("正在重新连接主机，恢复后可保存。").foregroundStyle(Color.warningText)
+          } else if client.replaying {
+            Text("正在同步队列，完成后可保存。").foregroundStyle(Color.warningText)
           } else if let issue {
             Text(issue).foregroundStyle(Color.errorText)
+            if client.data.queueVersion == nil {
+              Text("修改排队任务需要 1.53 或更新版本的 Mac 主机。").font(.footnote).foregroundStyle(.secondary)
+            }
           }
         }
       }
@@ -228,7 +233,8 @@ private struct QueueEditor: View {
               } catch { issue = error.localizedDescription }
             }
           }.disabled(
-            saving || !client.online || changed || trimmed.isEmpty || trimmed == edit.job.prompt)
+            saving || !client.online || client.replaying || changed || trimmed.isEmpty
+              || trimmed == edit.job.prompt)
         }
       }
       .onAppear { focused = true }

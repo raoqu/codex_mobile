@@ -1265,17 +1265,40 @@ final class Flow: XCTestCase {
     XCTAssertTrue(queue.waitForExistence(timeout: 5))
     queue.tap()
     swipeQueueRow(app, "Priority")
+    let modify = app.collectionViews.buttons["修改"]
+    XCTAssertTrue(modify.isHittable)
+    capture("conversation-queue-actions")
+    modify.tap()
+    let editor = app.textViews["任务内容"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    XCTAssertEqual(editor.value as? String, "Priority")
+    XCTAssertFalse(app.buttons["保存"].isEnabled)
+    editor.typeText(" later")
+    app.buttons["取消"].tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+
+    swipeQueueRow(app, "Priority")
+    modify.tap()
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    XCTAssertEqual(editor.value as? String, "Priority")
+    editor.typeText(" now")
+    app.buttons["保存"].tap()
+    let updated = app.cells.staticTexts["Priority now"]
+    XCTAssertTrue(updated.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.cells.staticTexts["Priority"].exists)
+    XCTAssertLessThan(app.cells.staticTexts["Next"].frame.midY, updated.frame.midY)
+    swipeQueueRow(app, "Priority now")
     let steer = app.collectionViews.buttons["引导"]
     XCTAssertTrue(steer.isHittable)
     XCTAssertTrue(app.buttons["排序"].isHittable)
     capture("queued-steering")
     steer.tap()
-    XCTAssertTrue(app.staticTexts["Priority"].waitForNonExistence(timeout: 5))
+    XCTAssertTrue(updated.waitForNonExistence(timeout: 5))
     XCTAssertTrue(app.staticTexts["Next"].exists)
     deleteQueueRow(app, "Next")
     XCTAssertTrue(app.staticTexts["队列已清空"].waitForExistence(timeout: 5))
     dismissQueue(app)
-    XCTAssertTrue(app.staticTexts["引导 · Priority"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["引导 · Priority now"].waitForExistence(timeout: 5))
     input.tap()
     input.typeText("Finish queue test")
     app.buttons["引导"].tap()
@@ -1283,8 +1306,9 @@ final class Flow: XCTestCase {
     XCTAssertTrue(app.buttons["全过程"].waitForExistence(timeout: 5))
     app.buttons["全过程"].firstMatch.tap()
     XCTAssertTrue(app.buttons["仅总结"].waitForExistence(timeout: 4))
-    XCTAssertEqual(app.staticTexts.matching(identifier: "引导 · Priority").count, 1)
-    XCTAssertFalse(app.staticTexts["Priority"].exists)
+    XCTAssertEqual(app.staticTexts.matching(identifier: "引导 · Priority now").count, 1)
+    XCTAssertFalse(app.staticTexts["Priority now"].exists)
+    XCTAssertFalse(app.staticTexts["引导 · Priority"].exists)
   }
 
   @MainActor
@@ -2098,7 +2122,9 @@ final class Flow: XCTestCase {
         XCTAssertLessThanOrEqual(first.frame.minY - queueTitle.frame.maxY, 40)
         XCTAssertLessThanOrEqual(second.frame.midY - first.frame.midY, 50)
         for label in ["1", "2", "3"] { XCTAssertFalse(app.cells.staticTexts[label].exists) }
-        for label in ["排序", "删除", "上移", "引导"] { XCTAssertFalse(app.cells.buttons[label].exists) }
+        for label in ["排序", "删除", "上移", "引导", "修改"] {
+          XCTAssertFalse(app.cells.buttons[label].exists)
+        }
         capture("compact-queue")
         let start = last.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let end = start.withOffset(CGVector(dx: 0, dy: first.frame.midY - last.frame.midY - 6))

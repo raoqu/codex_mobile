@@ -12,7 +12,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.53、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.53.1、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.53.1（iOS 构建号 67）在会话内的「任务队列」增加左滑「修改」，保留排队位置和附件。用 `./deploy.sh ios` 覆盖安装。保存修改需要 1.53 或更新版本的 Mac 主机，旧主机按下节升级，无需更新中继。模拟器 testQueueAndHistory 检查取消、保存、顺序和修改后的引导记录，testQueueManager 复查跨会话管理。
 
 1.53（构建号 66）新增「会话」→「排队任务」标题右侧的管理入口，支持跨会话拖拽、左滑修改和删除。需要同步升级 iOS 和 Mac 主机，保留现有配对和中继。可先用 `./deploy.sh ios` 覆盖安装手机端。旧主机仍可从各会话管理队列。等执行中、排队和引导确认中的任务清空后，在服务外执行 `./deploy.sh host`，按下文复核固定路径、签名、提交和 TLS 健康状态。
 
