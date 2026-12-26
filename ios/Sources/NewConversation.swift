@@ -139,7 +139,7 @@ struct NewConversation: View {
       }
       ToolbarItem(placement: .principal) {
         if share != nil || !original.isEmpty {
-          Mark()
+          ShareMark()
         } else {
           HStack(spacing: 5) {
             Text("新会话").font(.headline)

@@ -2,8 +2,8 @@ import XCTest
 
 final class Flow: XCTestCase {
   @MainActor
-  private func checkReplyHeader(_ app: XCUIApplication) {
-    XCTAssertTrue(app.staticTexts["二狗子"].firstMatch.exists)
+  private func checkReplyHeader(_ app: XCUIApplication, name: String = "二狗子") {
+    XCTAssertTrue(app.staticTexts[name].firstMatch.exists)
     let time = NSPredicate(format: "label MATCHES '[0-9]{2}[.][0-9]{2} [0-9]{2}:[0-9]{2}'")
     XCTAssertTrue(app.staticTexts.matching(time).firstMatch.exists)
   }
@@ -138,6 +138,61 @@ final class Flow: XCTestCase {
     XCTAssertTrue(app.buttons["跟随系统"].wait(for: \.isSelected, toEqual: true, timeout: 5))
     capture("system-settings")
     app.buttons["关闭"].tap()
+  }
+
+  @MainActor
+  func testAssistantDisplayName() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
+    let row = app.buttons["助手显示名称"]
+    let dialog = app.alerts["助手显示名称"]
+    let field = dialog.textFields.firstMatch
+    func edit(_ current: String) {
+      XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      XCTAssertEqual(row.value as? String, current)
+      row.tap()
+      XCTAssertTrue(field.waitForExistence(timeout: 5))
+      field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+    }
+    func checkHistory(_ name: String) {
+      let chat = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Desktop conversation'"))
+        .firstMatch
+      XCTAssertTrue(chat.wait(for: \.isHittable, toEqual: true, timeout: 8))
+      chat.tap()
+      XCTAssertTrue(app.staticTexts["Earlier answer"].waitForExistence(timeout: 8))
+      checkReplyHeader(app, name: name)
+      capture("reply-header-" + name)
+      XCTAssertTrue(app.buttons["回放缓存"].firstMatch.isHittable)
+      app.navigationBars.buttons.firstMatch.tap()
+      XCTAssertTrue(chat.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
+    let name = "Luna the Coding Assistant"
+    app.buttons["设置"].tap()
+    edit("二狗子")
+    field.typeText("  " + name + "  ")
+    dialog.buttons["保存"].tap()
+    edit(name)
+    XCTAssertEqual(field.value as? String, name)
+    field.typeText("X")
+    dialog.buttons["取消"].tap()
+    XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertEqual(row.value as? String, name)
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
+    checkHistory(name)
+
+    app.buttons["设置"].tap()
+    edit(name)
+    field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: name.count) + " ")
+    dialog.buttons["保存"].tap()
+    XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertEqual(row.value as? String, "二狗子")
+    app.buttons["项目"].tap()
+    checkHistory("二狗子")
   }
 
   @MainActor

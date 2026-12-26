@@ -6,6 +6,7 @@ struct Conversation: View {
   var chat: Chat { client.data.chats.first { $0.id == initialChat.id } ?? initialChat }
   @EnvironmentObject var client: Client
   @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
+  @AppStorage(Appearance.assistantNameKey) private var assistantName = Mark.displayName
   @State private var draft = ""
   @State private var files: [DraftFile] = []
   @State private var importing = false
@@ -404,7 +405,8 @@ struct Conversation: View {
   }
   @ViewBuilder private func turn(_ job: Job, prompt: ReplyPrompt? = nil) -> some View {
     TurnView(
-      job: job, all: history, onExpand: { following = false }, replay: { replay = job },
+      job: job, assistantName: assistantName, all: history, onExpand: { following = false },
+      replay: { replay = job },
       replaced: prompt?.replacesMessage == true ? prompt?.id : nil)
     if let branch = job.branch, client.data.chats.contains(where: { $0.id == branch }) {
       Button {
@@ -612,6 +614,7 @@ struct TurnView: View {
   }()
 
   let job: Job
+  let assistantName: String
   let all: Bool
   let onExpand: () -> Void
   let replay: () -> Void
@@ -630,9 +633,19 @@ struct TurnView: View {
       }
       HStack(spacing: 8) {
         Mark(size: 24).accessibilityHidden(true)
-        Text(Mark.displayName).font(.subheadline.bold())
-        Text(Self.replyTime.string(from: Date(timeIntervalSince1970: job.created)))
+        let name = Text(assistantName).font(.subheadline.bold()).lineLimit(1)
+        let time = Text(Self.replyTime.string(from: Date(timeIntervalSince1970: job.created)))
           .font(.caption).foregroundStyle(.secondary)
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 8) {
+            name
+            time
+          }
+          VStack(alignment: .leading, spacing: 2) {
+            name
+            time
+          }
+        }
         Spacer()
         if job.items?.isEmpty == false {
           Button(action: replay) {

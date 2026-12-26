@@ -10,8 +10,43 @@ struct Mark: View {
   }
 }
 
+struct ShareMark: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  private struct Pose {
+    var tilt = 0.0
+    var lift: CGFloat = 0
+  }
+
+  var body: some View {
+    if reduceMotion {
+      Mark()
+    } else {
+      Mark().keyframeAnimator(initialValue: Pose()) { icon, pose in
+        icon.rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: 0.5, y: 0.75))
+          .offset(y: -pose.lift)
+      } keyframes: { _ in
+        KeyframeTrack(\.tilt) {
+          CubicKeyframe(-14, duration: 0.42)
+          LinearKeyframe(-14, duration: 0.24)
+          CubicKeyframe(9, duration: 0.48)
+          CubicKeyframe(0, duration: 0.42)
+          LinearKeyframe(0, duration: 2.4)
+        }
+        KeyframeTrack(\.lift) {
+          CubicKeyframe(2, duration: 0.3)
+          CubicKeyframe(0, duration: 0.36)
+          CubicKeyframe(2, duration: 0.32)
+          CubicKeyframe(0, duration: 0.4)
+        }
+      }
+    }
+  }
+}
+
 enum Appearance: String, CaseIterable {
   static let storageKey = "appearance"
+  static let assistantNameKey = "assistantDisplayName"
   case system, light, dark
 
   var scheme: ColorScheme? {

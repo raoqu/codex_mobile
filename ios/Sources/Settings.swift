@@ -6,6 +6,9 @@ private let automaticTitle = "自动选择最近项目"
 struct WorkspaceSettings: View {
   @EnvironmentObject private var client: Client
   @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
+  @AppStorage(Appearance.assistantNameKey) private var assistantName = Mark.displayName
+  @State private var editingName = false
+  @State private var nameDraft = ""
   @State private var choosing = false
   @State private var managingTemplates = false
   @State private var tasks = false
@@ -38,6 +41,10 @@ struct WorkspaceSettings: View {
         row("自动归档", icon: "archivebox", value: archiveSummary) {
           managingArchives = true
         }.disabled(client.data.autoArchive == nil)
+        row("助手显示名称", icon: "person.text.rectangle", value: assistantName) {
+          nameDraft = assistantName == Mark.displayName ? "" : assistantName
+          editingName = true
+        }.lineLimit(1)
       }.listRowBackground(Color.paper)
       Section {
         row("默认项目", icon: "folder", value: selection) { choosing = true }
@@ -83,6 +90,17 @@ struct WorkspaceSettings: View {
     }
     .scrollContentBackground(.hidden).frame(maxWidth: 720)
     .refreshable { await client.refresh() }
+    .alert("助手显示名称", isPresented: $editingName) {
+      TextField(Mark.displayName, text: $nameDraft)
+        .textInputAutocapitalization(.never).autocorrectionDisabled()
+      Button("取消", role: .cancel) {}
+      Button("保存") {
+        let name = nameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        assistantName = name.isEmpty ? Mark.displayName : name
+      }
+    } message: {
+      Text("用于本机所有会话的新旧回复。留空保存可恢复「\(Mark.displayName)」。")
+    }
     .sheet(isPresented: $choosing) {
       ShareProjectPicker(order: order).preferredColorScheme(appearance.scheme)
     }

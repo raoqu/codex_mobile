@@ -254,7 +254,7 @@ private struct ShareEntry: View {
     .background(Color(uiColor: .systemBackground))
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
-      ToolbarItem(placement: .principal) { Mark() }
+      ToolbarItem(placement: .principal) { ShareMark() }
       ToolbarItem(placement: .cancellationAction) { Button("关闭") { finish(nil) } }
     }
   }
