@@ -36,7 +36,7 @@ for target in iphoneos iphonesimulator; do
     scripts/sign.sh sim "$app"
   fi
 done
-cp docs/DEPLOY.md .env.example scripts/release.pub scripts/qr.swift "$stage/"
+cp docs/{DEPLOY,INIT}.md .env.example scripts/release.pub scripts/qr.swift "$stage/"
 echo "$revision" > "$stage/COMMIT"
 cat > "$stage/RELEASE" <<META
 Codex Mobile 1.47 ($revision)
@@ -55,14 +55,18 @@ sign_manifest() (
 # profiles, development settings, Git metadata or local pairing material.
 kit="$stage/CodexMobile"
 mkdir -p "$kit"/{dist,scripts}
-cp deploy.sh macos/Install.command "$kit/"
+cp deploy.sh macos/Install.command docs/INIT.md "$kit/"
 cp scripts/{host.req,release.pub} "$kit/scripts/"
 cp -R "$stage"/{macos-arm64,linux-amd64,linux-arm64,COMMIT,RELEASE,release.pub,qr.swift} "$kit/dist/"
 sign_manifest "$kit/dist"
 ditto -c -k --norsrc --keepParent "$kit" "$stage/CodexMobile-Mac.zip"
 rm -rf "$kit"
-openssl dgst -sha256 -sign "$private" -out "$stage/CodexMobile-Mac.zip.sig" "$stage/CodexMobile-Mac.zip"
-openssl dgst -sha256 -verify scripts/release.pub -signature "$stage/CodexMobile-Mac.zip.sig" "$stage/CodexMobile-Mac.zip"
+# Personal device builds use an independent copy of the tracked iOS project.
+git archive --format=zip --output="$stage/CodexMobile-iOS-source.zip" "$commit" ios
+for archive in "$stage"/CodexMobile-{Mac,iOS-source}.zip; do
+  openssl dgst -sha256 -sign "$private" -out "$archive.sig" "$archive"
+  openssl dgst -sha256 -verify scripts/release.pub -signature "$archive.sig" "$archive"
+done
 sign_manifest "$stage"
 if [[ -e dist ]]; then mv dist "$stage.previous"; fi
 mv "$stage" dist

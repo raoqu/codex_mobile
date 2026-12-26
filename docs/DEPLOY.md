@@ -219,7 +219,11 @@ open "$D/pair.png"
 
 ### 朋友的 Mac
 
-从可信渠道分发 `dist/CodexMobile-Mac.zip`、同名 `.sig` 和 `scripts/release.pub`。请单独核对上文固定公钥指纹。压缩包只含 Mac 主机、菜单栏、Linux 中继和安装所需的脚本、公钥与签名清单。不要发送整个 dist、.local、配对文件或安装根目录。接收方使用 Apple Silicon、macOS 14 及以上、Python 3 和 Xcode 命令行工具。先在自己的账户登录桌面 Codex 并打开一个项目。安装包使用 Apple Development 签名，未公证，需在受信任且允许该开发签名的设备上安装。iPhone 客户端另行安装，真机仍需满足开发签名和描述文件要求。
+接收方的 AI 可按 [INIT.md](INIT.md) 完成准备、安装、配置、换服和验收。指南也随 Mac 包分发。通过可信渠道提供 `dist/CodexMobile-Mac.zip`、同名 `.sig` 和 `scripts/release.pub`，单独核对上文固定公钥指纹。压缩包内含 Mac 主机、菜单栏、Linux 中继、指南和安装所需的脚本、公钥与签名清单。不要发送整个 dist、.local、配对文件或安装根目录。
+
+接收方使用 Apple Silicon、macOS 14 及以上、Python 3 和 Xcode 命令行工具。先在自己的账户登录桌面 Codex 并打开一个项目。安装包使用 Apple Development 签名，未公证，需在受信任且允许该开发签名的设备上安装。iPhone 客户端另行安装，真机仍需满足开发签名和描述文件要求。
+
+向获准查看 iOS 源码且需要个人构建的朋友另行提供 `dist/CodexMobile-iOS-source.zip` 和同名 `.sig`。构建脚本只从当前提交提取已跟踪的 `ios/`，单独签名。接收方核对签名和 ZIP 注释中的提交，在副本里用自己的 Personal Team 安装。不要用个人工程覆盖仓库或更改发布签名。
 
 ```bash
 shasum -a 256 release.pub
