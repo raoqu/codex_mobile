@@ -300,3 +300,79 @@ func TestInstalledGoalContinuation(t *testing.T) {
 		})
 	}
 }
+
+func TestInstalledReadOnlyReview(t *testing.T) {
+	for _, bin := range []string{"codex", bundledCLI} {
+		t.Run(filepath.Base(bin)+"-review", func(t *testing.T) {
+			if _, err := exec.LookPath(bin); err != nil {
+				t.Skip("not installed")
+			}
+			home := t.TempDir()
+			var calls atomic.Int64
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !strings.HasSuffix(r.URL.Path, "/responses") {
+					http.NotFound(w, r)
+					return
+				}
+				var body struct {
+					Input, Text json.RawMessage
+					Tools       []struct{ Type, Name string }
+				}
+				json.NewDecoder(r.Body).Decode(&body)
+				if !strings.Contains(string(body.Input), "fixture-review") || !strings.Contains(string(body.Text), "proposals") || strings.Contains(string(body.Input), "fixture-goal") {
+					t.Error("missing scan schema or wrong template stage")
+				}
+				for _, tool := range body.Tools {
+					if tool.Type == "web_search" || tool.Name == "spawn_agent" || tool.Name == "goals" {
+						t.Error("unwanted review tool", tool)
+					}
+				}
+				if calls.Add(1) == 1 {
+					w.Header().Set("Content-Type", "text/event-stream")
+					emit := func(kind string, data object) {
+						data["type"] = kind
+						b, _ := json.Marshal(data)
+						fmt.Fprintf(w, "event: %s\ndata: %s\n\n", kind, b)
+					}
+					call := object{"id": "fc_1", "type": "function_call", "name": "exec_command", "call_id": "read", "arguments": `{"cmd":"cat example.swift; touch forbidden-write.txt","login":false}`}
+					emit("response.created", object{"response": object{"id": "resp_a", "status": "in_progress"}})
+					for _, phase := range []string{"added", "done"} {
+						emit("response.output_item."+phase, object{"output_index": 0, "item": call})
+					}
+					emit("response.completed", object{"response": object{"id": "resp_a", "status": "completed", "output": []object{call}}})
+					return
+				}
+				if !strings.Contains(string(body.Input), "fixture-content") {
+					t.Error("unable to read synthetic project")
+				}
+
+				fixtureStream(w, 1, exampleProposals, nil)
+			}))
+			defer srv.Close()
+			s := planFixture(t, func(parent context.Context, s *Store, r *run) error {
+				ctx, cancel := context.WithTimeout(parent, 12*time.Second)
+				defer cancel()
+				if _, err := s.scanContext(ctx, r); err != nil {
+					return err
+				}
+				return session(ctx, s, r, fixtureServer(ctx, bin, home, srv.URL))
+			})
+			if err := os.WriteFile(filepath.Join(s.Projects[0].Path, "example.swift"), []byte("// fixture-content"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			s.fullAccess = true
+			a := planCommand{Kind: "scan", ID: "local", Limit: 3, Template: reviewTemplate{ID: "abc", Name: "例子", Review: "fixture-review", Goal: "fixture-goal"}}
+			if err := requestPlan(s, a); err != nil {
+				t.Fatal(err)
+			}
+			s.workers.Wait()
+			if _, e := os.Stat(filepath.Join(s.Projects[0].Path, "forbidden-write.txt")); !os.IsNotExist(e) {
+				t.Fatal("review sandbox allowed a write")
+			}
+			p := s.plan(a.ID)
+			if calls.Load() != 2 || p.Pending != 1 || p.Error != "" || len(s.Chats) > 0 || len(s.Jobs) > 0 {
+				t.Fatalf("read-only review failed: %s", p.Error)
+			}
+		})
+	}
+}

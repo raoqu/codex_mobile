@@ -13,10 +13,10 @@ import (
 
 // Use the last successfully scanned revision for this scope. Later actions on
 // a plan (including a failed implementation) do not change its scan baseline.
-func (s *Store) baseline(project, focus string) string {
+func (s *Store) baseline(project, focus, review string) string {
 	for i := len(s.Plans) - 1; i >= 0; i-- {
 		p := s.Plans[i]
-		if p.Project == project && p.Focus == focus && p.Head != "" && p.Status != "scan" && p.Status != "failed" {
+		if p.Project == project && p.Focus == focus && p.Template.Review == review && p.Head != "" && p.Status != "scan" && p.Status != "failed" {
 			return p.Head
 		}
 	}

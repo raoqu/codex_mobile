@@ -42,7 +42,7 @@ func (p *plan) designPrompt(f *feature, stage string) string {
 			titles[other.ID] = other.Title
 		}
 	}
-	data := object{"提案": f.proposal, "用户补充": f.Note, "讨论": f.Discussion, "同计划其他提案ID与标题": titles}
+	data := object{"设计补充要求": p.Template.Design, "提案": f.proposal, "用户补充": f.Note, "讨论": f.Discussion, "同计划其他提案ID与标题": titles}
 	if len(f.Designs) > 0 {
 		data["上版设计"] = f.Designs[len(f.Designs)-1]
 	}

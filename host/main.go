@@ -155,6 +155,7 @@ func (c *ChatView) completion() *Completion {
 }
 
 type Snapshot struct {
+	Reviews      *[]reviewSchedule `json:"reviews,omitempty"`
 	Plans        *[]planSummary    `json:"plans,omitempty"`
 	QueueVersion string            `json:"queueVersion,omitempty"`
 	AutoArchive  *archiveStatus    `json:"autoArchive,omitempty"`
@@ -239,12 +240,19 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 	for _, p := range s.Plans {
 		if archiveProjects[p.Project] != nil {
 			summary := p.planSummary
-			summary.PlanningVersion = 5
-			summary.ScanFocus = fmt.Sprintf("%x", sha256.Sum256([]byte(p.Focus)))
+			summary.PlanningVersion = 6
+			summary.ScanFocus = fmt.Sprintf("%x", sha256.Sum256([]byte(p.scope())))
 			plans = append(plans, summary)
 		}
 	}
 	v.Plans = &plans
+	reviews := []reviewSchedule{}
+	for _, r := range s.Reviews {
+		if archiveProjects[r.Project] != nil {
+			reviews = append(reviews, r)
+		}
+	}
+	v.Reviews = &reviews
 	m := map[string]*ChatView{}
 	for _, c := range s.Chats {
 		if c.Hidden || c.Analysis {
@@ -359,11 +367,12 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 	}
 	client.selectJobs(&v)
 	if client.delta {
-		catalog, _ := json.Marshal([]any{v.Projects, v.Chats, v.Groups, v.AutoArchive, v.Plans})
+		catalog, _ := json.Marshal([]any{v.Projects, v.Chats, v.Groups, v.AutoArchive, v.Plans, v.Reviews})
 		digest := sha256.Sum256(catalog)
 		if digest == client.index {
 			v.Reuse = true
 			v.Plans = nil
+			v.Reviews = nil
 			v.AutoArchive = nil
 			v.Groups = nil
 			v.Projects = []Project{}

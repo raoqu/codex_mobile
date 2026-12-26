@@ -31,10 +31,15 @@ func revisionAt(ctx context.Context, path string) string {
 	}
 	return strings.TrimSpace(string(out))
 }
-func goalObjective(f *feature) string {
+func (p *plan) goalObjective(f *feature) string {
 	d := f.Designs[len(f.Designs)-1]
 	d.Screens = nil
-	data, _ := json.Marshal(object{"功能": f.Title, "设计": d, "补充要求": f.Note})
+	payload := object{"功能": f.Title, "设计": d, "补充要求": f.Note}
+	// Preserve the objective of pre-template goals on resume.
+	if p.Template.Goal != "" {
+		payload["执行补充要求"] = p.Template.Goal
+	}
+	data, _ := json.Marshal(payload)
 	return "逐项计划中的单个已批准目标。仅实现下列功能，按设计验收。遵循项目 AGENTS.md 和部署约定，验证、仅提交相关文件、构建、签名、部署和核验。不可伪造结果。如需更新正在承载任务的主机，完成构建后停在待外部发布，禁止停止自身服务。失败、受阻或无法核实发布时明确说明并停止，禁止自动执行其他功能。最终一行给出单行 JSON 回执（commit 用完整 Git HEAD，checks 写实际检查结果，build 写产物和签名，deployment 写实际目标版本与健康结果，verified 仅在实际部署核验通过时为 true）。格式：{\"commit\":\"...\",\"checks\":\"...\",\"build\":\"...\",\"deployment\":\"...\",\"verified\":true}。已批设计：" + string(data)
 }
 
@@ -76,7 +81,7 @@ func (s *Store) executePlan(p *plan, a *planCommand) error {
 			return err
 		}
 		for _, id := range a.IDs {
-			if len(goalObjective(p.feature(id))) > 30000 {
+			if len(p.goalObjective(p.feature(id))) > 30000 {
 				return errors.New("设计过长，请精简后再执行")
 			}
 		}
@@ -175,7 +180,7 @@ func (s *Store) advance(p *plan) {
 	s.queueGoal(p, f, c, false)
 }
 func (s *Store) queueGoal(p *plan, f *feature, c *Chat, resume bool) {
-	j := &Job{ID: uid(), Chat: c.ID, Plan: p.ID, Feature: f.ID, Goal: true, ResumeGoal: resume, Prompt: goalObjective(f), Created: time.Now().Unix(), Status: "queued"}
+	j := &Job{ID: uid(), Chat: c.ID, Plan: p.ID, Feature: f.ID, Goal: true, ResumeGoal: resume, Prompt: p.goalObjective(f), Created: time.Now().Unix(), Status: "queued"}
 	s.Jobs = append(s.Jobs, j)
 	p.Current, p.Status, p.Error = f.ID, "executing", ""
 	f.Chat, f.Job, f.GoalState = c.ID, j.ID, "queued"

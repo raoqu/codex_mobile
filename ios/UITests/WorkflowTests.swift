@@ -43,6 +43,48 @@ final class WorkflowTests: XCTestCase {
   }
 
   @MainActor
+  func testScheduledReview() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    let menu = app.buttons["codex-mobile 项目菜单"]
+    XCTAssertTrue(menu.waitForExistence(timeout: 10))
+    menu.tap()
+    app.buttons["项目计划"].tap()
+    app.buttons["定期体检"].tap()
+    app.buttons["管理多阶段模板"].tap()
+    app.buttons["新建多阶段模板"].tap()
+    let name = "Review" + String(UUID().uuidString.prefix(6))
+    let title = app.textFields["模板名称"]
+    title.tap()
+    title.typeText(name)
+    let prompt = app.textFields["例如优先检查离线操作和数据一致性"]
+    prompt.tap()
+    prompt.typeText("fixture")
+    app.buttons["保存"].tap()
+    app.navigationBars["多阶段模板"].buttons.firstMatch.tap()
+    app.buttons["chooseReviewTemplate"].tap()
+    app.buttons[name].tap()
+    let start = app.buttons["开启定期体检"]
+    if !start.exists { app.swipeUp() }
+    XCTAssertTrue(start.waitForExistence(timeout: 5))
+    if !start.isHittable { app.swipeUp() }
+    start.tap()
+    let next = app.staticTexts["下次体检"].firstMatch
+    XCTAssertTrue(next.waitForExistence(timeout: 6))
+    app.buttons["定期体检"].tap()
+    let template = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+    XCTAssertTrue(template.waitForExistence(timeout: 6))
+    let stop = app.buttons["关闭定期体检"]
+    if !stop.exists { app.swipeDown() }
+    XCTAssertTrue(stop.waitForExistence(timeout: 6))
+    if !stop.isHittable { app.swipeUp() }
+    stop.tap()
+    XCTAssertTrue(app.buttons["定期体检"].waitForExistence(timeout: 5))
+    XCTAssertTrue(next.waitForNonExistence(timeout: 6))
+  }
+
+  @MainActor
   func testTemplateDraft() {
     continueAfterFailure = false
     let app = XCUIApplication()

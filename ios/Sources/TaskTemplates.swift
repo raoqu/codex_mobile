@@ -39,6 +39,9 @@ struct TaskTemplateList: View {
   var body: some View {
     NavigationStack {
       List {
+        if choose == nil {
+          Section { NavigationLink("多阶段模板") { ReviewTemplates() } }
+        }
         if let project, let openPlan {
           Section("项目计划") {
             NavigationLink {

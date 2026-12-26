@@ -12,7 +12,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.59、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.60、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.60（构建号 74）加入多阶段模板和定期体检，修复桌面版只读体检启动参数。用 ./deploy.sh host 与 ./deploy.sh ios 升级两端。定期体检默认关闭，由 Mac 在运行时调度。回滚前关闭定期体检并在服务外备份状态。TestReviewSchedule 用模拟时间覆盖休眠、停用和历史兼容，WorkflowTests 验证手机端设置。无需升级中继。
 
 1.59（构建号 73）加入项目决策去重和增量体检。用 ./deploy.sh host 和 ./deploy.sh ios 升级。旧计划会保留，首次获取基线需要完整体检。TestIncrementalScan 使用临时 Git 仓库，TestInstalledGoalContinuation 使用隔离的本地响应服务核对原生续轮。
 

@@ -472,6 +472,7 @@ func (s *Store) watchCatalog() {
 				s.refreshDesktop()
 			}
 			s.autoArchiveOne()
+			s.tickReviews(time.Now())
 		case <-refresh:
 			s.refreshDesktop()
 		}

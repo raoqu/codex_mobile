@@ -19,7 +19,7 @@ func TestDecisionMemory(t *testing.T) {
 	p := &plan{planSummary: planSummary{Project: "P", ID: "three", Status: "scan"}}
 	s.Plans = []*plan{old, other, p}
 	h := s.remember(p)
-	if !strings.Contains(h, "拒绝原因") || !strings.Contains(h, "delivered") || strings.Contains(h, "其他项目") || s.baseline("P", "") != "old" || s.baseline("P", "ui") != "" {
+	if !strings.Contains(h, "拒绝原因") || !strings.Contains(h, "delivered") || strings.Contains(h, "其他项目") || s.baseline("P", "", "") != "old" || s.baseline("P", "ui", "") != "" {
 		t.Fatal(h)
 	}
 	for _, name := range []string{"测试-a", "暂缓", "已交付", "其他项目", "其他 项目"} {

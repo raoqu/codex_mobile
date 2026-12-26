@@ -31,11 +31,12 @@ type planSummary struct {
 	Accepted        int    `json:"accepted"`
 }
 type plan struct {
-	Current   string   `json:"current,omitempty"`
-	Sequence  []string `json:"sequence,omitempty"`
-	Pause     bool     `json:"pause,omitempty"`
-	Remaining []string `json:"remaining,omitempty"`
-	Question  string   `json:"question,omitempty"`
+	Template  reviewTemplate `json:"template,omitzero"`
+	Current   string         `json:"current,omitempty"`
+	Sequence  []string       `json:"sequence,omitempty"`
+	Pause     bool           `json:"pause,omitempty"`
+	Remaining []string       `json:"remaining,omitempty"`
+	Question  string         `json:"question,omitempty"`
 	planSummary
 	Focus    string     `json:"focus"`
 	Limit    int        `json:"limit"`
@@ -71,13 +72,16 @@ type feature struct {
 	Note     string `json:"note,omitempty"`
 }
 type planCommand struct {
-	Base    string   `json:"base,omitempty"`
-	Kind    string   `json:"kind"`
-	ID      string   `json:"id"`
-	Version int      `json:"version"`
-	Limit   int      `json:"limit"`
-	Text    string   `json:"text"`
-	IDs     []string `json:"ids"`
+	Template reviewTemplate `json:"template,omitzero"`
+	Days     int            `json:"days,omitempty"`
+	Previous string         `json:"previous,omitempty"`
+	Base     string         `json:"base,omitempty"`
+	Kind     string         `json:"kind"`
+	ID       string         `json:"id"`
+	Version  int            `json:"version"`
+	Limit    int            `json:"limit"`
+	Text     string         `json:"text"`
+	IDs      []string       `json:"ids"`
 }
 
 func (s *Store) plan(id string) *plan {
@@ -140,27 +144,40 @@ func (s *Store) getPlan(w http.ResponseWriter, r *http.Request) {
 	w.Write(b)
 }
 func (s *Store) planAction(project *Project, a *planCommand) (string, error) {
-	if a == nil || project == nil || project.ReadOnly || project.Hidden || project.linked() && (s.desktop == nil || s.syncIssue != "") || len(a.Text) > 8192 || len(a.ID) > 80 || a.ID == "" {
+	if a == nil || project == nil || project.Hidden || len(a.Text) > 8192 || !validFields(80, a.ID) {
+		return "", invalid
+	}
+	if a.Kind == "unschedule" {
+		return s.configureReview(project.ID, a)
+	}
+	if project.ReadOnly || project.linked() && (s.desktop == nil || s.syncIssue != "") {
 		return "", invalid
 	}
 	a.Text = strings.TrimSpace(a.Text)
+	if a.Kind == "schedule" {
+		return s.configureReview(project.ID, a)
+	}
 	p := s.plan(a.ID)
 	if a.Kind == "scan" {
-		if a.Limit < 1 || a.Limit > 10 {
+		if !a.Template.valid() || a.Limit < 1 || a.Limit > 10 {
 			return "", invalid
 		}
 		if p != nil {
-			if p.Project == project.ID && a.Text == p.Focus && p.Limit == a.Limit && p.Base == a.Base {
+			if p.Project == project.ID && a.Text == p.Focus && p.Limit == a.Limit && p.Base == a.Base && p.Template == a.Template {
 				return p.ID, nil
 			}
 			return "", invalid
 		}
-		if a.Base != "" && a.Base != s.baseline(project.ID, a.Text) {
+		if a.Base != "" && a.Base != s.baseline(project.ID, a.Text, a.Template.Review) {
 			return "", errors.New("增量基线已更新，请重新选择")
 		}
 		p = &plan{planSummary: planSummary{ID: a.ID, Project: project.ID, Title: "项目体检", Created: time.Now().Unix()}, Focus: a.Text, Limit: a.Limit, Features: []*feature{}}
 		if a.Base != "" {
 			p.Base, p.Title = a.Base, "增量体检"
+		}
+		p.Template = a.Template
+		if p.Template.Name != "" {
+			p.Title += " · " + p.Template.Name
 		}
 		s.Plans = append(s.Plans, p)
 		s.analyze(p, "scan", "", p.scanPrompt())
@@ -242,7 +259,7 @@ func (s *Store) planAction(project *Project, a *planCommand) (string, error) {
 	return p.ID, nil
 }
 func (p *plan) scanPrompt() string {
-	b, _ := json.Marshal(object{"关注范围": p.Focus, "数量上限": p.Limit})
+	b, _ := json.Marshal(object{"体检补充要求": p.Template.Review, "关注范围": p.Focus, "数量上限": p.Limit})
 	return "只读审查当前项目的文档、核心实现、测试与用户路径。禁止修改、提交或部署。按用户价值、影响范围、成本综合降序给出功能、缺陷、技术债提案。每项注明实际文件和代码依据、痛点、收益、影响范围与成本、依赖（无则写无）、可测试的验收标准。不重复已有功能，证据不足可以少于上限或返回空数组。每个字段简洁、使用中文。要求：" + string(b)
 }
 func stringFields(keys ...string) object {

@@ -101,6 +101,7 @@ func (j *Job) interruptSteer() {
 }
 
 type State struct {
+	Reviews           []reviewSchedule  `json:"reviews,omitempty"`
 	Plans             []*plan           `json:"plans,omitempty"`
 	AutoArchive       archiveRule       `json:"autoArchive"`
 	SchedulingVersion int               `json:"schedulingVersion"`

@@ -808,15 +808,23 @@ final class Client: ObservableObject {
   @discardableResult
   func planAction(
     _ kind: String, project: String, id: String, version: Int = 0,
-    ids: [String] = [], text: String = "", limit: Int = 5, base: String = ""
+    ids: [String] = [], text: String = "", limit: Int = 5, base: String = "",
+    template: ReviewTemplate? = nil, days: Int = 0, previous: String = ""
   ) async throws -> String {
     guard !replaying, data.plans != nil else { throw Failure("请等待主机同步计划") }
-    let result = try await post(
-      ["op": "plan", "project": project], files: [],
-      plan: [
-        "kind": kind, "id": id, "version": version, "ids": ids, "text": text, "limit": limit,
-        "base": base,
-      ])
+    var command: [String: Any] = [
+      "kind": kind, "id": id, "version": version, "ids": ids, "text": text, "limit": limit,
+      "base": base,
+    ]
+    if days > 0 || template != nil {
+      guard data.reviews != nil else { throw Failure("定期体检和多阶段模板需要 1.60 或更高版本的主机") }
+      command["days"] = days
+      command["previous"] = previous
+      if let template {
+        command["template"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(template))
+      }
+    }
+    let result = try await post(["op": "plan", "project": project], files: [], plan: command)
     guard let resultID = result["id"], resultID == id else { throw Failure("计划编号不匹配") }
     return resultID
   }

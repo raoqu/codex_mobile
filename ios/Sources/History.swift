@@ -390,7 +390,23 @@ struct PlanSummary: Decodable, Equatable, Identifiable {
   }
 }
 
+struct ReviewTemplate: Codable, Equatable, Identifiable {
+  var id = UUID().uuidString
+  var name = ""
+  var review = ""
+  var design = ""
+  var goal = ""
+}
+struct ReviewSchedule: Decodable, Equatable, Identifiable {
+  let id, project, focus: String
+  let days, limit: Int
+  let next: Int64
+  let template: ReviewTemplate?
+  var nextDate: Date { Date(timeIntervalSince1970: TimeInterval(next)) }
+}
+
 struct ProjectPlan: Decodable, Identifiable {
+  let template: ReviewTemplate?
   let id, project, status, focus: String
   let version: Int
   let features: [PlanFeature]
@@ -443,6 +459,7 @@ struct PlanFeature: Decodable, Identifiable {
 
 struct Snapshot: Decodable, Equatable {
   var plans: [PlanSummary]?
+  var reviews: [ReviewSchedule]?
   var projects: [Project] = []
   var groups: [String]?
   var chats: [Chat] = []
@@ -472,6 +489,7 @@ struct Snapshot: Decodable, Equatable {
     if reuseIndex == true {
       guard reuse, indexVersion == previous.indexVersion else { throw HistoryError.invalidDelta }
       plans = previous.plans
+      reviews = previous.reviews
       autoArchive = previous.autoArchive
       projects = previous.projects
       groups = previous.groups

@@ -30,6 +30,7 @@ struct ProjectPlans: View {
   let open: (String) -> Void
   @EnvironmentObject private var client: Client
   @State private var creating = false
+  @State private var scheduling = false
   var body: some View {
     let items = (client.data.plans ?? []).filter { $0.project == id }
     let project = client.data.projects.first { $0.id == id }
@@ -38,6 +39,16 @@ struct ProjectPlans: View {
         Section {
           Button("项目体检", systemImage: "sparkle.magnifyingglass") { creating = true }
             .disabled(!client.online || project.readOnly == true || client.data.plans == nil)
+          if let reviews = client.data.reviews {
+            let existing = reviews.first { $0.project == id }
+            Button("定期体检", systemImage: "calendar.badge.clock") { scheduling = true }
+              .disabled(!client.online || (project.readOnly == true && existing == nil))
+            if let existing {
+              LabeledContent("下次体检") {
+                Text(existing.nextDate, format: .dateTime.month().day().hour().minute())
+              }.font(.footnote).foregroundStyle(.secondary)
+            }
+          }
         } header: {
           Text(project.name).textCase(nil)
         } footer: {
@@ -54,6 +65,14 @@ struct ProjectPlans: View {
         }
       } else {
         Text("项目不可用")
+      }
+    }
+    .sheet(isPresented: $scheduling) {
+      NavigationStack {
+        PlanStart(project: id, scheduling: true) { _ in scheduling = false }
+          .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("取消") { scheduling = false } }
+          }
       }
     }
     .sheet(isPresented: $creating) {
@@ -73,28 +92,43 @@ struct ProjectPlans: View {
 
 struct PlanStart: View {
   let project: String
+  var scheduling = false
   let open: (String) -> Void
   @EnvironmentObject private var client: Client
+  @AppStorage(ReviewTemplate.key) private var templates = Data()
+  @State private var template: ReviewTemplate?
+  @State private var previous: ReviewSchedule?
+  @State private var loaded = false
+  @State private var days = 7
   @State private var focus = ""
   @State private var limit = 5
   @State private var incremental = false
+  @State private var key = UUID().uuidString
+  @State private var busy = false
+  @State private var error: String?
   private var baseline: String? {
-    let hash = SHA256.hash(data: Data(focus.trimmingCharacters(in: .whitespacesAndNewlines).utf8))
-      .map { String(format: "%02x", $0) }.joined()
+    var scope = focus.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let template, !template.review.isEmpty { scope += "\0" + template.review }
+    let hash = SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined()
     return client.data.plans?.last(where: {
       $0.project == project && $0.scanFocus == hash && $0.head != nil && $0.status != "scan"
         && $0.status != "failed"
     })?.head
   }
-  @State private var key = UUID().uuidString
-  @State private var busy = false
-  @State private var error: String?
   var body: some View {
     Form {
+      if scheduling, let previous {
+        Section("已开启") {
+          LabeledContent("下次体检") {
+            Text(previous.nextDate, format: .dateTime.month().day().hour().minute())
+          }
+          Button("关闭定期体检", role: .destructive) { submit("unschedule") }
+        }
+      }
       Section("分析范围") {
         LabeledContent("项目", value: client.data.projects.first { $0.id == project }?.name ?? "不可用")
         TextField("整个项目，也可指定模块或场景", text: $focus, axis: .vertical).lineLimit(2...5)
-        if let baseline {
+        if !scheduling, let baseline {
           Toggle("增量体检", isOn: $incremental)
           if incremental {
             Text("仅检查 " + String(baseline.prefix(8)) + " 之后的提交。没有新提交时跳过模型请求。").font(.footnote)
@@ -103,35 +137,89 @@ struct PlanStart: View {
         }
         Stepper("最多 \(limit) 条提案", value: $limit, in: 1...10)
       }
-      Section {
-        Label("只读检查文档、代码与测试", systemImage: "eye")
-        Label("按价值、影响范围和成本排序", systemImage: "list.number")
-        Label("由你选择采纳的提案", systemImage: "checklist")
-      } footer: {
-        Text("分析会使用模型额度。不会修改项目或自动启动实现。")
+      if client.data.reviews != nil { templateSection }
+      if scheduling {
+        recurrence
+      } else {
+        Section {
+          Label("只读检查文档、代码与测试", systemImage: "eye")
+          Label("按价值、影响范围和成本排序", systemImage: "list.number")
+          Label("由你选择采纳的提案", systemImage: "checklist")
+        } footer: {
+          Text("分析会使用模型额度。不会修改项目或自动启动实现。")
+        }
       }
       if let error { Text(error).foregroundStyle(Color.errorText) }
-      Button("开始体检") { scan() }.disabled(
-        !client.online || client.replaying || focus.utf8.count > 8192)
-    }.disabled(busy)
-      .navigationTitle("项目体检").navigationBarTitleDisplayMode(.inline)
+      Button(scheduling ? (previous == nil ? "开启定期体检" : "更新定期体检") : "开始体检") {
+        submit(scheduling ? "schedule" : "scan")
+      }
+      .disabled(
+        focus.utf8.count > 8192 || client.data.projects.first { $0.id == project }?.readOnly == true
+          || (incremental && baseline == nil))
+    }.disabled(busy || !client.online || client.replaying)
+      .navigationTitle(scheduling ? "定期体检" : "项目体检").navigationBarTitleDisplayMode(.inline)
+      .onAppear {
+        guard scheduling, !loaded else { return }
+        loaded = true
+        if let item = client.data.reviews?.first(where: { $0.project == project }) {
+          previous = item
+          days = item.days
+          focus = item.focus
+          limit = item.limit
+          template = item.template
+        }
+      }
+      .onChange(of: template) {
+        incremental = false
+        key = UUID().uuidString
+      }
       .onChange(of: incremental) { key = UUID().uuidString }
       .onChange(of: focus) {
         incremental = false
         key = UUID().uuidString
-      }.onChange(of: limit) {
-        key = UUID().uuidString
       }
+      .onChange(of: limit) { key = UUID().uuidString }
+      .onChange(of: days) { key = UUID().uuidString }
   }
-  private func scan() {
+  private var templateSection: some View {
+    Section {
+      Menu {
+        Button("标准流程") { template = nil }
+        ForEach(ReviewTemplate.read(templates)) { item in
+          Button(item.name) { template = item }
+        }
+      } label: {
+        LabeledContent("多阶段模板", value: template?.name ?? "标准流程")
+      }.accessibilityIdentifier("chooseReviewTemplate")
+      if let template { ReviewTemplateDetail(template: template) }
+      NavigationLink("管理多阶段模板") { ReviewTemplates() }
+    } footer: {
+      if template != nil { Text("本次使用所选模板的副本。修改模板后，请重新选择以应用更新。") }
+    }
+  }
+  private var recurrence: some View {
+    Section {
+      Picker("检查间隔", selection: $days) {
+        Text("每天").tag(1)
+        Text("每周").tag(7)
+        Text("每 30 天").tag(30)
+      }.pickerStyle(.segmented)
+    } header: {
+      Text("检查间隔")
+    } footer: {
+      Text("从保存时起按间隔运行。Mac 在线且项目空闲时只读体检，错过多次只补一次。没有基线时完整检查，之后按提交增量检查。可能消耗模型额度，结果留在项目计划中等你评审。")
+    }
+  }
+  private func submit(_ kind: String) {
     busy = true
     error = nil
     Task {
       defer { busy = false }
       do {
         let id = try await client.planAction(
-          "scan", project: project, id: key, text: focus, limit: limit,
-          base: incremental ? baseline ?? "" : "")
+          kind, project: project, id: key, text: focus, limit: limit,
+          base: incremental ? baseline ?? "" : "", template: template, days: scheduling ? days : 0,
+          previous: previous?.id ?? "")
         open(id)
       } catch { self.error = error.localizedDescription }
     }
@@ -170,6 +258,7 @@ struct PlanDetail: View {
       if let plan = detail, let summary {
         Section {
           Text(plan.focus.isEmpty ? "整个项目" : plan.focus).font(.headline)
+          if let template = plan.template { ReviewTemplateDetail(template: template) }
           if let head = summary.head {
             Text((summary.base.map { String($0.prefix(8)) + " → " } ?? "") + String(head.prefix(8)))
               .font(.footnote.monospaced()).foregroundStyle(.secondary)

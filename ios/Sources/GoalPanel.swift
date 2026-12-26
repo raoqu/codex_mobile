@@ -134,6 +134,9 @@ private struct ExecutionOrder: View {
         } footer: {
           Text("拖动排序，移除的功能保留在待办。每项使用独立会话，按顺序执行，依赖或核验未通过时停止。")
         }
+        if let goal = plan.template?.goal, !goal.isEmpty {
+          Section("模板中的执行要求") { Text(goal).font(.subheadline) }
+        }
         if version != plan.version { Text("计划已变更，请关闭后重新核对。").foregroundStyle(Color.warningText) }
       }
       .environment(\.editMode, .constant(.active))
