@@ -12,19 +12,35 @@ import (
 	"strings"
 	"time"
 
+	"codex-mobile/internal/reverse"
+
 	"github.com/coder/websocket"
 )
 
-// Only verifiers and fixed private destinations are provisioned here.
+// Routes provision either a fixed private destination or a second verifier.
 // A request cannot supply a host, port, or the credentials of a Mac.
 func tunnel(routes map[string]string) (http.Handler, error) {
 	if len(routes) == 0 {
 		return nil, errors.New("no routes")
 	}
+	clients := make(map[string]reverse.Queue)
+	hosts := make(map[string]reverse.Queue)
 	for digest, target := range routes {
 		key, err := hex.DecodeString(digest)
+		if err != nil || len(key) != sha256.Size || digest != hex.EncodeToString(key) {
+			return nil, errors.New("invalid relay verifier")
+		}
+		if host, ok := strings.CutPrefix(target, "reverse:"); ok {
+			check, err := hex.DecodeString(host)
+			if err != nil || len(check) != sha256.Size || host != hex.EncodeToString(check) || routes[host] != "" || hosts[host] != nil {
+				return nil, errors.New("invalid reverse verifier")
+			}
+			q := make(reverse.Queue)
+			clients[digest], hosts[host] = q, q
+			continue
+		}
 		addr, e := netip.ParseAddrPort(target)
-		if err != nil || len(key) != sha256.Size || e != nil || !addr.Addr().IsPrivate() || addr.Port() == 0 {
+		if e != nil || !addr.Addr().IsPrivate() || addr.Port() == 0 {
 			return nil, errors.New("invalid relay route")
 		}
 	}
@@ -37,8 +53,9 @@ func tunnel(routes map[string]string) (http.Handler, error) {
 		}
 		key, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		sum := sha256.Sum256([]byte(key))
-		target := routes[hex.EncodeToString(sum[:])]
-		if !ok || len(key) != 64 || target == "" {
+		digest := hex.EncodeToString(sum[:])
+		target := routes[digest]
+		if !ok || len(key) != 64 || (target == "" && hosts[digest] == nil) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -54,8 +71,16 @@ func tunnel(routes map[string]string) (http.Handler, error) {
 			return
 		}
 		defer ws.CloseNow()
+		if q := hosts[digest]; q != nil {
+			q.Host(r.Context(), ws)
+			return
+		}
 		c := websocket.NetConn(r.Context(), ws, websocket.MessageBinary)
 		ws.SetReadLimit(128 << 10)
+		if q := clients[digest]; q != nil {
+			q.Client(r.Context(), c)
+			return
+		}
 		pipe(c, target)
 	}), nil
 }

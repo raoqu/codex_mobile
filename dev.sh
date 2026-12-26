@@ -3,14 +3,15 @@ set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p .local
 if [[ "${1:-}" = check ]]; then
-  test -z "$(gofmt -l host server)" || { gofmt -l host server; exit 1; }
-  for f in *.sh scripts/*.sh; do bash -n "$f"; done
+  test -z "$(gofmt -l host server internal)" || { gofmt -l host server internal; exit 1; }
+  for f in *.sh scripts/*.sh server/standalone/*.sh macos/*.command; do bash -n "$f"; done
   go vet ./...
   go test -count=1 -timeout 75s -race ./...
-  xcrun swift-format lint -s ios/Sources/*.swift ios/Share/*.swift ios/UITests/*.swift scripts/*.swift
+  xcrun swift-format lint -s ios/Sources/*.swift ios/Share/*.swift ios/UITests/*.swift scripts/*.swift macos/*.swift
   cat ios/Sources/History.swift ios/Sources/GroupOrder.swift ios/Sources/ReplyPrompt.swift scripts/history-check.swift | xcrun swift -
   cat ios/Sources/ViewedFileCache.swift scripts/file-cache-check.swift | xcrun swift -
   cat ios/Sources/InlineSyntax.swift ios/Sources/MessageMarkdown.swift scripts/markdown-check.swift | xcrun swift -
+  scripts/check-menu.sh
   scripts/ios.sh Debug
   echo "Go, Codex 本地协议、TLS 中继和 iOS 模拟器构建检查通过"
   exit

@@ -11,7 +11,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.46.1、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.47、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.47 增加 Mac 菜单栏和可独立分发的出站中继。iOS 沿用 1.46.1（构建号 54）和原配对协议。已有中继不需要更新。开发机执行 `./dev.sh check`，提交后执行 `./build.sh` 和 `./deploy.sh`。新增检查使用临时身份验证二维码解码、切换与关闭线路、导出文件范围、摘要、并发反向隧道和 TLS 数据传输。
 
 1.46.1（iOS 构建号 54）将「收藏」和「取消收藏」移到项目「⋮」菜单，已收藏的项目在名称后显示小星标。用 `./deploy.sh ios` 更新客户端，保留已有收藏、配对、主机和中继。模拟器 testProjectFavorites 检查菜单操作、列表标记和重启恢复，testHostSwitch 检查主机切换，testPinnedProjectGroups 检查同一项目在两个分组中的标记同步。
 
@@ -213,7 +215,41 @@ open "$D/pair.png"
 
 二维码等同于提交任务的授权，勿公开分享。解除配对仅删除本机钥匙串条目。泄露或证书到期时停止服务，将 identity.json、pair.json、pair.png 移出并妥善保管或销毁，重新部署并为所有客户端重新配对。保留 state.json 和原有 Codex 数据。
 
-## 另一台 Mac 仅安装 Go 主机
+## Mac 菜单栏与独立中继
+
+### 朋友的 Mac
+
+从可信渠道分发 `dist/CodexMobile-Mac.zip`、同名 `.sig` 和 `scripts/release.pub`。请单独核对上文固定公钥指纹。压缩包只含 Mac 主机、菜单栏、Linux 中继和安装所需的脚本、公钥与签名清单。不要发送整个 dist、.local、配对文件或安装根目录。接收方使用 Apple Silicon、macOS 14 及以上、Python 3 和 Xcode 命令行工具。先在自己的账户登录桌面 Codex 并打开一个项目。安装包使用 Apple Development 签名，未公证，需在受信任且允许该开发签名的设备上安装。iPhone 客户端另行安装，真机仍需满足开发签名和描述文件要求。
+
+```bash
+shasum -a 256 release.pub
+openssl dgst -sha256 -verify release.pub -signature CodexMobile-Mac.zip.sig CodexMobile-Mac.zip
+```
+
+校验通过后解压，在图形桌面双击 `CodexMobile/Install.command`，或进入 CodexMobile 运行 `./deploy.sh host`。安装只使用朋友自己的用户目录和 Codex 登录。默认主机任务具有完整访问，需限制时改用 `MOBILE_SANDBOX=workspace-write ./deploy.sh host`。菜单栏终端图标打开「手机配对」→「显示配对码」，用自己的 iPhone 在同一局域网扫码。配对码具有主机访问权限，不要发给别人。关闭面板会隐藏配对码。
+
+### 用自己的公网服务器
+
+1. 准备一台支持 Docker Compose v2 的 Linux amd64 或 arm64 服务器，准备独立域名并将 DNS 指向服务器。标准方案让 Caddy 在 80、443 端口申请并提供 HTTPS。确认端口空闲。中继仅监听服务器本机 127.0.0.1:8766，不要在公网开放 8766 或 Mac 的 8765。
+2. 点击菜单栏图标，打开「服务器中继」，选择「自建服务器」，输入如 `relay.example.com` 的真实域名，点「导出服务器部署包」。不要填 IP、端口、账号或密钥。Mac 自动使用 `wss://域名/v1/tunnel`。通过可信连接把导出的 `codex-relay.tar.gz` 传到自己的服务器。
+3. 在服务器的独立目录执行下列命令。核对 verify.sh 中公钥指纹与本页一致，确认签名和两个文件校验均通过。若已有 HTTPS 代理，请按下方说明只启动 relay。
+
+```bash
+tar -xzf codex-relay.tar.gz
+cd codex-relay
+export RELAY_USER="$(id -u):$(id -g)"
+sh verify.sh && chmod 600 routes.json && docker compose up -d --build
+docker compose ps
+curl -sS -o /dev/null -w '%{http_code}\n' https://relay.example.com/v1/tunnel
+```
+
+4. 将上面域名换成实际域名，未认证探测应返回 401。回到菜单栏点「测试并保存」。通过后主机自动启用，手机在局域网重连或重新扫码，关闭手机 Wi-Fi 验证「当前通过中继连接」。Mac 需保持在线。测试失败保留原配置，可用 `docker compose logs --tail=30 caddy` 排查域名和证书。
+5. 已有反向代理时用 `docker compose up -d --build relay`，让现有 HTTPS 站点将 /v1/tunnel 代理到 127.0.0.1:8766，保留 WebSocket 升级与 Authorization，不记录认证请求头。已部署旧的私网转发服务可直接选菜单中的「已有中继」，输入完整 WSS 地址或 `https://私网IPv4:端口`，无需部署第二套服务。
+6. 每次导出绑定一台 Mac 和一个域名。改域名或更换主机身份后重新导出。停用时选择「仅直连」并保存，手机在局域网连接一次，再在独立服务器目录运行 `docker compose down`。升级和回滚见包内 README。手机与 Mac 均不需要 VPN。以上步骤不访问开发者的服务器。
+
+主机路径及签名要求不变。菜单栏用同一证书、标识 `cc.raoqu.codex-mobile.menu` 和独立的同名 LaunchAgent，在登录桌面运行 `current/CodexMobileMenu.app/Contents/MacOS/CodexMobileMenu`。可用 `launchctl print "gui/$(id -u)/cc.raoqu.codex-mobile.menu"` 核实运行状态。回滚到未包含菜单的版本会停用该 LaunchAgent。当前 Mac 主机仍由单独的 LaunchAgent 直接启动安装根目录的 host。
+
+## 通过 SSH 安装到另一台 Mac
 
 目标为已登录图形桌面的 Apple Silicon Mac。使用已核实主机密钥的 SSH 连接，以 Codex 桌面用户运行。目标机需要 Python 3、Swift 命令行工具、已登录的桌面版和至少一个可同步项目。未安装独立 Codex 命令时会使用桌面内置程序。目标机不需要 Go、Git 工作区、iOS 工程或签名私钥。请先在构建机完成检查和签名构建。以下示例将 SSH 别名为 ultra 的 Mac 加入主机列表，替换为实际的可信目标。
 
@@ -221,7 +257,7 @@ open "$D/pair.png"
 set -o pipefail
 test "$(cat dist/COMMIT)" = "$(git rev-parse HEAD)" && test -z "$(git status --porcelain)" &&
 COPYFILE_DISABLE=1 tar -cf - deploy.sh scripts/host.req scripts/release.pub \
-  dist/COMMIT dist/RELEASE dist/qr.swift dist/macos-arm64/host dist/SHA256SUMS dist/SHA256SUMS.sig |
+  dist/COMMIT dist/RELEASE dist/qr.swift dist/release.pub dist/macos-arm64 dist/linux-{amd64,arm64} dist/SHA256SUMS dist/SHA256SUMS.sig |
   ssh -o BatchMode=yes -o StrictHostKeyChecking=yes ultra 'MOBILE_HOST_NAME=ultra python3 -c "
 import subprocess, tempfile
 with tempfile.TemporaryDirectory() as stage:
@@ -247,7 +283,7 @@ ssh -o BatchMode=yes -o StrictHostKeyChecking=yes ultra 'cat "$HOME/Library/Appl
 
 项目根目录使用符号链接时，旧版主机可能把手机创建的会话误标为「仅供查看」。待该 Mac 的任务和队列清空后，用 `./deploy.sh host` 更新主机。同步完成后可在原会话继续输入，无需重新注册项目、重发任务、升级 iOS 或更新中继。`TestMobileSymlinkRoot` 使用临时目录和合成索引检查原会话排队、链接失效、目标变更和目录不匹配。
 
-部署时默认 MOBILE_DESKTOP=1，读取当前用户 CODEX_HOME，默认 ~/.codex。主机使用桌面内置程序 /Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex 来续接桌面会话。安装位置不同时，可设置 MOBILE_DESKTOP_BIN 后重新部署。未找到正确的桌面程序时历史仍可查看。点「+」进入空白会话后，直接返回不会保存。首次发送并开始执行时才写入桌面线程。桌面项目会在首轮额外发起一次临时的短标题生成请求，可能产生用量。生成前或失败时显示首条消息。手机可在桌面执行时排队，切换桌面会话后，后台进程仍可能持有写锁。确认其他任务已完成再退出占用会话的桌面应用，或在手机上选择「在分支中继续」。主机每约 2 秒同步桌面索引。下拉刷新或重新连接项目列表时会先读取索引。桌面移除项目后，手机草稿随项目隐藏，独立手动注册的目录保留。若桌面列表没有即时变化，可重新打开项目。开发环境默认关闭同步，按需运行 `MOBILE_DESKTOP=1 ./dev.sh`。UI 测试始终使用隔离项目目录和合成数据库。
+部署时默认 MOBILE_DESKTOP=1，读取当前用户 CODEX_HOME，默认 ~/.codex。主机使用桌面内置程序 /Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex 来续接桌面会话。默认程序不存在时，安装脚本还会查找 /Applications 和 ~/Applications 下的 Codex.app/Contents/Resources/codex。安装位置不同时，可设置 MOBILE_DESKTOP_BIN 后重新部署。未找到正确的桌面程序时历史仍可查看。点「+」进入空白会话后，直接返回不会保存。首次发送并开始执行时才写入桌面线程。桌面项目会在首轮额外发起一次临时的短标题生成请求，可能产生用量。生成前或失败时显示首条消息。手机可在桌面执行时排队，切换桌面会话后，后台进程仍可能持有写锁。确认其他任务已完成再退出占用会话的桌面应用，或在手机上选择「在分支中继续」。主机每约 2 秒同步桌面索引。下拉刷新或重新连接项目列表时会先读取索引。桌面移除项目后，手机草稿随项目隐藏，独立手动注册的目录保留。若桌面列表没有即时变化，可重新打开项目。开发环境默认关闭同步，按需运行 `MOBILE_DESKTOP=1 ./dev.sh`。UI 测试始终使用隔离项目目录和合成数据库。
 
 1.8 的队列引导和默认并行需要更新每台 Go 主机及 iOS。无需改动中继。升级会保留原有身份和配对。旧版项目的调度默认值会一次性迁移为并行，单会话覆盖保留。若项目需要串行，在「⋮」中选择「切换为串行」。查看手机时可下拉刷新，若报告索引不可用，检查 host.log、CODEX_HOME 位置、当前用户对三个 SQLite 文件及 WAL 的读取权限。无需将数据库复制到手机。桌面历史可能包含敏感信息，配对仅限自己的设备。需要关闭桌面同步时使用 `MOBILE_DESKTOP=0 ./deploy.sh`。要清除磁盘历史缓存，可在停止服务后移走安装目录中的 desktop-pages 子目录。切勿删除桌面 SQLite、配对身份或移动任务状态文件。
 
@@ -280,6 +316,8 @@ ls "$D/releases"
 常规升级重复验证、提交、构建和部署。主机健康检查会核实配对指纹、提交、认证与 SSE。切换或探测失败时恢复上一个版本及服务定义。首次安装失败时没有旧版。回滚不重写任务数据。手机回滚需要将之前留存的已签名 .app 通过 `xcrun devicectl device install app --device <ID> <旧版.app>` 安装。分发后也可独立运行 host，先执行 `host add 分组 名称 /绝对项目目录`，然后用 `MOBILE_LISTEN=0.0.0.0:8765 host` 启动，使用分发包里的 qr.swift 生成二维码。
 
 ## 公网中继
+
+以下是原有的私网转发部署流程。普通公网服务器请优先使用[菜单栏独立中继](#mac-菜单栏与独立中继)。显式设置 MOBILE_RELAY 使用已有转发方式，未设置时保留同一指纹的地址与主动连接选项。
 
 手机只需普通网络。服务器需要能够访问各台 Mac 的私网地址，公网域名指向该服务器，现有 Caddy 在 443 端口提供 HTTPS。脚本集成默认 CADDY_DIR=/www/server 下的 caddy、Caddyfile 和 conf/*.caddy，要求管理接口在 127.0.0.1:2019。使用支持 LoadCredential 的 systemd 和 Python 3。使用已核实密钥的 SSH 连接。以下域名和主机地址为示例。
 

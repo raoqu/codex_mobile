@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"codex-mobile/internal/reverse"
+
 	"github.com/coder/websocket"
 )
 
@@ -88,5 +90,85 @@ func TestTunnel(t *testing.T) {
 		if err != nil || resp.StatusCode != 200 || !bytes.Equal(b, payload(key)) {
 			t.Fatal("wrong host or incomplete file", resp.StatusCode, len(b), err)
 		}
+	}
+}
+
+func TestReverseRelay(t *testing.T) {
+	phone, mac := strings.Repeat("1", 64), strings.Repeat("2", 64)
+	other := strings.Repeat("3", 64)
+	hash := func(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
+	for _, invalid := range []map[string]string{
+		{hash(phone): "reverse:" + hash(phone)},
+		{hash(phone): "reverse:bad"},
+		{hash(phone): "reverse:" + hash(mac), hash(other): "reverse:" + hash(mac)},
+		{hash(phone): "reverse:" + hash(mac), hash(mac): "10.0.0.2:8765"},
+	} {
+		if _, err := tunnel(invalid); err == nil {
+			t.Fatal("allowed ambiguous role")
+		}
+	}
+	handler, err := tunnel(map[string]string{hash(phone): "reverse:" + hash(mac)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	relay := httptest.NewTLSServer(handler)
+	defer relay.Close()
+	endpoint := "ws" + relay.URL[4:] + "/v1/tunnel"
+	private := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer inner" || r.URL.Path != "/v1/stream" {
+			t.Error("lost inner request")
+		}
+		_, _ = w.Write(bytes.Repeat([]byte("data: ok\n\n"), 22000))
+	}))
+	defer private.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	headers := func(proof string) *websocket.DialOptions {
+		return &websocket.DialOptions{HTTPClient: relay.Client(), HTTPHeader: http.Header{"Authorization": {"Bearer " + proof}}}
+	}
+	if _, resp, err := websocket.Dial(ctx, endpoint, headers(other)); err == nil || resp == nil || resp.StatusCode != 401 {
+		t.Fatal("unexpected guest")
+	}
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		reverse.Run(ctx, endpoint, mac, private.Listener.Addr().String(), relay.Client(), nil)
+	}()
+	roots := x509.NewCertPool()
+	roots.AddCert(private.Certificate())
+	live := make([]*websocket.Conn, 0)
+	for range 3 {
+		ws, _, err := websocket.Dial(ctx, endpoint, headers(phone))
+		if err != nil {
+			t.Fatal(err)
+		}
+		live = append(live, ws)
+		tr := &http.Transport{
+			TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "127.0.0.1"},
+			DialContext: func(context.Context, string, string) (net.Conn, error) {
+				return websocket.NetConn(ctx, ws, websocket.MessageBinary), nil
+			},
+		}
+		defer tr.CloseIdleConnections()
+		req, _ := http.NewRequestWithContext(ctx, "GET", "https://fixture.invalid/v1/stream", nil)
+		req.Header.Set("Authorization", "Bearer inner")
+		resp, err := tr.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || len(data) != 220000 {
+			t.Fatalf("incomplete response: %v %d", err, len(data))
+		}
+	}
+	cancel()
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Mac connections did not shut down")
+	}
+	for _, ws := range live {
+		ws.CloseNow()
 	}
 }

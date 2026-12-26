@@ -7,6 +7,42 @@ label=cc.raoqu.codex-mobile.host
 domain="gui/$(id -u)"
 plist="$HOME/Library/LaunchAgents/$label.plist"
 mode="${1:-local}"
+menuLabel=cc.raoqu.codex-mobile.menu
+menuPlist="$HOME/Library/LaunchAgents/$menuLabel.plist"
+menuApp=CodexMobileMenu.app
+menuExe="$root/current/$menuApp/Contents/MacOS/CodexMobileMenu"
+verify_menu(){
+  codesign --verify --strict -R='identifier "cc.raoqu.codex-mobile.menu" and certificate leaf = H"F819C0842C0FAC385565783C2CE60FB902D8F241"' "$1"
+}
+verify_release(){
+  local source="$1" signature installed
+  codesign --verify --strict -R scripts/host.req "$source/host" || return 1
+  signature=$(codesign -dvv -r- "$source/host" 2>&1 | grep -E '^(Identifier=|TeamIdentifier=|designated => )') || return 1
+  grep -Fx 'TeamIdentifier=4KWT6HL672' <<<"$signature" >/dev/null || return 1
+  grep -Fx 'Identifier=cc.raoqu.codex-mobile.host' <<<"$signature" >/dev/null || return 1
+  grep '^designated => ' <<<"$signature" >/dev/null || return 1
+  if [[ -e "$root/host" ]]; then
+    codesign --verify --strict -R scripts/host.req "$root/host" || return 1
+    installed=$(codesign -dvv -r- "$root/host" 2>&1 | grep -E '^(Identifier=|TeamIdentifier=|designated => )') || return 1
+    [[ "$signature" = "$installed" ]] || { echo "Mac 主机签名身份或 DR 不一致" >&2; return 1; }
+  fi
+  if [[ -f "$source/service.plist" ]]; then
+    [[ "$(plutil -extract ProgramArguments.0 raw -o - "$source/service.plist")" = "$root/host" ]] || return 1
+    if [[ -f "$source/menu.plist" ]]; then
+      [[ "$(plutil -extract ProgramArguments.0 raw -o - "$source/menu.plist")" = "$menuExe" ]] || return 1
+      verify_menu "$source/$menuApp" || return 1
+    fi
+  fi
+}
+stop_menu(){
+  if ! launchctl print "$domain/$menuLabel" >/dev/null 2>&1; then return 0; fi
+  launchctl bootout "$domain/$menuLabel" || return 1
+  for _ in {1..40}; do
+    sleep 0.25
+    if ! launchctl print "$domain/$menuLabel" >/dev/null 2>&1; then return 0; fi
+  done
+  return 1
+}
 install_ios(){
   local pairing="${1:-}"
   if [[ -n "$pairing" || -n "${SIMULATOR_ID:-}" ]]; then
@@ -20,6 +56,7 @@ install_ios(){
 }
 # bootout can return while launchd is still tearing down the old service.
 stop_agent(){
+  stop_menu || return 1
   if ! launchctl print "$domain/$label" >/dev/null 2>&1; then return 0; fi
   launchctl bootout "$domain/$label" || return 1
   for _ in {1..40};do
@@ -32,7 +69,10 @@ stop_agent(){
 start_agent(){
   local result
   for _ in {1..6};do
-    if result=$(launchctl bootstrap "$domain" "$plist" 2>&1); then return 0; fi
+    if result=$(launchctl bootstrap "$domain" "$plist" 2>&1); then
+      if [[ -f "$menuPlist" ]]; then launchctl bootstrap "$domain" "$menuPlist" || return 1; fi
+      return 0
+    fi
     sleep 0.5
   done
   echo "$result" >&2
@@ -56,6 +96,7 @@ PY
 # release archives immutable and replace a verified copy at one real path.
 activate_release(){
   local source="$root/$1" staging
+  verify_release "$source" || return 1
   staging=$(mktemp "$root/.host.XXXXXX") || return 1
   if ! install -m 755 "$source/host" "$staging" ||
      ! codesign --verify --strict -R scripts/host.req "$staging" ||
@@ -66,6 +107,11 @@ activate_release(){
   fi
   ln -sfn "$1" "$root/current" || return 1
   cp "$source/service.plist" "$plist" || return 1
+  if [[ -f "$source/menu.plist" ]]; then
+    cp "$source/menu.plist" "$menuPlist" || return 1
+  else
+    rm -f "$menuPlist" || return 1
+  fi
 }
 probe_agent(){
   local address bind
@@ -73,12 +119,25 @@ probe_agent(){
   bind="${address%:*}"
   if [[ "$bind" = 0.0.0.0 ]]; then bind=127.0.0.1; fi
   MOBILE_HOME="$root" "$root/host" probe "$bind:${address##*:}" "$1" || return 1
-  launchctl print "$domain/$label" | grep 'state = running'
+  launchctl print "$domain/$label" | grep 'state = running' || return 1
+  launchctl print "$domain/$label" | grep -F "program = $root/host" || return 1
+  cmp "$root/host" "$root/current/host" || return 1
+  verify_release "$root/current" || return 1
+  if [[ -f "$menuPlist" ]]; then
+    launchctl print "$domain/$menuLabel" | grep 'state = running' || return 1
+    launchctl print "$domain/$menuLabel" | grep -F "program = $menuExe" || return 1
+  fi
 }
+if [[ "$mode" = local || "$mode" = host || "$mode" = rollback ]]; then
+  if [[ -e "$menuPlist" || -L "$menuPlist" ]] || launchctl print "$domain/$menuLabel" >/dev/null 2>&1; then
+    [[ -f "$menuPlist" && ! -L "$menuPlist" && "$(plutil -extract Label raw -o - "$menuPlist")" = "$menuLabel" &&
+       "$(plutil -extract ProgramArguments.0 raw -o - "$menuPlist")" = "$menuExe" ]] || { echo "菜单栏服务名已被占用"; exit 1; }
+  fi
+fi
 if [[ "$mode" = rollback ]]; then
   old="${2:?请指定 release ID}"
   [[ "$old" =~ ^[a-f0-9]{40}-[0-9]+$ && -f "$root/releases/$old/host" ]] || exit 2
-  codesign --verify --strict -R scripts/host.req "$root/releases/$old/host"
+  verify_release "$root/releases/$old"
   check_host_target
   stop_agent
   activate_release "releases/$old"
@@ -91,7 +150,7 @@ if [[ "$mode" = host ]]; then
   openssl dgst -sha256 -verify scripts/release.pub -signature dist/SHA256SUMS.sig dist/SHA256SUMS
   (
     cd dist
-    for item in COMMIT RELEASE macos-arm64/host qr.swift; do
+    for item in COMMIT RELEASE macos-arm64/host qr.swift release.pub linux-{amd64,arm64}/relay "macos-arm64/$menuApp/Contents/MacOS/CodexMobileMenu"; do
       grep -Fx "$(shasum -a 256 "./$item")" SHA256SUMS >/dev/null || exit 1
     done
   )
@@ -119,7 +178,8 @@ else
     exit 0
   fi
 fi
-codesign --verify --strict -R scripts/host.req dist/macos-arm64/host
+verify_release dist/macos-arm64
+verify_menu "dist/macos-arm64/$menuApp"
 [[ "$(dist/macos-arm64/host version)" = "$commit" ]] || exit 1
 if [[ ! -e "$root/.owner" ]]; then
   if [[ -e "$root" || -e "$plist" ]] || launchctl print "$domain/$label" >/dev/null 2>&1; then echo "安装目录或服务名已被占用";exit 1; fi
@@ -137,6 +197,11 @@ export MOBILE_HOST_NAME="${MOBILE_HOST_NAME:-$(scutil --get LocalHostName)}"
 if [[ "$MOBILE_LISTEN" != 0.0.0.0:* ]];then pairAddress="$bind";fi
 if ! launchctl print "$domain/$label" >/dev/null 2>&1 && lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null; then echo "端口 $port 已占用"; exit 1; fi
 bundled="/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+if [[ -z "${MOBILE_DESKTOP_BIN:-}" && ! -x "$bundled" ]]; then
+  for candidate in "/Applications/Codex.app/Contents/Resources/codex" "$HOME/Applications/Codex.app/Contents/Resources/codex"; do
+    if [[ -x "$candidate" ]]; then export MOBILE_DESKTOP_BIN="$candidate"; break; fi
+  done
+fi
 cli="${CODEX_BIN:-$(command -v codex || true)}"
 cli="${cli:-${MOBILE_DESKTOP_BIN:-$bundled}}"
 [[ -x "$cli" ]] || { echo "找不到可执行的 Codex CLI"; exit 1; }
@@ -152,11 +217,20 @@ releaseID="$commit-$(date +%s)"
 release="$root/releases/$releaseID"
 mkdir -p "$release" "$HOME/Library/LaunchAgents"
 install -m 755 dist/macos-arm64/host "$release/host"
-cp dist/{COMMIT,RELEASE,qr.swift} "$release/"
+cp dist/{COMMIT,RELEASE,qr.swift,SHA256SUMS,SHA256SUMS.sig,release.pub} "$release/"
+ditto "dist/macos-arm64/$menuApp" "$release/$menuApp"
+for arch in amd64 arm64; do
+  mkdir "$release/linux-$arch"
+  install -m 755 "dist/linux-$arch/relay" "$release/linux-$arch/relay"
+done
 codesign --verify --strict -R scripts/host.req "$release/host"
-python3 - "$root" "$label" "$release/service.plist" "$plist" <<'PY'
+python3 - "$root" "$label" "$release/service.plist" "$plist" "$menuLabel" "$menuExe" <<'PY'
 import os,plistlib,sys
-root,label,dest,installed=sys.argv[1:]
+root,label,dest,installed,menu,exe=sys.argv[1:]
+with open(os.path.join(os.path.dirname(dest),"menu.plist"),"wb") as f:
+    plistlib.dump(dict(Label=menu,ProgramArguments=[exe],RunAtLoad=True,KeepAlive=True,
+                      LimitLoadToSessionType="Aqua",ThrottleInterval=10,
+                      StandardErrorPath=root+"/menu.log"),f)
 env={"PATH":os.environ['HOST_NODE']+":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
      "CODEX_BIN":os.environ['HOST_CODEX'],"MOBILE_HOME":root,"MOBILE_LISTEN":os.environ['MOBILE_LISTEN']}
 env["MOBILE_DESKTOP"]=os.getenv("MOBILE_DESKTOP","1")
@@ -174,7 +248,8 @@ for key in ("MOBILE_INBOX","MOBILE_DESKTOP_BIN","CODEX_HOME","MOBILE_BOOTSTRAP_R
     if os.getenv(key): env[key]=os.environ[key]
 with open(dest,'wb') as f:plistlib.dump(dict(Label=label,ProgramArguments=[root+"/host"],RunAtLoad=True,KeepAlive=True,EnvironmentVariables=env,StandardErrorPath=root+"/host.log",ThrottleInterval=10),f)
 PY
-plutil -lint "$release/service.plist"
+plutil -lint "$release/service.plist" "$release/menu.plist"
+verify_release "$release"
 export MOBILE_HOME="$root"
 previous=$(readlink "$root/current" || true)
 if [[ ! -f "$root/state.json" && "$mode" = local && "${MOBILE_DESKTOP:-1}" != 1 ]]; then
@@ -191,7 +266,7 @@ restore(){
     probe_agent "$(cat "$root/current/COMMIT")"
     echo "已切回 ${previous}，旧版健康检查通过" >&2
   else
-    rm -f "$plist" "$root/current"
+    rm -f "$plist" "$menuPlist" "$root/current"
     echo "首次发布失败，无旧版可恢复" >&2
   fi
   exit 1

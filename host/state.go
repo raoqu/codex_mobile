@@ -140,6 +140,7 @@ type Store struct {
 	archiveRetries map[string]time.Time
 	folderChecks   sync.Map // project directory -> *folderCheck
 	relay          string
+	relayChanged   chan struct{}
 	fullAccess     bool // launch-time Mac policy, never accepted from the mobile API
 	started        bool
 	desktop        *desktop

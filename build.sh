@@ -10,12 +10,14 @@ stage="$(mktemp -d "$PWD/.local/build.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage"/{macos-arm64,linux-amd64,linux-arm64,iphoneos,iphonesimulator}
 [[ -f "$private" ]] || { echo "缺少发布私钥，请设置 SIGNING_KEY_FILE" >&2; exit 1; }
+private="$(realpath "$private")"
 export CGO_ENABLED=0
 for arch in amd64 arm64; do
   GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.revision=$revision" -o "$stage/linux-$arch/relay" ./server
 done
 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.revision=$revision" -o "$stage/macos-arm64/host" ./host
 scripts/sign.sh host "$stage/macos-arm64/host"
+scripts/menu.sh "$stage/macos-arm64/CodexMobileMenu.app"
 for target in iphoneos iphonesimulator; do
   scripts/ios.sh Release "$target"
   app="$stage/$target/CodexMobile.app"
@@ -37,18 +39,31 @@ done
 cp docs/DEPLOY.md .env.example scripts/release.pub scripts/qr.swift "$stage/"
 echo "$revision" > "$stage/COMMIT"
 cat > "$stage/RELEASE" <<META
-Codex Mobile 1.46.1 ($revision)
+Codex Mobile 1.47 ($revision)
 macOS arm64, iOS arm64, iOS Simulator arm64, Linux amd64/arm64
 Apple SHA1 F819C0842C0FAC385565783C2CE60FB902D8F241
 Release public key SHA256 $(shasum -a 256 scripts/release.pub | awk '{print $1}')
 META
-(
- cd "$stage"
+sign_manifest() (
+ cd "$1"
  find . -type f ! -name SHA256SUMS ! -name SHA256SUMS.sig | LC_ALL=C sort | while IFS= read -r file; do shasum -a 256 "$file"; done >SHA256SUMS
  openssl dgst -sha256 -sign "$private" -out SHA256SUMS.sig SHA256SUMS
  openssl dgst -sha256 -verify release.pub -signature SHA256SUMS.sig SHA256SUMS
  shasum -a 256 -c SHA256SUMS >/dev/null
 )
+# A separate, signed Mac-only distribution contains no iOS provisioning
+# profiles, development settings, Git metadata or local pairing material.
+kit="$stage/CodexMobile"
+mkdir -p "$kit"/{dist,scripts}
+cp deploy.sh macos/Install.command "$kit/"
+cp scripts/{host.req,release.pub} "$kit/scripts/"
+cp -R "$stage"/{macos-arm64,linux-amd64,linux-arm64,COMMIT,RELEASE,release.pub,qr.swift} "$kit/dist/"
+sign_manifest "$kit/dist"
+ditto -c -k --norsrc --keepParent "$kit" "$stage/CodexMobile-Mac.zip"
+rm -rf "$kit"
+openssl dgst -sha256 -sign "$private" -out "$stage/CodexMobile-Mac.zip.sig" "$stage/CodexMobile-Mac.zip"
+openssl dgst -sha256 -verify scripts/release.pub -signature "$stage/CodexMobile-Mac.zip.sig" "$stage/CodexMobile-Mac.zip"
+sign_manifest "$stage"
 if [[ -e dist ]]; then mv dist "$stage.previous"; fi
 mv "$stage" dist
 rm -rf "$stage.previous"

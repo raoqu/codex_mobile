@@ -9,6 +9,10 @@ case "$1" in
     codesign --verify -R scripts/host.req "$2"
     codesign -d -r- "$2"
     ;;
+ menu)
+    codesign --force --sign "$identity" --timestamp=none "$2"
+    codesign --verify --strict -R="identifier \"cc.raoqu.codex-mobile.menu\" and certificate leaf = H\"$identity\"" "$2"
+    exit 0;;
  sim)
     codesign --force --sign "$identity" --preserve-metadata=entitlements --timestamp=none "$extension"
     codesign --force --sign "$identity" --preserve-metadata=entitlements --timestamp=none "$2";;

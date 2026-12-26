@@ -39,11 +39,12 @@ type Credentials struct {
 	Token string `json:"token"`
 }
 type Pair struct {
-	Name  string `json:"name,omitempty"`
-	URL   string `json:"url"`
-	Relay string `json:"relay,omitempty"`
-	Pin   string `json:"pin"`
-	Token string `json:"token"`
+	Name    string `json:"name,omitempty"`
+	URL     string `json:"url"`
+	Relay   string `json:"relay,omitempty"`
+	Reverse bool   `json:"reverse,omitempty"`
+	Pin     string `json:"pin"`
+	Token   string `json:"token"`
 }
 
 func validRelay(addr string) bool {
@@ -66,12 +67,8 @@ func validRelay(addr string) bool {
 // Relay settings follow the installed certificate across upgrades. Never
 // carry a route over to an unrelated identity or read a token from this file.
 func savedRelay(dir, pin string) string {
-	var p struct{ Pin, Relay string }
-	b, err := os.ReadFile(filepath.Join(dir, "pair.json"))
-	if err == nil && json.Unmarshal(b, &p) == nil && p.Pin == pin && validRelay(p.Relay) {
-		return p.Relay
-	}
-	return ""
+	endpoint, _ := savedLink(dir, pin)
+	return endpoint
 }
 
 func identity(dir string) (Credentials, error) {
@@ -369,7 +366,8 @@ func (s *Store) api(token string) http.Handler {
 	mux.HandleFunc("GET /v1/relay", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(object{"relay": s.relay}); err == nil && s.relay != "" {
+		relay, _ := s.currentRelay()
+		if err := json.NewEncoder(w).Encode(object{"relay": relay}); err == nil && relay != "" {
 			log.Print("Relay configuration delivered to paired device")
 		}
 	})
@@ -410,7 +408,8 @@ func (s *Store) api(token string) http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("X-Codex-Mobile-Relay", s.relay)
+		relay, routeChanged := s.currentRelay()
+		w.Header().Set("X-Codex-Mobile-Relay", relay)
 		w.Header().Set("Cache-Control", "no-store")
 		id := r.URL.Query().Get("chat")
 		if id != "" {
@@ -446,6 +445,8 @@ func (s *Store) api(token string) http.Handler {
 			case <-s.ctx.Done():
 				return
 			case <-r.Context().Done():
+				return
+			case <-routeChanged:
 				return
 			case <-news:
 				time.Sleep(140 * time.Millisecond)
@@ -485,6 +486,14 @@ func main() {
 		dir = filepath.Join(home, "Library", "Application Support", "codex-mobile")
 	}
 	must(os.MkdirAll(dir, 0700))
+	if len(os.Args) == 3 && os.Args[1] == "relay-routes" {
+		must(menuRelay(dir, os.Args[1], os.Args[2], ""))
+		return
+	}
+	if len(os.Args) == 4 && os.Args[1] == "relay-test" {
+		must(menuRelay(dir, os.Args[1], os.Args[2], os.Args[3]))
+		return
+	}
 	if len(os.Args) == 3 && os.Args[1] == "relay-verifier" {
 		must(printVerifier(dir, os.Args[2]))
 		return
@@ -502,13 +511,14 @@ func main() {
 		c, e := identity(dir)
 		must(e)
 		relay, set := os.LookupEnv("MOBILE_RELAY")
+		back := false
 		if !set {
-			relay = savedRelay(dir, c.pin())
+			relay, back = savedLink(dir, c.pin())
 		}
 		if !validRelay(relay) || relay == os.Args[2] {
 			log.Fatal("MOBILE_RELAY 需要 wss://域名/v1/tunnel 或独立的 https://私网IPv4:端口")
 		}
-		b, e := json.Marshal(Pair{Name: strings.TrimSpace(os.Getenv("MOBILE_HOST_NAME")), URL: os.Args[2], Relay: relay, Pin: c.pin(), Token: c.Token})
+		b, e := json.Marshal(Pair{Name: strings.TrimSpace(os.Getenv("MOBILE_HOST_NAME")), URL: os.Args[2], Relay: relay, Reverse: back, Pin: c.pin(), Token: c.Token})
 		must(e)
 		must(atomicWrite(filepath.Join(dir, "pair.json"), b))
 		fmt.Println(filepath.Join(dir, "pair.json"))
@@ -559,7 +569,7 @@ func main() {
 	}
 	c, e := identity(dir)
 	must(e)
-	s.relay = savedRelay(dir, c.pin())
+	s.updateRelay(savedRelay(dir, c.pin()))
 	address := os.Getenv("MOBILE_LISTEN")
 	if address == "" {
 		address = "127.0.0.1:8765"
@@ -570,7 +580,8 @@ func main() {
 	ln, e := net.Listen("tcp", address)
 	must(e)
 	s.start()
-	s.workers.Add(2)
+	s.workers.Add(3)
+	go s.watchRelay(dir, c, ln.Addr().String())
 	go s.watchQuota(dir)
 	go s.watchCatalog()
 	if dir := os.Getenv("MOBILE_INBOX"); dir != "" {
