@@ -12,7 +12,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.54、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.55、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.55（构建号 69）新增普通任务模板。只需更新 iOS，执行 ./deploy.sh ios 并检查版本。隔离模拟器可用 SIMULATOR_ID=<设备ID> ./dev.sh ui -only-testing:MobileUITests/WorkflowTests 验证模板草稿。
 
 1.54（构建号 68）在助手回复中直接展示 visualize 交互图表。先用 `./deploy.sh ios` 覆盖安装，再等运行、排队和引导确认中的任务清空后从服务外执行 `./deploy.sh host`。按下文检查固定路径、签名、提交和 TLS 服务。无需更新中继或重新配对。主机升级后，原文件仍在可访问目录时，重开旧会话或点「重试」即可加载图表。
 

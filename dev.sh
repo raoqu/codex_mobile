@@ -84,7 +84,8 @@ for child in "${pids[@]}"; do kill -0 "$child"; done
 scripts/sim.sh .local/xcode/Build/Products/Debug-iphonesimulator/CodexMobile.app "$pair"
 if [[ "${1:-}" = ui ]]; then
   : "${SIMULATOR_ID:?设置 SIMULATOR_ID 指定测试机}"
-  xcodebuild -project ios/CodexMobile.xcodeproj -scheme CodexMobile -derivedDataPath "$PWD/.local/xcode" -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO test
+  shift
+  xcodebuild -project ios/CodexMobile.xcodeproj -scheme CodexMobile -derivedDataPath "$PWD/.local/xcode" -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO test "$@"
   exit
 fi
 echo "https://$MOBILE_LISTEN • iOS 模拟器已配对，发送任务会调用真实 Codex，Ctrl+C 停止"

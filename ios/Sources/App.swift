@@ -43,7 +43,7 @@ import SwiftUI
 
 enum Destination: Hashable {
   case queue
-  case draft(String, imported: ShortcutDraft? = nil)
+  case draft(String, imported: ShortcutDraft? = nil, templates: Bool = false)
   case chat(String)
 
   var selected: String {
@@ -211,10 +211,11 @@ private struct WorkspaceTabs: View {
       .navigationDestination(for: Destination.self) { destination in
         switch destination {
         case .queue: QueueManager()
-        case .draft(let project, let imported):
+        case .draft(let project, let imported, let templates):
           let current = client.data.projects.first(where: { $0.id == project })
           if let target = current ?? (client.online ? nil : imported?.project) {
-            NewConversation(project: target, files: imported?.files ?? []) { id in
+            NewConversation(project: target, files: imported?.files ?? [], templates: templates) {
+              id in
               guard path.last == destination else { return }
               collapsed.remove(project)
               // The draft becomes this conversation in place. A second
@@ -254,7 +255,7 @@ private struct WorkspaceTabs: View {
       }
       .onChange(of: path) { _, ids in
         switch ids.last {
-        case .draft(let project, let imported):
+        case .draft(let project, let imported, _):
           if imported == nil { client.openedProject(project) }
         case .chat(let id):
           if let chat = client.data.chats.first(where: { $0.id == id }) {
@@ -526,6 +527,11 @@ private struct WorkspaceTabs: View {
         toggleFavorite(p.id)
       } label: {
         Label(favorite ? "取消收藏" : "收藏", systemImage: favorite ? "star.slash" : "star")
+      }
+      if p.readOnly != true {
+        Button("从模板创建任务", systemImage: "doc.on.doc") {
+          if path.isEmpty { path = [.draft(p.id, templates: true)] }
+        }
       }
       Divider()
       Menu {

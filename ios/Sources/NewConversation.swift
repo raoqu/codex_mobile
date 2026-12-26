@@ -26,14 +26,19 @@ struct NewConversation: View {
   private let original: [DraftFile]
   @State private var importing = false
   @State private var sending = false
+  @State private var templates: Bool
+  #if !SHARE_EXTENSION
+    @AppStorage(TaskTemplate.key) private var templateData = Data()
+  #endif
   @State private var sendOnOpen: Bool
   @State private var requestID = UUID().uuidString
   @State private var legacyDraft: String?
 
   init(
-    project: Project, files: [DraftFile] = [], share: Share? = nil,
+    project: Project, files: [DraftFile] = [], share: Share? = nil, templates: Bool = false,
     didCreate: @escaping (String) -> Void
   ) {
+    _templates = State(initialValue: templates)
     self.project = project
     self.share = share
     self.didCreate = didCreate
@@ -71,6 +76,13 @@ struct NewConversation: View {
           if let host = client.pair?.label {
             Text("\(host) · \(project.displayGroup)").font(.subheadline).foregroundStyle(.secondary)
           }
+          #if !SHARE_EXTENSION
+            if share == nil && original.isEmpty && draft.isEmpty && project.readOnly != true {
+              ForEach(TaskTemplate.read(templateData).prefix(2)) { template in
+                Button(template.name) { insert(template) }.lineLimit(1).buttonStyle(.bordered)
+              }
+            }
+          #endif
         }.multilineTextAlignment(.center).padding()
         Text(project.name).font(.headline).lineLimit(1)
       }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -107,6 +119,16 @@ struct NewConversation: View {
     .background(Color.canvas)
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
+      #if !SHARE_EXTENSION
+        if share == nil && original.isEmpty && project.readOnly != true {
+          ToolbarItem(placement: .topBarTrailing) {
+            Button("任务模板", systemImage: "doc.on.doc") {
+              focused = false
+              templates = true
+            }.disabled(sending)
+          }
+        }
+      #endif
       if let share {
         ToolbarItem(placement: .topBarTrailing) {
           Button("取消", action: share.cancel).disabled(sending)
@@ -125,8 +147,21 @@ struct NewConversation: View {
     }
     .navigationBarBackButtonHidden(sending)
     .interactiveDismissDisabled(sending)
-    .onAppear { focused = true }
+    .onAppear { focused = !templates }
+    #if !SHARE_EXTENSION
+      .sheet(isPresented: $templates) {
+        TaskTemplateList(choose: insert).onDisappear { focused = true }
+      }
+    #endif
   }
+
+  #if !SHARE_EXTENSION
+    private func insert(_ template: TaskTemplate) {
+      draft += (draft.isEmpty ? "" : "\n\n") + template.prompt
+      requestID = UUID().uuidString
+      focused = true
+    }
+  #endif
 
   private func send() {
     guard canSend else { return }

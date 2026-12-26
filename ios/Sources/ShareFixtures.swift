@@ -44,7 +44,7 @@
                   ShareLink("文字链接", item: "https://example.invalid/from-text")
                 }
               }.buttonStyle(.borderedProminent)
-            } else if case .draft(_, nil) = path.last {
+            } else if case .draft(_, nil, _) = path.last {
               Button("导入快捷指令样例") {
                 Task {
                   do {
