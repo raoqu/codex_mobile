@@ -198,7 +198,12 @@ struct Prose: View {
     let blocks = MessageBlock.parse(text, streaming: streaming)
     VStack(alignment: .leading, spacing: 12) {
       ForEach(blocks.indices, id: \.self) { i in
-        MarkdownBlockView(block: blocks[i], inline: inline)
+        if case .visualization(let spec?) = blocks[i].content {
+          let file = ChatFile(job: job, visualization: spec)
+          VisualizationView(spec: spec, file: file).id(file.ref)
+        } else {
+          MarkdownBlockView(block: blocks[i], inline: inline)
+        }
       }
     }.frame(maxWidth: .infinity, alignment: .leading)
       .environment(

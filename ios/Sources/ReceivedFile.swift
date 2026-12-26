@@ -46,6 +46,17 @@ struct ChatFile: Identifiable, Equatable {
     name = url.lastPathComponent.replacingOccurrences(
       of: #":[0-9]+(:[0-9]+)?$"#, with: "", options: .regularExpression)
   }
+
+  init(job: Job, visualization: Visualization) {
+    self.job = job.id
+    chat = job.chat
+    let digest = SHA256.hash(data: Data(visualization.path.utf8))
+    ref = "visualize-" + digest.map { String(format: "%02x", $0) }.joined()
+    name = (visualization.path as NSString).lastPathComponent
+    hasCitation = false
+  }
+
+  var isVisualization: Bool { ref.hasPrefix("visualize-") }
 }
 
 // The system viewers need a real file with its original extension. Keep each

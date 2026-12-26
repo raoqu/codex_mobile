@@ -12,7 +12,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.53.1、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.54、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.54（构建号 68）在助手回复中直接展示 visualize 交互图表。先用 `./deploy.sh ios` 覆盖安装，再等运行、排队和引导确认中的任务清空后从服务外执行 `./deploy.sh host`。按下文检查固定路径、签名、提交和 TLS 服务。无需更新中继或重新配对。主机升级后，原文件仍在可访问目录时，重开旧会话或点「重试」即可加载图表。
+
+`./dev.sh check` 中 TestVisualizationFiles、TestDesktopVisualization 和 scripts/markdown-check.swift 验证历史与实时引用、分段消息、路径、文件类型、大小限制和代码示例。模拟器 testVisualization 用隔离项目检查正文和回放、选项卡、宽屏与适应屏幕切换、放大后的交互和返回时的选择状态。
 
 1.53.1（iOS 构建号 67）在会话内的「任务队列」增加左滑「修改」，保留排队位置和附件。用 `./deploy.sh ios` 覆盖安装。保存修改需要 1.53 或更新版本的 Mac 主机，旧主机按下节升级，无需更新中继。模拟器 testQueueAndHistory 检查取消、保存、顺序和修改后的引导记录，testQueueManager 复查跨会话管理。
 

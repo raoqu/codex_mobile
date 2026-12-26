@@ -1,0 +1,27 @@
+<div id="station">
+  <style>@media (max-width: 900px) { #wide-label { display: none } }</style>
+  <div class="nav nav-pills" role="tablist" aria-label="展示方式">
+    <button class="nav-link active" id="overview" role="tab" aria-controls="overall" aria-selected="true">总览</button>
+    <button class="nav-link" id="detail" role="tab" aria-controls="details" aria-selected="false">查看明细</button>
+  </div>
+  <div class="card" id="overall" role="tabpanel" aria-labelledby="overview">
+    <p id="value">正在准备</p>
+    <svg viewBox="0 0 300 80" width="100%" aria-label="用量">
+      <rect x="0" y="10" width="240" height="22" rx="5" fill="var(--viz-series-1)"/>
+      <rect x="0" y="45" width="120" height="22" rx="5" fill="var(--viz-series-2)"/>
+    </svg>
+  </div>
+  <div class="card" id="details" role="tabpanel" aria-labelledby="detail" hidden>
+    <p>甲组八台</p>
+    <p>乙组四台</p>
+    <p id="wide-label">宽屏明细</p>
+    <button class="btn" onclick="this.textContent='已更新'">更新图表</button>
+  </div>
+</div>
+<script>
+  try {
+    document.getElementById("value").textContent = parent.document.title;
+  } catch {
+    document.getElementById("value").textContent = "设备总数 12";
+  }
+</script>

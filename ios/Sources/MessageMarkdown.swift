@@ -1,8 +1,30 @@
 import Foundation
 
+struct Visualization: Decodable {
+  let path: String
+  let title: String?
+  let mode: String?
+
+  static let prefix = "\u{e200}visualize\u{e202}"
+  static let end: Character = "\u{e201}"
+
+  init?(_ line: Substring) {
+    guard line.hasPrefix(Self.prefix), line.last == Self.end,
+      let spec = try? JSONDecoder().decode(
+        Self.self, from: Data(line.dropFirst(Self.prefix.count).dropLast().utf8)),
+      spec.path.hasPrefix("/"), !spec.path.hasPrefix("//"),
+      !spec.path.split(separator: "/").contains(".."),
+      !spec.path.contains(where: { $0.isNewline || $0 == "\0" || $0 == "\\" }),
+      spec.path.lowercased().hasSuffix(".html")
+    else { return nil }
+    self = spec
+  }
+}
+
 struct MessageBlock {
   enum Content {
     case browserActivity(String?)
+    case visualization(Visualization?)
     case paragraph(AttributedString)
     case heading(Int, AttributedString)
     case code(String)
@@ -54,7 +76,60 @@ struct MessageBlock {
     if let activity = browserActivity(text, streaming: streaming) {
       return [MessageBlock(content: activity)]
     }
-    return markdown(source(InlineSyntax.normalize(text)))
+    func prose(_ value: String) -> [MessageBlock] {
+      markdown(source(InlineSyntax.normalize(value)))
+    }
+    guard text.contains("\u{e200}"),
+      let parsed = try? AttributedString(
+        markdown: text, options: .init(appliesSourcePositionAttributes: true))
+    else { return prose(text) }
+
+    // Match the original line, before Markdown can consume JSON escapes or
+    // format the path. Only accept markers beginning in ordinary prose.
+    var ranges = parsed.runs.compactMap { run -> Range<String.Index>? in
+      guard run.link == nil, run.imageURL == nil,
+        run.inlinePresentationIntent?.contains(.code) != true,
+        run.inlinePresentationIntent?.contains(.inlineHTML) != true,
+        case .paragraph = run.presentationIntent?.components.first?.kind,
+        parsed[run.range].characters.contains("\u{e200}"),
+        let position = run.markdownSourcePosition
+      else { return nil }
+      return Range(position, in: text)
+    }[...]
+    var blocks: [MessageBlock] = []
+    var start = text.startIndex
+    func append(_ part: Substring) {
+      if part.contains(where: { !$0.isWhitespace }) { blocks += prose(String(part)) }
+    }
+    text.enumerateSubstrings(in: text.startIndex..., options: [.byLines, .substringNotRequired]) {
+      _, range, enclosing, _ in
+      let raw = text[range]
+      let line = raw.drop(while: { $0 == " " })
+      guard line.first == "\u{e200}", raw.count - line.count <= 3 else { return }
+      while let first = ranges.first, first.upperBound <= line.startIndex { ranges.removeFirst() }
+      guard ranges.first?.contains(line.startIndex) == true else { return }
+      var marker = line
+      while marker.last == " " || marker.last == "\t" { marker.removeLast() }
+      let content: Content
+      if let spec = Visualization(marker) {
+        content = .visualization(spec)
+      } else if streaming && range.upperBound == text.endIndex
+        && (Visualization.prefix.hasPrefix(marker)
+          || (marker.hasPrefix(Visualization.prefix) && !marker.contains(Visualization.end)))
+      {
+        content = .visualization(nil)
+      } else if marker.hasPrefix(Visualization.prefix), marker.last == Visualization.end {
+        content = .paragraph(AttributedString("无法识别图表引用"))
+      } else {
+        return
+      }
+      append(text[start..<range.lowerBound])
+      blocks.append(MessageBlock(content: content))
+      start = enclosing.upperBound
+    }
+    if blocks.isEmpty { return prose(text) }
+    append(text[start...])
+    return blocks
   }
 
   static func markdown(_ text: String) -> [MessageBlock] {

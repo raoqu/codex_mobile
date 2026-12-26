@@ -24,6 +24,8 @@ struct MarkdownBlockView<Inline: View>: View {
 
   @ViewBuilder private func content(_ content: MessageBlock.Content) -> some View {
     switch content {
+    case .visualization:
+      ProgressView("正在生成图表…").font(.subheadline)
     case .browserActivity(let title):
       Label(title.map { "浏览器 · " + $0 } ?? "浏览器", systemImage: "safari")
         .font(.subheadline).foregroundStyle(.secondary)

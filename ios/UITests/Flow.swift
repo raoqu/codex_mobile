@@ -1642,6 +1642,51 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testVisualization() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    let create = app.buttons["new-chat-mac-p"].firstMatch
+    XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 12))
+    create.tap()
+    let composer = app.descendants(matching: .any)["composer"].firstMatch
+    XCTAssertTrue(composer.waitForExistence(timeout: 6))
+    composer.tap()
+    composer.typeText("Diagram example")
+    app.buttons["发送到任务队列"].tap()
+    XCTAssertTrue(app.staticTexts["统计口径"].firstMatch.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["设备总数 12"].firstMatch.waitForExistence(timeout: 10))
+    XCTAssertFalse(
+      app.staticTexts.matching(
+        NSPredicate(format: "label CONTAINS 'visualize' OR label CONTAINS '.html'")
+      ).firstMatch.exists)
+    capture("visualization-inline")
+    let detail = app.descendants(matching: .any)["查看明细"].firstMatch
+    XCTAssertTrue(detail.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    detail.tap()
+    let update = app.buttons["更新图表"].firstMatch
+    XCTAssertTrue(update.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    app.buttons["放大查看"].firstMatch.tap()
+    XCTAssertTrue(app.navigationBars["交互图表"].waitForExistence(timeout: 6))
+    app.buttons["宽屏查看"].firstMatch.tap()
+    XCTAssertTrue(app.staticTexts["宽屏明细"].firstMatch.waitForExistence(timeout: 5))
+    app.buttons["适应屏幕"].firstMatch.tap()
+    XCTAssertTrue(app.staticTexts["宽屏明细"].firstMatch.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(update.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    update.tap()
+    XCTAssertTrue(app.buttons["已更新"].firstMatch.waitForExistence(timeout: 5))
+    capture("visualization-expanded")
+    app.navigationBars["交互图表"].buttons["完成"].tap()
+    XCTAssertTrue(app.buttons["已更新"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    app.buttons["回放缓存"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["重播"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["设备总数 12"].firstMatch.waitForExistence(timeout: 8))
+    capture("visualization-replay")
+    app.navigationBars["回放缓存"].buttons["完成"].tap()
+    archiveExample(app)
+  }
+
+  @MainActor
   func testBrowserActivity() throws {
     let app = openExample("Browser example")
     let title = app.staticTexts["浏览器 · Detected workspace startup failure"].firstMatch

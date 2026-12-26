@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="frame-src 'none'">
+<style>
+  :root {
+    color-scheme: light dark; --font-size-base: 14px;
+    --background: #fff; --foreground: #202126; --card: #f5f6f9; --muted-foreground: #606675;
+    --primary: #252630; --primary-foreground: #fff; --border: #dfe1e8; --accent: #eceefe;
+    --blue: #2167c8; --orange: #b4520a; --green: #057c62; --red: #c32f46; --purple: #7651bf; --yellow: #a07400;
+    --viz-series-1: var(--blue); --viz-series-2: var(--orange); --viz-series-3: var(--green);
+    --viz-series-4: var(--purple); --viz-series-5: var(--red); --viz-series-6: var(--yellow);
+    --card-foreground: var(--foreground); --popover: var(--background); --popover-foreground: var(--foreground);
+    --secondary: var(--card); --secondary-foreground: var(--foreground); --muted: var(--card);
+    --accent-foreground: var(--foreground); --destructive: var(--red); --input: var(--border); --ring: var(--blue);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --background: #1b1d25; --foreground: #f4f5fa; --card: #292c36; --muted-foreground: #b5bac8;
+      --primary: #eceef6; --primary-foreground: #161721; --border: #414554; --accent: #353953;
+      --blue: #81b4ff; --orange: #ffac74; --green: #61d4b6; --red: #ff93a0; --purple: #c3a4ff; --yellow: #edcc65;
+    }
+  }
+  * { box-sizing: border-box }
+  body { margin: 0; padding: 12px; display: flow-root; color: var(--foreground); background: var(--background);
+    font: var(--font-size-base)/1.45 -apple-system, sans-serif; overflow-wrap: anywhere; -webkit-text-size-adjust: 100% }
+  [hidden] { display: none !important }
+  h1,h2,h3,p { margin: 0 }
+  h1 { font-size: 1.4em } h2 { font-size: 1.2em } h3 { font-size: 1.05em }
+  .viz-row,.viz-controls,.nav { display: flex; gap: 8px; flex-wrap: wrap; align-items: center }
+  .viz-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px,100%),1fr)); gap: 10px }
+  .card,.viz-badge { background: var(--card); border-radius: 12px; padding: 12px }
+  .viz-badge { padding: 3px 7px; font-size: 12px }
+  .viz-stat-value { font-weight: 600; font-size: 1.6em }
+  .text-muted { color: var(--muted-foreground) } .text-small { font-size: 12px }
+  .text-destructive { color: var(--red) } .text-end { text-align: right } .text-center { text-align: center }
+  .text-nowrap { white-space: nowrap } .tabular-nums { font-variant-numeric: tabular-nums }
+  .nav-justified .nav-link,.form-label { flex: 1 }
+  .btn,.nav-link,.form-control,.form-select { font: inherit; color: inherit; border-radius: 9px;
+    background: var(--background); border: 1px solid var(--border); padding: 8px 11px; min-height: 42px }
+  .btn-primary,.btn[aria-pressed=true],.btn.is-selected { background: var(--primary); color: var(--primary-foreground) }
+  .btn-ghost,.nav-link { border-color: transparent }
+  .nav-link.active,.nav-link[aria-selected=true] { background: var(--accent); font-weight: 600 }
+  .form-control,.form-range,.form-select,.btn-block { width: 100%; font-size: 16px }
+  .progress,.progress-bar { background: var(--border); height: 8px; border-radius: 4px }
+  .progress-bar { background: var(--blue) }
+  .table-responsive { overflow-x: auto } .table { border-collapse: collapse; width: 100% }
+  .table :is(th,td) { padding: 6px; border-bottom: 1px solid var(--border) }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+</style>
+<body>
+<script>
+  window.openai = {widgetState:null, async setWidgetState(state) { this.widgetState = state }};
+  document.addEventListener('click', event => {
+    const tab = event.target.closest('[role=tab][aria-controls]');
+    const group = tab?.closest('[role=tablist]');
+    if (!group || tab.disabled || tab.getAttribute('aria-disabled') === 'true') return;
+    const target = tab.getAttribute('aria-controls');
+    for (const item of group.querySelectorAll('[role=tab][aria-controls]')) {
+      item.classList.toggle('active', item === tab);
+      item.setAttribute('aria-selected', String(item === tab));
+      const panel = document.getElementById(item.getAttribute('aria-controls'));
+      if (panel) panel.hidden = panel.id !== target;
+    }
+  });
+  window.addEventListener('error', event => {
+    if (event.target !== window && event.target.tagName !== 'SCRIPT') return;
+    if (document.getElementById('mobile-diagram-error')) return;
+    const message = document.createElement('p');
+    message.id = 'mobile-diagram-error';
+    message.className = 'text-muted';
+    message.textContent = '部分图表内容加载失败，请检查网络或在 Mac 上查看。';
+    document.body.append(message);
+  }, true);
+</script>
+<!-- fragment -->
+</body>
+</html>

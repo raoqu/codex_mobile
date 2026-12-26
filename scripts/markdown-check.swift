@@ -267,3 +267,44 @@ for invalid in [
   precondition(DesktopPrompt(invalid, imageCount: 2) == nil)
 }
 print("桌面附件模板、行内公式和文件引用检查通过")
+
+let diagram =
+  "\u{e200}visualize\u{e202}"
+  + #"{"path":"/tmp/关系 [1] #_a_b_%20.html","mode":"wide","title":"测试 \"A\""}"# + "\u{e201}"
+let plainDiagram =
+  "\u{e200}visualize\u{e202}" + #"{"path":"/tmp/outputs/diagram.html"}"# + "\u{e201}"
+let sections = MessageBlock.parse(
+  "## 关系图\r\n\r\n说明\r\n  " + diagram + "  \r\n" + plainDiagram + "\r\n\r\n### 后文")
+guard sections.count == 5,
+  case .heading(2, _) = sections[0].content,
+  case .paragraph(let explanation) = sections[1].content,
+  case .visualization(let wide?) = sections[2].content,
+  case .visualization(let plain?) = sections[3].content,
+  case .heading(3, _) = sections[4].content
+else { fatalError("应在原位置解析图表") }
+precondition(String(explanation.characters) == "说明")
+precondition(
+  wide.path == "/tmp/关系 [1] #_a_b_%20.html" && wide.mode == "wide" && wide.title == #"测试 "A""#)
+precondition(plain.path == "/tmp/outputs/diagram.html" && plain.title == nil)
+for length in 1..<diagram.count {
+  let delta = "前文\n\n" + String(diagram.prefix(length))
+  guard case .visualization(nil) = MessageBlock.parse(delta, streaming: true).last?.content else {
+    fatalError("不应显示未接收完的图表引用 " + delta)
+  }
+}
+for source in [
+  "    " + diagram, "`" + diagram + "`", "~~~html\n" + diagram + "\n~~~",
+  "[\n" + diagram + "\n](https://example.org)", "<!--\n" + diagram + "\n-->",
+  diagram + " 说明", "说明 " + diagram, String(diagram.dropLast()),
+  plainDiagram.replacingOccurrences(of: "/tmp/", with: "../"),
+  plainDiagram.replacingOccurrences(of: "/tmp/", with: "https://example.org/"),
+  plainDiagram.replacingOccurrences(of: ".html", with: ".txt"),
+] {
+  for block in MessageBlock.parse(source) {
+    if case .visualization = block.content { fatalError("不应加载 " + source) }
+  }
+}
+guard case .paragraph = MarkdownDocument(plainDiagram).blocks[0].content else {
+  fatalError("Markdown 文件中的图表引用不得触发预览")
+}
+print("图表标记、流式片段、路径和代码隔离检查通过")

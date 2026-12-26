@@ -873,6 +873,23 @@ final class Client: ObservableObject {
     return result
   }
 
+  // Inline diagrams are temporary, like thumbnails. Never evict a file the
+  // user opened or serve an ordinary cached HTML attachment as a script.
+  func visualization(_ file: ChatFile) async throws -> String {
+    guard file.isVisualization, !sharing, let origin = session else { throw Failure("请先连接主机") }
+    let received = try await download(file, preview: false)
+    let html = try await Task.detached {
+      guard let size = try received.url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+        size <= 1024 * 1024, let text = try? String(contentsOf: received.url, encoding: .utf8),
+        text.contains(where: { !$0.isWhitespace })
+      else { throw Failure("图表内容为空、编码有误或超过 1 MiB。") }
+      return text
+    }.value
+    guard !Task.isCancelled, session === origin, data.chats.contains(where: { $0.id == file.chat })
+    else { throw CancellationError() }
+    return html
+  }
+
   private func download(_ file: ChatFile, preview: Bool) async throws -> ReceivedFile {
     guard online, let endpoint, let pair, let session,
       let address = endpoint.hasPrefix("wss://") ? tunnel?.local : endpoint,
@@ -896,6 +913,9 @@ final class Client: ObservableObject {
     case 403:
       throw Failure("Mac 拒绝读取文件。请检查文件权限，并在 Mac「系统设置」→「隐私与安全性」→「文件与文件夹」中允许 host 访问对应目录后重试。")
     case 404:
+      if file.isVisualization && http.value(forHTTPHeaderField: "X-Codex-Mobile-Visualize") == nil {
+        throw Failure("请将 Mac 主机升级到 1.54 或更高版本，然后重试。")
+      }
       if file.hasCitation && http.value(forHTTPHeaderField: "X-Codex-Mobile-File-Citations") == nil
       {
         throw Failure("Mac 未能提供文件。此类引用需要 1.28 或更新版本的 Mac 主机，请核对主机版本和原文件后重试。")
@@ -904,7 +924,7 @@ final class Client: ObservableObject {
         throw Failure("Mac 上的 .app 是应用目录。请在主机上构建同名 .ipa，或直接打开 .ipa 链接。")
       }
       throw Failure("已连接 Mac，但找不到此文件或没有读取权限。请检查原文件和共享目录。")
-    case 413: throw Failure("单个文件最多接收 128 MiB")
+    case 413: throw Failure(file.isVisualization ? "图表超过 1 MiB。" : "单个文件最多接收 128 MiB")
     default: throw Failure("主机无法提供此文件，请稍后重试")
     }
     let result = try await Task.detached {

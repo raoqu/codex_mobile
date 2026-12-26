@@ -196,6 +196,22 @@ func (s *Store) resolveFile(ctx context.Context, chatID, jobID, ref string) (fil
 		}
 	}
 
+	if strings.HasPrefix(ref, visualizationPrefix) {
+		path := visualizationPath(job.Summary, ref)
+		for _, it := range job.Items {
+			if path != "" {
+				break
+			}
+			if it.Kind == "message" {
+				path = visualizationPath(it.Text, ref)
+			}
+		}
+		if path == "" || !safeName(filepath.Base(path)) {
+			return fileSource{}, ""
+		}
+		return fileSource{path: path, name: filepath.Base(path)}, project
+	}
+
 	var path string
 	if len(ref) == sha256.Size*2 {
 		path = linkedPath(job.Summary, ref)
@@ -398,6 +414,7 @@ func (s *Store) download(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Codex-Mobile-File-Citations", "1")
+	w.Header().Set("X-Codex-Mobile-Visualize", "1")
 	q := r.URL.Query()
 	ref := q.Get("ref")
 	if ref == "" || len(ref) > 80 || q.Get("job") == "" || q.Get("chat") == "" {
@@ -429,6 +446,10 @@ func (s *Store) download(w http.ResponseWriter, r *http.Request) {
 	}
 	if src == nil {
 		http.Error(w, "文件已移动、无权读取或不在允许的目录中", 404)
+		return
+	}
+	if strings.HasPrefix(ref, visualizationPrefix) && size > visualizationLimit {
+		http.Error(w, "图表超过 1 MiB", http.StatusRequestEntityTooLarge)
 		return
 	}
 	if size > downloadLimit {

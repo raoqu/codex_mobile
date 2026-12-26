@@ -91,6 +91,10 @@ History.swift 在主应用内存中按最近访问顺序保留当前主机的 30
 
 MessageBlock 在 Markdown 解析前识别独占一条助手消息的 `::browser-complete{title="…"}`。Prose 用浏览器图标和「浏览器 · 标题」展示活动，标题按纯文本显示，支持转义引号。执行中最后一条消息的标记尚未传完时先显示「浏览器」。代码示例、夹在正文中的标记和已结束消息中的残缺标记沿用普通 Markdown 渲染。
 
+助手回复中独占一行的 visualize 引用依次为 U+E200、`visualize`、U+E202、JSON 对象和 U+E201。MessageBlock 通过 Markdown 源位置排除代码、链接与 HTML 示例，再从原文解析绝对路径 path、可选标题 title 和宽屏模式 mode=wide。图表前后仍按 Markdown 排版。最后一行分段接收时先显示生成提示，完整引用才下载。用户消息和 Markdown 文件不启用此解析。
+
+VisualizationView.swift 将 UTF-8 片段嵌入临时 WKWebView 的沙箱 iframe。Visualization.html 提供深浅色变量、布局样式、选项卡和页面内的 widgetState。脚本在隔离来源运行，禁止表单、外部导航、嵌套网页和网络 API。外部脚本和样式仅允许 `https://persistent.oaistatic.com/plugins/visualize/charts/` 下的资源。页面没有本地文件基址、配对信息或发消息的接口。独立的 WKContentWorld 只向原生层报告内容高度。正文预览最高 480 点，放大后同一个页面可滚动、缩放和切换 1024 像素宽屏布局。切回正文保留图表内的选择。关闭会话后不保存交互状态。
+
 InlineSyntax.swift 按 Foundation 的 Markdown 源位置匹配普通文本中的 `:codex-file-citation{path="…" purpose="output"}`，把文件名和编码后的路径交给同一套链接渲染。独立引用显示文件按钮，句中和表格里的引用保留原位置。跳过代码、已有链接和图片。对 `\(…\)`、`$…$` 和形如 `(W_i=1)` 的简单等式，只在可用 Unicode 表示时转换上下标，不解析完整 TeX。
 
 桌面历史提问、引导和回放共用 PromptText。仅在完整匹配文件列表、路径与文件名一致且有请求正文时折叠桌面的 `# Files mentioned by the user:` 和 `## My request:` 包装。每条文件记录后可有一行 `Image attachment: true`。当同一条消息的图片附件数与标记数一致时，仅显示缩略图，省去重复的图片文件名。数量不符时保留文件名标签，普通文件始终保留标签，可长按复制路径。正文中的同名标记、普通消息和未识别的模板原样显示。此处理只影响 iOS 显示，不改动历史、模型输入或文件访问权限。
@@ -140,6 +144,8 @@ FileViewer、系统分享扩展和草稿共用 MarkdownPreview。按文件名识
 iOS 的 MessageFiles.swift 按 Markdown 中的图片位置加载缩略图，链接按文件类型显示图标。点缩略图、正文中的本地链接、已发送或排队的附件时，优先从本机缓存打开原件。网页链接仍交给系统处理。桌面历史可识别 localImage、带图片数据的 image 和 imageGeneration 的 savedPath 或内嵌结果。手机任务替换原生历史轮次时会补回旧版漏掉的生成图。仅有云端文件编号且没有本机数据的图片无法下载。图片二进制不随 SSE 或历史页传输。
 
 `GET /v1/file?chat=会话ID&job=任务ID&ref=文件标识&preview=1` 沿用当前线路的 TLS 证书固定和 Bearer 认证。省略 preview 或传 0 获取原件。文件标识只用于匹配，不授予权限。上传附件按原批次与序号匹配，并核对长度和 SHA-256。Markdown 链接按 URL 路径的 SHA-256 匹配。原生图片按来源内容或路径的摘要匹配。download.go 从当前可见会话、对应任务的助手消息或桌面数据库中的同一轮重新解析来源，不接收手机指定的文件路径。工具内容、用户文本和代码块中的示例链接不授权读取。桌面数据库查询、文件读写和缩放都在调度锁外进行。
+
+图表复用上述接口，ref 为 `visualize-` 加 JSON 解码后原路径的 SHA-256。主机 visualization.go 只从该轮的助手消息与总结中核对独占一行的引用，限制为绝对路径的 .html 普通文件，沿用下文的目录、符号链接及权限检查。普通附件和 Markdown 链接不能替代图表引用。响应头 `X-Codex-Mobile-Visualize: 1` 标识主机支持，旧主机返回 404 时提示升级。两端限制 1 MiB，自动下载的片段不进入原件缓存。
 
 助手的 Codex 文件引用在主机上由 citation.go 从 Markdown 普通文本节点识别。path 为本机路径，标识为原路径的 SHA-256，空格、百分号和井号都是文件名的一部分。引用与普通文件链接共用会话归属和目录检查。桌面用户消息的文件标签不授予读取权限。
 
