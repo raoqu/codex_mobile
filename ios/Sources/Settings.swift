@@ -186,12 +186,12 @@ private struct ShareProjectPicker: View {
     NavigationStack {
       Group {
         if projects.count > 10 {
-          choices(projects, query: filter.trimmingCharacters(in: .whitespacesAndNewlines))
+          choices(query: filter.trimmingCharacters(in: .whitespacesAndNewlines))
             .searchable(
               text: $filter, placement: .navigationBarDrawer(displayMode: .always),
               prompt: "搜索项目或分组")
         } else {
-          choices(projects, query: "")
+          choices(query: "")
         }
       }
       .navigationTitle("默认项目").navigationBarTitleDisplayMode(.inline)
@@ -210,12 +210,15 @@ private struct ShareProjectPicker: View {
     .presentationDragIndicator(.visible)
   }
 
-  private func choices(_ projects: [Project], query: String) -> some View {
-    let matches = projects.filter {
-      query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)
-        || $0.group.localizedCaseInsensitiveContains(query)
+  private func choices(query: String) -> some View {
+    var groups = [String: [Project]]()
+    for name in order.visible {
+      let matchesGroup = query.isEmpty || name.localizedCaseInsensitiveContains(query)
+      let matches = order.members[name, default: []].filter {
+        $0.readOnly != true && (matchesGroup || $0.name.localizedCaseInsensitiveContains(query))
+      }
+      if !matches.isEmpty { groups[name] = matches }
     }
-    let groups = Dictionary(grouping: matches, by: \.group)
     return List {
       if query.isEmpty {
         Section {
@@ -229,7 +232,7 @@ private struct ShareProjectPicker: View {
           }
         }
       }
-      if matches.isEmpty {
+      if groups.isEmpty {
         Text(query.isEmpty ? "暂无可用项目" : "未找到匹配的项目").foregroundStyle(.secondary)
       }
       ForEach(order.visible, id: \.self) { group in

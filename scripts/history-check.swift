@@ -1,5 +1,38 @@
-// Run together with History.swift and ReplyPrompt.swift, using only synthetic data.
+// Run together with History.swift, GroupOrder.swift and ReplyPrompt.swift on synthetic data.
 import Foundation
+
+func testPinnedGroups() {
+  let pinned = Project.pinnedGroup
+  func project(_ id: String, _ group: String, source: String? = nil) -> Project {
+    Project(
+      id: id, group: group, name: id, mode: "parallel", sourceGroup: source, desktop: true,
+      readOnly: false)
+  }
+  let moved = project("a", "工作", source: pinned)
+  let original = project("b", pinned)
+  let other = project("c", "工作", source: "Codex 项目")
+  let order = GroupOrder(
+    groups: ["工作", "空组", pinned], projects: [moved, original, other], preferred: [])
+  precondition(order.visible == [pinned, "工作"] && order.destinations == ["工作", "空组"])
+  precondition(
+    order.members[pinned] == [moved, original] && order.members["工作"] == [moved, other])
+  precondition(order.sections(for: .group(pinned), favorites: [])[0].1 == [moved, original])
+  let favorites = order.sections(for: .favorites, favorites: ["a", "b", "c"])
+  precondition(favorites[0].1 == [moved, original, other])
+
+  let reordered = GroupOrder(
+    groups: nil, projects: [moved], preferred: ["工作", pinned])
+  precondition(reordered.visible == ["工作", pinned])
+  precondition(reordered.sections(for: nil, favorites: []).map { $0.1 } == [[moved], [moved]])
+  let legacy = project("d", pinned, source: "Codex 项目")
+  let unpinned = GroupOrder(
+    groups: [pinned, "工作"], projects: [other, legacy], preferred: [pinned])
+  precondition(unpinned.all == ["工作", "Codex 项目"])
+  precondition(unpinned.members["工作"] == [other] && unpinned.members["Codex 项目"] == [legacy])
+}
+
+testPinnedGroups()
+print("桌面置顶、手机分组、收藏去重与旧版分组兼容检查通过")
 
 func testRetryUnsent() {
   func failed(

@@ -53,7 +53,7 @@ struct NewConversation: View {
           Image(systemName: "text.bubble").font(.largeTitle).foregroundStyle(.secondary)
           Text(project.name).font(.title3.bold()).lineLimit(2)
           if let host = client.pair?.label {
-            Text("\(host) · \(project.group)").font(.subheadline).foregroundStyle(.secondary)
+            Text("\(host) · \(project.displayGroup)").font(.subheadline).foregroundStyle(.secondary)
           }
         }.multilineTextAlignment(.center).padding()
         Text(project.name).font(.headline).lineLimit(1)

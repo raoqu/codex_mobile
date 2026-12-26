@@ -484,6 +484,79 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testPinnedProjectGroups() throws {
+    let app = openExample("Pin desktop project")
+    XCTAssertTrue(app.staticTexts["已在桌面置顶"].waitForExistence(timeout: 8))
+    archiveExample(app)
+    let picker = app.buttons["项目组筛选"]
+    let desktop = app.buttons["Desktop example 项目菜单"].firstMatch
+    let pinned = app.staticTexts["置顶项目"]
+    func checkGroup(_ name: String) {
+      let match = NSPredicate(format: "label == 'Desktop example 项目菜单' AND value == %@", name)
+      XCTAssertTrue(app.buttons.matching(match).firstMatch.waitForExistence(timeout: 5))
+    }
+    func select(_ name: String) {
+      picker.tap()
+      app.buttons[name].firstMatch.tap()
+      XCTAssertEqual(picker.value as? String, name)
+    }
+    XCTAssertTrue(pinned.waitForExistence(timeout: 8))
+    select("置顶项目")
+    desktop.tap()
+    app.buttons["添加到项目分组"].firstMatch.tap()
+    XCTAssertFalse(app.buttons["置顶项目"].exists)
+    app.buttons["UI 验证"].firstMatch.tap()
+    checkGroup("UI 验证")
+    XCTAssertTrue(pinned.exists)
+    XCTAssertFalse(app.buttons["codex-mobile 项目菜单"].exists)
+    desktop.tap()
+    app.buttons["新建项目分组"].firstMatch.tap()
+    let dialog = app.alerts.firstMatch
+    dialog.textFields.firstMatch.tap()
+    dialog.textFields.firstMatch.typeText("Work")
+    dialog.buttons["新建并加入"].tap()
+    checkGroup("Work")
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(pinned.waitForExistence(timeout: 10))
+    XCTAssertEqual(desktop.value as? String, "Work")
+    select("Work")
+    XCTAssertTrue(desktop.exists)
+    select("全部")
+    XCTAssertEqual(app.buttons.matching(identifier: "Desktop example 项目菜单").count, 2)
+    capture("pinned-and-assigned")
+
+    app.buttons["会话"].tap()
+    let items = app.descendants(matching: .any)
+    let total = items["overview-项目"].firstMatch
+    XCTAssertTrue(total.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertEqual(total.value as? String, "2")
+    let expand = app.buttons["展开项目分布"]
+    if !expand.isHittable { app.swipeUp() }
+    expand.tap()
+    let pins = items["distribution-置顶项目"].firstMatch
+    XCTAssertTrue(pins.waitForExistence(timeout: 5))
+    XCTAssertEqual(pins.value as? String, items["distribution-Work"].firstMatch.value as? String)
+    app.buttons["项目"].tap()
+    XCTAssertTrue(picker.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    select("UI 验证")
+    app.buttons["新建会话"].firstMatch.tap()
+    let input = items["composer"].firstMatch
+    XCTAssertTrue(input.waitForExistence(timeout: 6))
+    input.tap()
+    input.typeText("Unpin desktop project")
+    app.buttons["发送到任务队列"].tap()
+    XCTAssertTrue(app.staticTexts["已在桌面取消置顶"].waitForExistence(timeout: 8))
+    archiveExample(app)
+    select("全部")
+    XCTAssertTrue(pinned.waitForNonExistence(timeout: 8))
+    XCTAssertEqual(desktop.value as? String, "Work")
+    desktop.tap()
+    app.buttons["恢复默认分组"].firstMatch.tap()
+    XCTAssertTrue(app.staticTexts["Codex 项目"].waitForExistence(timeout: 5))
+  }
+
+  @MainActor
   func testProjectFavorites() throws {
     continueAfterFailure = false
     let app = XCUIApplication()

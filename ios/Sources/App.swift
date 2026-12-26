@@ -121,7 +121,7 @@ private struct Workspace: View {
 
   var body: some View {
     let order = GroupOrder(
-      groups: client.data.groups, projectGroups: client.data.projects.map(\.group),
+      groups: client.data.groups, projects: client.data.projects,
       preferred: preferredGroups)
     // Only a successful catalog sync can confirm that a group was removed.
     let syncedGroups = client.online && client.data.syncIssue == nil ? order.all : nil
@@ -249,13 +249,16 @@ private struct WorkspaceTabs: View {
         presenting: grouping
       ) { p in
         TextField("分组名称", text: $title)
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         Button("新建并加入") { client.act("createGroup", project: p.id, text: title) }
-          .disabled(
-            !(1...32).contains(
-              title.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count))
+          .disabled(name == Project.pinnedGroup || !(1...32).contains(name.unicodeScalars.count))
         Button("取消", role: .cancel) {}
       } message: { p in
-        Text("将「\(p.name)」加入新分组。名称最多 32 个字符。")
+        if title.trimmingCharacters(in: .whitespacesAndNewlines) == Project.pinnedGroup {
+          Text("「置顶项目」由桌面端 Codex 管理，请换一个名称。")
+        } else {
+          Text("将「\(p.name)」加入新分组。名称最多 32 个字符。")
+        }
       }
     }
     #if DEBUG && targetEnvironment(simulator)
@@ -317,26 +320,17 @@ private struct WorkspaceTabs: View {
   // Moving a project changes its row identity so a lazy row cannot retain the
   // previous group's menu. Keep expansion state separately, keyed by project ID.
   private struct ProjectRow: Identifiable {
+    let section: String
     let project: Project
     let chats: [Chat]
     let groupCount: Int?
-    var id: [String] { [project.group, project.id] }
+    var id: [String] { [section, project.group, project.id] }
   }
 
   private var projectRows: [ProjectRow] {
     let chats = Dictionary(grouping: client.data.chats, by: \.project)
-    let projects = Dictionary(grouping: client.data.projects, by: \.group)
-    let sections: [[Project]]
-    switch selectedGroup {
-    case .favorites:
-      sections = [groups.flatMap { projects[$0] ?? [] }.filter { favorites.contains($0.id) }]
-    case .group(let name):
-      sections = [projects[name] ?? []]
-    case nil:
-      sections = groups.compactMap { projects[$0] }
-    }
     var rows = [ProjectRow]()
-    for section in sections {
+    for (name, section) in order.sections(for: selectedGroup, favorites: favorites) {
       var visible = [(Project, [Chat])]()
       for project in section {
         let all = chats[project.id] ?? []
@@ -349,7 +343,9 @@ private struct WorkspaceTabs: View {
       }
       for (index, entry) in visible.enumerated() {
         rows.append(
-          ProjectRow(project: entry.0, chats: entry.1, groupCount: index == 0 ? visible.count : nil)
+          ProjectRow(
+            section: name, project: entry.0, chats: entry.1,
+            groupCount: index == 0 ? visible.count : nil)
         )
       }
     }
@@ -465,11 +461,12 @@ private struct WorkspaceTabs: View {
         ForEach(rows) { row in
           VStack(alignment: .leading, spacing: 10) {
             if let count = row.groupCount {
-              let group = row.project.group
+              let group = row.section
               HStack(spacing: 6) {
                 Image(
                   systemName: showingFavorites
-                    ? "star.fill" : group == "置顶项目" ? "pin.fill" : "square.stack.3d.up")
+                    ? "star.fill" : group == Project.pinnedGroup ? "pin.fill" : "square.stack.3d.up"
+                )
                 Text(showingFavorites ? groupLabel : group)
                 Text("\(count)").foregroundStyle(.tertiary)
               }.font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 7)
@@ -499,16 +496,16 @@ private struct WorkspaceTabs: View {
   func projectMenu(_ p: Project) -> some View {
     Menu {
       Menu {
-        ForEach(groups, id: \.self) { name in
+        ForEach(order.destinations, id: \.self) { name in
           Button {
             client.act("assignGroup", project: p.id, text: name)
           } label: {
-            if name == p.group { Label(name, systemImage: "checkmark") } else { Text(name) }
-          }.disabled(name == p.group)
+            if name == p.displayGroup { Label(name, systemImage: "checkmark") } else { Text(name) }
+          }.disabled(name == p.displayGroup)
         }
       } label: {
         Label("添加到项目分组", systemImage: "folder.badge.plus")
-      }
+      }.disabled(order.destinations.isEmpty)
       Button {
         title = ""
         grouping = p
@@ -534,7 +531,7 @@ private struct WorkspaceTabs: View {
           Circle().frame(width: 3.5, height: 3.5)
         }
       }.frame(width: 44, height: 46).contentShape(Rectangle())
-    }.accessibilityLabel("\(p.name) 项目菜单").accessibilityValue(p.group)
+    }.accessibilityLabel("\(p.name) 项目菜单").accessibilityValue(p.displayGroup)
       .menuOrder(.fixed)
       .id(groups)
   }

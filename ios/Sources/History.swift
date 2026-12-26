@@ -15,6 +15,13 @@ struct Project: Codable, Identifiable, Equatable {
   let id, group, name, mode: String
   let sourceGroup: String?
   let desktop, readOnly: Bool?
+
+  static let pinnedGroup = "置顶项目"
+
+  // Older clients could select the desktop-only group as a mobile override.
+  var displayGroup: String {
+    group == Self.pinnedGroup ? sourceGroup ?? group : group
+  }
 }
 
 struct ArchiveStatus: Codable, Equatable {

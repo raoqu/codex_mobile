@@ -11,7 +11,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.43、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.44、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.44（iOS 构建号 51）让桌面置顶项目在加入手机分组后继续显示在「置顶项目」。用 `./deploy.sh ios` 更新客户端，沿用已有主机、配对和中继。升级后同步目录即可恢复此前已分组的置顶项目，无需重新分组。`./dev.sh check` 检查分组顺序、收藏去重和旧版选择。模拟器 testPinnedProjectGroups 通过隔离的桌面索引验证加入已有组、新建组、重启、项目分布、桌面取消置顶和恢复默认分组。
 
 1.43（iOS 构建号 50）在系统分享列表中为每台启用分享且有可写默认项目的主机显示「创建会话」，副标题为「主机名 · 项目名」。用 `./deploy.sh ios` 更新客户端与内嵌分享扩展，沿用配对、主机和中继。升级后打开一次主应用，联网时自动补齐其他主机的分享目标。模拟器 testHostSharing 用两台隔离主机验证列表顺序、链接草稿和跨主机发送附件。testHostSwitch、testShareExtension、testShareLink 和快捷指令测试覆盖切换、移除及单主机流程。
 

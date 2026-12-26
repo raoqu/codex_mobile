@@ -121,6 +121,13 @@ for line in sys.stdin:
         if ephemeral:
             time.sleep(5)
             finish('{"title":"Phone title"}')
+        elif params["input"][0].get("text") in ("Pin desktop project", "Unpin desktop project"):
+            pinned = params["input"][0]["text"] == "Pin desktop project"
+            with sqlite3.connect(fixture_home() / ".codex-global-state.sqlite") as db:
+                db.execute("DELETE FROM settings WHERE scope='global' AND key='pinned-project-ids'")
+                if pinned:
+                    db.execute("""INSERT INTO settings VALUES('global','pinned-project-ids','["p"]')""")
+            finish("已在桌面置顶" if pinned else "已在桌面取消置顶")
         elif params["input"][0].get("text", "").startswith("Notebook share\n"):
             notebook = fixture_home().parent / "second"
             assert Path.cwd() == notebook

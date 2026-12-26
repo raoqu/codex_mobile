@@ -132,16 +132,15 @@ private struct ProjectDistribution: View {
     let canMove = order.visible.count > 1
     Section {
       if expanded {
-        let projects = Dictionary(grouping: client.data.projects, by: \.group)
         let chatsByProject = client.data.chats.reduce(into: [String: Int]()) { counts, chat in
           counts[chat.project, default: 0] += 1
         }
-        if projects.isEmpty {
+        if order.visible.isEmpty {
           Text("暂无项目").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity)
             .listRowBackground(Color.paper)
         } else {
           ForEach(order.visible, id: \.self) { name in
-            let members = projects[name, default: []]
+            let members = order.members[name, default: []]
             let chats = members.reduce(0) { $0 + chatsByProject[$1.id, default: 0] }
             distribution(name, count: members.count, chats: chats)
               .listRowInsets(
