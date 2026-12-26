@@ -548,7 +548,15 @@ final class Flow: XCTestCase {
     XCTAssertTrue(desktop.exists)
     select("全部")
     XCTAssertEqual(app.buttons.matching(identifier: "Desktop example 项目菜单").count, 2)
+    desktop.tap()
+    app.buttons["收藏"].firstMatch.tap()
+    let starred = app.buttons.matching(
+      NSPredicate(format: "label == 'Desktop example' AND value BEGINSWITH '已收藏'"))
+    XCTAssertEqual(starred.count, 2)
     capture("pinned-and-assigned")
+    desktop.tap()
+    app.buttons["取消收藏"].firstMatch.tap()
+    XCTAssertEqual(starred.count, 0)
 
     app.buttons["会话"].tap()
     let items = app.descendants(matching: .any)
@@ -588,18 +596,25 @@ final class Flow: XCTestCase {
     let picker = app.buttons["项目组筛选"]
     let local = app.buttons["codex-mobile 项目菜单"]
     let desktop = app.buttons["Desktop example 项目菜单"]
-    let star = app.buttons["收藏 codex-mobile"]
-    let unstar = app.buttons["取消收藏 codex-mobile"]
-    XCTAssertTrue(star.wait(for: \.isHittable, toEqual: true, timeout: 10))
-    XCTAssertLessThan(app.buttons["新建会话"].firstMatch.frame.midX, star.frame.midX)
-    XCTAssertLessThan(star.frame.midX, local.frame.midX)
-    XCTAssertEqual(star.frame.midY, local.frame.midY, accuracy: 1)
-    star.tap()
-    XCTAssertTrue(unstar.waitForExistence(timeout: 4))
-    app.buttons["收藏 Desktop example"].tap()
-    let removeDesktop = app.buttons["取消收藏 Desktop example"]
-    XCTAssertTrue(removeDesktop.waitForExistence(timeout: 4))
-    capture("project-stars")
+    let localName = app.buttons["codex-mobile"]
+    let desktopName = app.buttons["Desktop example"]
+    XCTAssertTrue(local.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    let add = app.buttons["新建会话"].firstMatch
+    XCTAssertEqual(add.frame.maxX, local.frame.minX, accuracy: 1)
+    XCTAssertEqual(localName.value as? String, "并行")
+    local.tap()
+    let favorite = app.buttons["收藏"].firstMatch
+    XCTAssertTrue(favorite.waitForExistence(timeout: 4))
+    XCTAssertFalse(app.buttons["取消收藏"].exists)
+    capture("project-favorite-menu")
+    favorite.tap()
+    XCTAssertEqual(localName.value as? String, "已收藏，并行")
+    XCTAssertEqual(desktopName.value as? String, "并行")
+    capture("project-star")
+    desktop.tap()
+    favorite.tap()
+    XCTAssertEqual(desktopName.value as? String, "已收藏，并行")
+    XCTAssertEqual(add.frame.maxX, local.frame.minX, accuracy: 1)
 
     picker.tap()
     let favorites = app.buttons["收藏"].firstMatch
@@ -616,11 +631,16 @@ final class Flow: XCTestCase {
 
     app.terminate()
     app.launch()
-    XCTAssertTrue(removeDesktop.waitForExistence(timeout: 10))
-    XCTAssertTrue(unstar.exists)
+    XCTAssertTrue(desktop.waitForExistence(timeout: 10))
+    XCTAssertEqual(desktopName.value as? String, "已收藏，并行")
+    XCTAssertEqual(localName.value as? String, "已收藏，并行")
     XCTAssertEqual(picker.value as? String, "收藏")
 
-    removeDesktop.tap()
+    desktop.tap()
+    let remove = app.buttons["取消收藏"].firstMatch
+    XCTAssertTrue(remove.waitForExistence(timeout: 4))
+    capture("project-unfavorite-menu")
+    remove.tap()
     XCTAssertTrue(desktop.waitForNonExistence(timeout: 4))
     XCTAssertTrue(local.exists)
     app.buttons["展开搜索"].tap()
@@ -630,15 +650,17 @@ final class Flow: XCTestCase {
     XCTAssertTrue(local.waitForNonExistence(timeout: 4))
     XCTAssertFalse(desktop.exists)
     app.buttons["收起搜索"].tap()
-    XCTAssertTrue(unstar.wait(for: \.isHittable, toEqual: true, timeout: 4))
-    unstar.tap()
+    XCTAssertTrue(local.wait(for: \.isHittable, toEqual: true, timeout: 4))
+    local.tap()
+    remove.tap()
     XCTAssertTrue(app.staticTexts["暂无收藏项目"].waitForExistence(timeout: 4))
     XCTAssertEqual(picker.value as? String, "收藏")
     capture("favorites-empty")
     picker.tap()
     app.buttons["全部"].firstMatch.tap()
-    XCTAssertTrue(star.waitForExistence(timeout: 4))
-    XCTAssertTrue(app.buttons["收藏 Desktop example"].exists)
+    XCTAssertTrue(local.waitForExistence(timeout: 4))
+    XCTAssertEqual(localName.value as? String, "并行")
+    XCTAssertEqual(desktopName.value as? String, "并行")
   }
 
   @MainActor
@@ -857,9 +879,9 @@ final class Flow: XCTestCase {
     group.tap()
     app.buttons["UI 验证"].firstMatch.tap()
     XCTAssertEqual(group.value as? String, "UI 验证")
-    app.buttons["收藏 codex-mobile"].tap()
-    let unstar = app.buttons["取消收藏 codex-mobile"]
-    XCTAssertTrue(unstar.waitForExistence(timeout: 4))
+    first.tap()
+    app.buttons["收藏"].firstMatch.tap()
+    XCTAssertEqual(app.buttons["codex-mobile"].value as? String, "已收藏，并行")
     let settings = app.buttons["连接设置"]
     settings.tap()
     XCTAssertTrue(app.buttons["连接 Studio"].waitForExistence(timeout: 5))
@@ -868,7 +890,7 @@ final class Flow: XCTestCase {
     app.buttons["连接 Notebook"].tap()
     XCTAssertTrue(second.waitForExistence(timeout: 8))
     XCTAssertFalse(first.exists)
-    XCTAssertTrue(app.buttons["收藏 sample"].exists)
+    XCTAssertEqual(app.buttons["sample"].value as? String, "并行")
     XCTAssertEqual(group.value as? String, "全部")
     XCTAssertEqual(settings.value as? String, "Notebook 中继已连接")
     group.tap()
@@ -925,8 +947,9 @@ final class Flow: XCTestCase {
     app.buttons["连接 Studio"].tap()
     XCTAssertTrue(first.waitForExistence(timeout: 8))
     XCTAssertFalse(second.exists)
-    XCTAssertTrue(unstar.wait(for: \.isHittable, toEqual: true, timeout: 4))
-    unstar.tap()
+    XCTAssertEqual(app.buttons["codex-mobile"].value as? String, "已收藏，并行")
+    first.tap()
+    app.buttons["取消收藏"].firstMatch.tap()
     XCTAssertEqual(group.value as? String, "UI 验证")
     XCTAssertFalse(app.buttons["Desktop example"].exists)
     group.tap()

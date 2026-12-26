@@ -485,7 +485,7 @@ private struct WorkspaceTabs: View {
           ContentUnavailableView.search(text: filter)
         } else if rows.isEmpty && showingFavorites {
           ContentUnavailableView(
-            "暂无收藏项目", systemImage: "star", description: Text("切换到「全部」，点项目右侧的星标即可收藏。"))
+            "暂无收藏项目", systemImage: "star", description: Text("切换到「全部」，点项目右侧的「⋮」，选择「收藏」。"))
         } else if rows.isEmpty {
           ContentUnavailableView("该项目组暂无项目", systemImage: "folder")
         }
@@ -493,8 +493,14 @@ private struct WorkspaceTabs: View {
     }.scrollDismissesKeyboard(.interactively).refreshable { await client.refresh() }
   }
 
-  func projectMenu(_ p: Project) -> some View {
+  func projectMenu(_ p: Project, favorite: Bool) -> some View {
     Menu {
+      Button {
+        toggleFavorite(p.id)
+      } label: {
+        Label(favorite ? "取消收藏" : "收藏", systemImage: favorite ? "star.slash" : "star")
+      }
+      Divider()
       Menu {
         ForEach(order.destinations, id: \.self) { name in
           Button {
@@ -538,6 +544,7 @@ private struct WorkspaceTabs: View {
 
   func block(_ p: Project, chats: [Chat]) -> some View {
     let favorite = favorites.contains(p.id)
+    let mode = p.mode == "serial" ? "串行" : "并行"
     let open = !chats.isEmpty && (!collapsed.contains(p.id) || !filter.isEmpty)
     let full = showAll.contains(p.id) || !filter.isEmpty
     let visible = full ? chats : Array(chats.prefix(3))
@@ -550,7 +557,13 @@ private struct WorkspaceTabs: View {
         } label: {
           HStack(spacing: 8) {
             Image(systemName: open ? "folder.fill" : "folder").foregroundStyle(Color.iris)
-            Text(p.name).font(.headline).lineLimit(1)
+            HStack(spacing: 5) {
+              Text(p.name).font(.headline).lineLimit(1)
+              if favorite {
+                Image(systemName: "star.fill").font(.caption2).foregroundStyle(.orange)
+                  .fixedSize().accessibilityHidden(true)
+              }
+            }
             if p.mode == "serial" { SerialIndicator() }
             if !chats.isEmpty {
               Image(systemName: "chevron.down").font(.caption2.bold()).foregroundStyle(.secondary)
@@ -558,7 +571,7 @@ private struct WorkspaceTabs: View {
             }
           }.frame(maxWidth: .infinity, minHeight: 46, alignment: .leading).contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(chats.isEmpty)
-          .accessibilityLabel(p.name).accessibilityValue(p.mode == "serial" ? "串行" : "并行")
+          .accessibilityLabel(p.name).accessibilityValue(favorite ? "已收藏，\(mode)" : mode)
         if p.readOnly == true {
           Image(systemName: "eye").foregroundStyle(.secondary).accessibilityLabel("仅查看")
         } else {
@@ -569,14 +582,7 @@ private struct WorkspaceTabs: View {
               Rectangle())
           }.accessibilityLabel("新建会话").accessibilityIdentifier("new-chat-\(p.id)")
         }
-        Button {
-          toggleFavorite(p.id)
-        } label: {
-          Image(systemName: favorite ? "star.fill" : "star").font(.headline)
-            .foregroundStyle(favorite ? Color.orange : Color.secondary)
-            .frame(width: 44, height: 46).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel(favorite ? "取消收藏 \(p.name)" : "收藏 \(p.name)")
-        projectMenu(p)
+        projectMenu(p, favorite: favorite)
       }.padding(.leading, 14).padding(.trailing, 2)
       if open {
         Divider().padding(.horizontal, 14)

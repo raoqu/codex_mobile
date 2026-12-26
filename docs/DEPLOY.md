@@ -11,7 +11,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.46、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.46.1、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.46.1（iOS 构建号 54）将「收藏」和「取消收藏」移到项目「⋮」菜单，已收藏的项目在名称后显示小星标。用 `./deploy.sh ios` 更新客户端，保留已有收藏、配对、主机和中继。模拟器 testProjectFavorites 检查菜单操作、列表标记和重启恢复，testHostSwitch 检查主机切换，testPinnedProjectGroups 检查同一项目在两个分组中的标记同步。
 
 1.46（iOS 构建号 53）在手机上缓存最近查看的 10 个原件。用 `./deploy.sh ios` 更新客户端，沿用配对、主机和中继。打开已缓存的文件时，点右上角刷新按钮可重新下载 Mac 上的版本。`./dev.sh check` 中的 scripts/file-cache-check.swift 验证 LRU 顺序、缩略图不提升顺序、重启、主机隔离与清理。模拟器 testReceivedFiles 检查重启后打开缓存图片、IPA 和文本，以及手动刷新。
 
