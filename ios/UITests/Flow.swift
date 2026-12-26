@@ -1562,9 +1562,14 @@ final class Flow: XCTestCase {
     let url = "https://example.invalid/models/Example-3.3-flash"
     let app = openExample("Review [\(url)](\(url))\nSee [details](https://example.invalid/docs)")
     XCTAssertTrue(app.staticTexts["收到原始 Markdown"].waitForExistence(timeout: 8))
+    let body = app.staticTexts.matching(
+      NSPredicate(format: "label == %@", "Review \(url)\nSee details"))
     func checkLinks() {
+      // The conversation is still in the hierarchy behind the replay sheet.
+      XCTAssertTrue(body.allElementsBoundByIndex.contains { $0.isHittable })
+      // Older SwiftUI versions expose the entire paragraph as one static text.
+      guard #available(iOS 26, *) else { return }
       for label in [url, "details"] {
-        // The conversation is still in the hierarchy behind the replay sheet.
         let links = app.links.matching(NSPredicate(format: "label == %@", label))
         XCTAssertTrue(links.allElementsBoundByIndex.contains { $0.isHittable }, label)
       }
