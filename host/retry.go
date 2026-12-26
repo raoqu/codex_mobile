@@ -13,7 +13,7 @@ import (
 // Only a rejection *before* turn/start is eligible. Older hosts persisted
 // the explicit error and the number of automatic retries instead of a flag.
 func (j *Job) unsent() bool {
-	return j.Status == "failed" && !j.Compact && j.Turn == "" &&
+	return !j.Goal && j.Status == "failed" && !j.Compact && j.Turn == "" &&
 		(j.Retry == "original" || j.Retry == "" && j.WriterRetries > 0 && strings.HasPrefix(j.Error, "其他窗口仍占用这个会话，本条消息尚未发送。"))
 }
 

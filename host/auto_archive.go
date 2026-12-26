@@ -88,7 +88,7 @@ func (s *Store) nextArchive() *Chat {
 	}
 	groups := make(map[string][]*Chat)
 	for _, c := range s.Chats {
-		if !c.archiveEligible(projects[c.Project]) || busy[c.ID] || s.active[c.ID] != nil {
+		if s.currentGoal(c.ID) || !c.archiveEligible(projects[c.Project]) || busy[c.ID] || s.active[c.ID] != nil {
 			continue
 		}
 		activity[c.ID] = max(activity[c.ID], c.Updated, c.native.at*1000)

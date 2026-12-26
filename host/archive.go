@@ -34,7 +34,7 @@ func (s *Store) archiveLocked(ctx context.Context, c *Chat, automatic bool) erro
 	if c.Hidden {
 		return nil
 	}
-	if c.archiving || c.Busy || s.active[c.ID] != nil || slices.ContainsFunc(s.Jobs, func(j *Job) bool {
+	if s.currentGoal(c.ID) || c.archiving || c.Busy || s.active[c.ID] != nil || slices.ContainsFunc(s.Jobs, func(j *Job) bool {
 		return j.Chat == c.ID && (j.Status == "running" || j.waiting())
 	}) {
 		return errors.New("会话正在执行或排队，请等待任务结束后归档")

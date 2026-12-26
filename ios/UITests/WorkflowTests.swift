@@ -33,6 +33,13 @@ final class WorkflowTests: XCTestCase {
       .firstMatch
     if !approved.isHittable { app.swipeDown() }
     XCTAssertTrue(approved.waitForExistence(timeout: 6))
+    app.swipeDown()
+    let order = app.buttons["选择并排序已通过的设计（1）"]
+    XCTAssertTrue(order.waitForExistence(timeout: 5))
+    order.tap()
+    app.buttons["开始执行 /goal（1）"].tap()
+    app.buttons["批准并执行"].tap()
+    XCTAssertTrue(app.staticTexts["模拟已完成，等待发布核验"].firstMatch.waitForExistence(timeout: 12))
   }
 
   @MainActor

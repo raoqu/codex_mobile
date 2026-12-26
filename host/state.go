@@ -66,6 +66,9 @@ type Item struct {
 	Detail      string       `json:"detail,omitempty"`
 }
 type Job struct {
+	Goal          bool `json:"goal,omitempty"`
+	ResumeGoal    bool `json:"resumeGoal,omitempty"`
+	before, after string
 	Plan          string       `json:"plan,omitempty"`
 	Feature       string       `json:"feature,omitempty"`
 	Analysis      string       `json:"analysis,omitempty"`
@@ -215,6 +218,7 @@ func load(ctx context.Context, path string, exec engine) (*Store, error) {
 			j.FolderWait = ""
 			j.Status = "interrupted"
 			j.Error = "主机重启，未重放任务。请核对改动后再继续。"
+			s.finishGoal(j)
 		}
 	}
 	return s, nil
@@ -313,6 +317,7 @@ func (s *Store) schedule() {
 		if c.Hidden || p.Hidden || c.ReadOnly || p.ReadOnly {
 			j.Status = "canceled"
 			j.Error = "项目或会话已不可用"
+			s.finishGoal(j)
 			s.commit()
 			continue
 		}
@@ -372,8 +377,16 @@ func (s *Store) work(r *run) {
 		r.analysisCancel = cancel
 		s.Unlock()
 	}
+	var before, after string
+	if r.job.Goal {
+		before = revisionAt(ctx, r.path)
+	}
 	e := s.execute(ctx, s, r)
+	if r.job.Goal && e == nil {
+		after = revisionAt(ctx, r.path)
+	}
 	s.Lock()
+	r.job.before, r.job.after = before, after
 	defer s.Unlock()
 	j := r.job
 	j.expireQuestions()
@@ -437,6 +450,7 @@ func (s *Store) work(r *run) {
 	close(r.done)
 	delete(s.active, j.Chat)
 	s.finishAnalysis(j)
+	s.finishGoal(j)
 	s.commit()
 	s.schedule()
 }
@@ -525,6 +539,9 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 		if c == nil || c.Hidden || c.archiving || c.Analysis {
 			return "", invalid
 		}
+		if s.currentGoal(c.ID) && a.Op != "cancel" && a.Op != "stop" && a.Op != "steer" && a.Op != "answer" {
+			return "", errors.New("请在项目计划管理执行中的目标")
+		}
 		switch a.Op {
 		case "retry", "forkRetry":
 			if i < 0 {
@@ -600,6 +617,7 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 					return "", errQueueChanged
 				}
 				s.Jobs[i].Status = "canceled"
+				s.finishGoal(s.Jobs[i])
 			case "up":
 				for k := i - 1; k >= 0; k-- {
 					if s.Jobs[k].Chat == a.Chat && s.Jobs[k].Status == "queued" {

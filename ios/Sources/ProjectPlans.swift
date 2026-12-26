@@ -162,7 +162,12 @@ struct PlanDetail: View {
           Text(client.data.projects.first { $0.id == plan.project }?.name ?? summary.title)
             .textCase(nil)
         }
-        if (summary.planningVersion ?? 0) >= 3 {
+        if (summary.planningVersion ?? 0) >= 4 {
+          GoalPanel(plan: plan, ready: ready && plan.task == nil) { kind, ids, text in
+            change(kind, ids: ids, text: text)
+          }
+        }
+        if !plan.locked && (summary.planningVersion ?? 0) >= 3 {
           let missing = plan.features.filter {
             $0.decision == "accepted" && ($0.designs == nil || $0.stale == true)
           }
@@ -175,7 +180,7 @@ struct PlanDetail: View {
             }
           }
         }
-        proposals(plan)
+        if !plan.locked { proposals(plan) }
       } else if error == nil {
         if client.online && summary == nil { Text("正在同步计划，或项目已不可用") } else { ProgressView("载入计划") }
       }
@@ -184,7 +189,7 @@ struct PlanDetail: View {
     .task(id: "\(summary?.version ?? 0)-\(client.online)-\(reload)") { await fetch() }
     .refreshable { await fetch() }
     .safeAreaInset(edge: .bottom) {
-      if !selected.isEmpty {
+      if !selected.isEmpty && detail?.locked == false {
         Button("采纳到待办（\(selected.count)）") { change("accepted", ids: Array(selected)) }
           .buttonStyle(.borderedProminent).controlSize(.large).disabled(
             !ready || detail?.task != nil
@@ -241,7 +246,7 @@ struct PlanDetail: View {
 
   @ViewBuilder private func proposals(_ plan: ProjectPlan) -> some View {
     ForEach(["review", "accepted", "later", "rejected"], id: \.self) { state in
-      let items = plan.features.filter { $0.decision == state }
+      let items = plan.features.filter { $0.decision == state && $0.delivered != true }
       if let first = items.first {
         Section("\(state=="accepted" ? "待办" : first.label)（\(items.count)）") {
           ForEach(items) { item in

@@ -24,6 +24,9 @@ type planSummary struct {
 	Accepted        int    `json:"accepted"`
 }
 type plan struct {
+	Current   string   `json:"current,omitempty"`
+	Sequence  []string `json:"sequence,omitempty"`
+	Pause     bool     `json:"pause,omitempty"`
 	Remaining []string `json:"remaining,omitempty"`
 	Question  string   `json:"question,omitempty"`
 	planSummary
@@ -44,6 +47,13 @@ type proposal struct {
 	Criteria     string `json:"criteria"`
 }
 type feature struct {
+	Chat       string       `json:"chat,omitempty"`
+	Job        string       `json:"job,omitempty"`
+	GoalState  string       `json:"goalState,omitempty"`
+	Tokens     int64        `json:"tokens,omitempty"`
+	Seconds    int64        `json:"seconds,omitempty"`
+	Report     string       `json:"report,omitempty"`
+	Delivered  bool         `json:"delivered,omitempty"`
 	Designs    []design     `json:"designs,omitempty"`
 	Discussion []discussion `json:"discussion,omitempty"`
 	Approved   bool         `json:"approved,omitempty"`
@@ -87,6 +97,9 @@ func (p *plan) update() {
 		case "review":
 			p.Pending++
 		case "accepted":
+			if f.Delivered {
+				continue
+			}
 			p.Accepted++
 			if len(f.Designs) > 0 && !f.Approved {
 				p.ReviewDesigns++
@@ -153,6 +166,18 @@ func (s *Store) planAction(project *Project, a *planCommand) (string, error) {
 				}
 			}
 			return "", invalid
+		}
+		if p.locked() || a.Kind == "start" {
+			if err := s.executePlan(p, a); err != nil {
+				return "", err
+			}
+			p.update()
+			return p.ID, nil
+		}
+		for _, id := range a.IDs {
+			if f := p.feature(id); f != nil && f.Delivered {
+				return "", invalid
+			}
 		}
 		switch a.Kind {
 		case "design", "discuss", "approve", "hold", "revise":

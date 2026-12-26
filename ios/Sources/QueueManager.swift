@@ -63,7 +63,9 @@ struct QueueManager: View {
                   Button("删除", systemImage: "trash") {
                     cancel(job, version: token)
                   }.tint(.red).accessibilityHint("取消这条排队任务")
-                  if !job.compact && chat.readOnly != true && project.readOnly != true {
+                  if !job.compact && job.goal != true && chat.readOnly != true
+                    && project.readOnly != true
+                  {
                     Button("修改", systemImage: "pencil") {
                       editing = QueueEdit(job: job, version: token, title: chat.title)
                     }.tint(.indigo)

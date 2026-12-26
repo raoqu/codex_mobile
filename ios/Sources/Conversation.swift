@@ -239,7 +239,7 @@ struct Conversation: View {
                 }
               }
             }.tint(.red).accessibilityHint("取消这条排队任务")
-            if !job.compact, !unavailable, let version = versions?[job.id] {
+            if !job.compact, job.goal != true, !unavailable, let version = versions?[job.id] {
               Button("修改", systemImage: "pencil") {
                 queueEdit = QueueEdit(job: job, version: version, title: chat.title)
               }.tint(Color(red: 0, green: 0.47, blue: 0.46))
@@ -249,7 +249,7 @@ struct Conversation: View {
                 sortJobID = job.id
               }.tint(.indigo)
             }
-            if let active = running, chat.running, !active.compact, !job.compact,
+            if let active = running, chat.running, !active.compact, !job.compact, job.goal != true,
               active.turn != nil, steering == nil, !unavailable
             {
               Button("引导", systemImage: "arrow.turn.down.right") {

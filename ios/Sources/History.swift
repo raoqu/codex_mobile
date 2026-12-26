@@ -256,6 +256,7 @@ struct Job: Codable, Identifiable, Equatable {
   var summary: String?
   var waitingForFolder: String?
   let writerRetries: Int?
+  var goal: Bool?
   var retry: String?
   var branch: String?
   var items: [Item]?
@@ -362,6 +363,10 @@ struct PlanSummary: Decodable, Equatable, Identifiable {
   let created: Int64
   var subtitle: String {
     switch status {
+    case "executing": return "正在执行目标"
+    case "blocked": return "执行受阻"
+    case "paused": return "后续已暂停"
+    case "verify": return "待核验发布"
     case "scan": return "正在体检"
     case "design": return "正在完善设计"
     case "discuss": return "正在分析问题"
@@ -371,7 +376,8 @@ struct PlanSummary: Decodable, Equatable, Identifiable {
     }
   }
   var needsReview: Bool {
-    status == "failed" || (status == "review" && (pending > 0 || (reviewDesigns ?? 0) > 0))
+    ["blocked", "paused", "verify", "failed"].contains(status)
+      || (status == "review" && (pending > 0 || (reviewDesigns ?? 0) > 0))
   }
 }
 
@@ -380,6 +386,10 @@ struct ProjectPlan: Decodable, Identifiable {
   let version: Int
   let features: [PlanFeature]
   let error, task: String?
+  let current: String?
+  let sequence: [String]?
+  let pause: Bool?
+  var locked: Bool { current != nil || sequence?.isEmpty == false }
 }
 
 struct FeatureDesign: Decodable {
@@ -396,6 +406,20 @@ struct PlanFeature: Decodable, Identifiable {
     decision: String
   let note: String?
   let approved, stale: Bool?
+  let chat, goalState, report: String?
+  let delivered: Bool?
+  let tokens, seconds: Int?
+  var goalLabel: String {
+    switch goalState {
+    case "queued": return "排队中"
+    case "active": return "正在执行 /goal"
+    case "complete": return "原生目标已完成"
+    case "blocked": return "目标受阻"
+    case "paused": return "目标已暂停"
+    case "usageLimited", "budgetLimited": return "额度或预算已用尽"
+    default: return "请核对执行结果"
+    }
+  }
   let designs: [FeatureDesign]?
   let discussion: [FeatureDiscussion]?
   var label: String {

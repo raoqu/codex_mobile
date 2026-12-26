@@ -19,6 +19,7 @@ type message struct {
 	Method string
 	Params json.RawMessage
 	Result struct {
+		Goal           *nativeGoal
 		Thread         struct{ ID, ProjectID string }
 		Sandbox        struct{ Type string }
 		ApprovalPolicy json.RawMessage
@@ -32,6 +33,7 @@ type turn struct {
 	Error      *struct{ Message string }
 }
 type event struct {
+	Goal                            *nativeGoal
 	ThreadID, TurnID, ItemID, Delta string
 	RequestID                       json.RawMessage
 	Turn                            turn
@@ -112,7 +114,11 @@ func codex(ctx context.Context, s *Store, r *run) error {
 			}
 		}
 	}
-	cmd := exec.CommandContext(ctx, bin, "app-server", "--listen", "stdio://")
+	args := []string{"app-server", "--listen", "stdio://"}
+	if r.job.Goal {
+		args = append([]string{"--enable", "goals"}, args...)
+	}
+	cmd := exec.CommandContext(ctx, bin, args...)
 	if r.desktop != nil {
 		cmd.Env = append(os.Environ(), "CODEX_HOME="+r.desktop.home)
 	}
@@ -156,7 +162,7 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 	}
 	messages := make(chan message, 64)
 	go readRPC(ctx, out, messages)
-	if e = send(1, "initialize", initializeParams(r.projectID != "" || j.Analysis != "")); e != nil {
+	if e = send(1, "initialize", initializeParams(r.projectID != "" || j.Analysis != "" || j.Goal)); e != nil {
 		return e
 	}
 	thread := r.thread
@@ -177,6 +183,9 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 	pending := map[string]control{}
 	requests := inputRequests{}
 	seq := 4
+	awaitingGoal := false
+	turnActive := false
+	goalQueries := map[string]bool{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -243,6 +252,29 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 				if v.Turn.ID != "" {
 					v.TurnID = v.Turn.ID
 				}
+				if j.Goal {
+					switch m.Method {
+					case "thread/goal/updated":
+						if e = s.observeGoal(j, thread, v.Goal); e != nil {
+							return e
+						}
+						continue
+					case "thread/goal/cleared":
+						return errors.New("目标已清除")
+					case "turn/started":
+						if v.Turn.ID == "" || turnActive && j.Turn != v.Turn.ID {
+							return errors.New("目标轮次不一致")
+						}
+						turnActive = true
+						s.Lock()
+						j.Summary = ""
+						j.Turn = v.Turn.ID
+						s.commit()
+						s.Unlock()
+						timer.Stop()
+						continue
+					}
+				}
 				if j.Turn != "" && v.TurnID != "" && j.Turn != v.TurnID {
 					continue
 				}
@@ -264,6 +296,19 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 					}
 					if v.Turn.Status != "completed" {
 						return fmt.Errorf("Codex: %s", v.Turn.Status)
+					}
+					if j.Goal {
+						if !turnActive {
+							return errors.New("目标没有对应的运行轮次")
+						}
+						turnActive = false
+						seq++
+						goalQueries[fmt.Sprint(seq)] = true
+						timer.Reset(startupTimeout)
+						if e = send(seq, "thread/goal/get", object{"threadId": thread}); e != nil {
+							return e
+						}
+						continue
 					}
 					return nil
 				default:
@@ -310,7 +355,32 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 				}
 				return errors.New(m.Error.Message)
 			}
+			if goalQueries[id] {
+				delete(goalQueries, id)
+				if e = s.observeGoal(j, thread, m.Result.Goal); e != nil {
+					return e
+				}
+				if !turnActive && len(goalQueries) == 0 && m.Result.Goal.Status != "active" {
+					if awaitingGoal {
+						return errors.New("设置目标尚未确认")
+					}
+					return goalEnd(m.Result.Goal)
+				}
+				continue
+			}
 			switch id {
+			case "-1":
+				if !j.ResumeGoal || !j.Goal {
+					return invalid
+				}
+				if e = s.observeGoal(j, thread, m.Result.Goal); e != nil {
+					return e
+				}
+				if m.Result.Goal.Status == "complete" {
+					return nil
+				}
+				awaitingGoal = true
+				e = send(3, "thread/goal/set", object{"threadId": thread, "status": "active", "origin": "user"})
 			case "1":
 				if e = send(0, "initialized", object{}); e != nil {
 					return e
@@ -389,7 +459,15 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 				submitted = true
 				timer.Reset(startupTimeout)
 				p := object{"threadId": thread}
-				if j.Compact {
+				if j.Goal {
+					if j.ResumeGoal {
+						e = send(-1, "thread/goal/get", p)
+					} else {
+						awaitingGoal = true
+						p["objective"], p["status"], p["origin"] = j.Prompt, "active", "user"
+						e = send(3, "thread/goal/set", p)
+					}
+				} else if j.Compact {
 					e = send(3, "thread/compact/start", p)
 				} else {
 					p["input"] = inputs
@@ -402,6 +480,16 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 					e = send(3, "turn/start", p)
 				}
 			case "3":
+				if j.Goal {
+					awaitingGoal = false
+					if e = s.observeGoal(j, thread, m.Result.Goal); e != nil {
+						return e
+					}
+					if !turnActive && m.Result.Goal.Status != "active" {
+						return goalEnd(m.Result.Goal)
+					}
+					continue
+				}
 				if m.Result.Turn.ID != "" {
 					timer.Stop()
 					s.Lock()

@@ -12,7 +12,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.57、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.58、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.58（构建号 72）增加原生 Goal 逐项执行。用 ./deploy.sh ios 与 ./deploy.sh host 更新两端。独立 CLI 需要支持实验性 goals，桌面项目使用内置 CLI。目标受阻先核对原会话。若更新当前 Mac 服务，等待任务退出和队列清空后，按固定签名和路径从服务外部署，核验 commit 与健康后再确认交付。TestGoalTurns、TestGoalSequence 和 WorkflowTests 使用模拟协议，不会执行真实功能。
 
 1.57（构建号 71）增加项目计划中的设计、讨论和审批。用 ./deploy.sh ios 和 ./deploy.sh host 更新两端，主机升级前先等待分析结束。TestDesignReview 验证批次、版本、失效和依赖。无需更新中继。
 

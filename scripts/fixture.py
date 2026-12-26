@@ -55,6 +55,7 @@ def record_thread(prompt):
         db.execute("INSERT INTO thread_turns VALUES(?,'round',1,?,'completed','u','a',?)", (thread, now, now))
 
 
+goal=None
 for line in sys.stdin:
     m = json.loads(line)
     if "id" not in m:
@@ -105,6 +106,16 @@ for line in sys.stdin:
         ephemeral = params.get("ephemeral", False)
         modes = {"workspace-write": "workspaceWrite", "danger-full-access": "dangerFullAccess", "read-only": "readOnly"}
         emit(id=m["id"], result=dict(thread=dict(id=thread, projectId=project), approvalPolicy=params["approvalPolicy"], sandbox=dict(type=modes[params["sandbox"]])))
+    elif m["method"]=="thread/goal/set":
+        assert params["status"]=="active" and "样例分组" in params["objective"]
+        goal=dict(threadId=thread, objective=params["objective"],status="active",tokensUsed=12,timeUsedSeconds=2)
+        emit(id=m["id"],result=dict(goal=goal))
+        event("turn/started", turn=dict(id="round"))
+        goal["status"]="complete"
+        event("thread/goal/updated",goal=goal)
+        finish("模拟已完成，等待发布核验")
+    elif m["method"]=="thread/goal/get":
+        emit(id=m["id"],result=dict(goal=goal))
     elif m["method"] == "thread/archive":
         with sqlite3.connect(fixture_home() / "state_5.sqlite") as db:
             db.execute("UPDATE threads SET archived=1 WHERE id=?", (params["threadId"],))
