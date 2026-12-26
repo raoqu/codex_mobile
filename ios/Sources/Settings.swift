@@ -37,7 +37,7 @@ struct WorkspaceSettings: View {
     List {
       Section {
         row("主机", icon: "desktopcomputer", value: client.pair?.label ?? "", action: showHosts)
-        row("任务模板", icon: "doc.on.doc", value: "所有项目") { tasks = true }
+        row("任务模板", icon: "doc.on.doc", value: "全局") { tasks = true }
         row("自动归档", icon: "archivebox", value: archiveSummary) {
           managingArchives = true
         }.disabled(client.data.autoArchive == nil)
@@ -104,7 +104,14 @@ struct WorkspaceSettings: View {
     .sheet(isPresented: $choosing) {
       ShareProjectPicker(order: order).preferredColorScheme(appearance.scheme)
     }
-    .sheet(isPresented: $tasks) { TaskTemplateList().preferredColorScheme(appearance.scheme) }
+    .sheet(isPresented: $tasks) {
+      NavigationStack {
+        TaskTemplateSettings(scope: nil)
+          .toolbar {
+            ToolbarItem(placement: .confirmationAction) { Button("完成") { tasks = false } }
+          }
+      }.preferredColorScheme(appearance.scheme)
+    }
     .sheet(isPresented: $managingTemplates) {
       ShareTemplateSettings().preferredColorScheme(appearance.scheme)
     }

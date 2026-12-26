@@ -123,6 +123,110 @@ final class WorkflowTests: XCTestCase {
   }
 
   @MainActor
+  func testOptionalGlobalTemplate() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    let name = "Global" + String(UUID().uuidString.prefix(6))
+    app.launch()
+    XCTAssertTrue(app.buttons["设置"].waitForExistence(timeout: 10))
+    app.buttons["设置"].tap()
+    app.buttons["任务模板"].tap()
+    app.buttons["新建任务模板"].tap()
+    let toggle = app.switches["默认加入项目"].firstMatch
+    XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+    toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
+    let title = app.textFields["模板名称"]
+    title.tap()
+    title.typeText(name)
+    let prompt = app.textViews.firstMatch
+    prompt.tap()
+    prompt.typeText("optional prompt")
+    app.buttons["保存"].tap()
+    app.navigationBars["任务模板"].buttons["完成"].tap()
+    app.launch()
+    let menu = app.buttons["codex-mobile 项目菜单"].firstMatch
+    XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    menu.tap()
+    app.buttons["从模板创建任务"].tap()
+    let manage = app.buttons["管理项目模板"].firstMatch
+    XCTAssertTrue(manage.waitForExistence(timeout: 5))
+    let pick = app.collectionViews.buttons[name].firstMatch
+    XCTAssertFalse(pick.exists)
+    manage.tap()
+    let add = app.switches[name].firstMatch
+    if !add.isHittable { app.swipeUp() }
+    XCTAssertTrue(add.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertEqual(add.value as? String, "0")
+    add.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
+    app.navigationBars["项目模板"].buttons.firstMatch.tap()
+    if !pick.isHittable { app.swipeUp() }
+    XCTAssertTrue(pick.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    pick.tap()
+    let input = app.descendants(matching: .any)["composer"].firstMatch
+    XCTAssertTrue(input.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertEqual(input.value as? String, "optional prompt")
+  }
+
+  @MainActor
+  func testProjectTemplates() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    let local = "Local" + String(UUID().uuidString.prefix(6))
+    let global = "代码审查"
+    func open(_ project: String, _ action: String) {
+      let menu = app.buttons[project + " 项目菜单"].firstMatch
+      XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 10))
+      menu.tap()
+      app.buttons[action].tap()
+    }
+    func toggleGlobal(_ enabled: Bool) {
+      let toggle = app.switches[global].firstMatch
+      XCTAssertTrue(toggle.waitForExistence(timeout: 4))
+      XCTAssertEqual(toggle.value as? String, enabled ? "0" : "1")
+      toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
+      XCTAssertEqual(toggle.value as? String, enabled ? "1" : "0")
+    }
+
+    app.launch()
+    open("codex-mobile", "管理项目模板")
+    toggleGlobal(false)
+    app.buttons["新建任务模板"].tap()
+    let name = app.textFields["模板名称"]
+    name.tap()
+    name.typeText(local)
+    let prompt = app.textViews.firstMatch
+    prompt.tap()
+    prompt.typeText("local prompt")
+    app.buttons["保存"].tap()
+    XCTAssertTrue(app.buttons[local].firstMatch.waitForExistence(timeout: 5))
+
+    app.launch()
+    open("Desktop example", "从模板创建任务")
+    XCTAssertTrue(app.collectionViews.buttons[global].firstMatch.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons[local].firstMatch.exists)
+
+    app.launch()
+    open("codex-mobile", "从模板创建任务")
+    let pick = app.collectionViews.buttons[local].firstMatch
+    XCTAssertTrue(pick.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertFalse(app.collectionViews.buttons[global].firstMatch.exists)
+    pick.tap()
+    let input = app.descendants(matching: .any)["composer"].firstMatch
+    XCTAssertTrue(input.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertEqual(input.value as? String, "local prompt")
+    app.buttons["任务模板"].tap()
+    XCTAssertTrue(pick.waitForExistence(timeout: 4))
+    XCTAssertFalse(app.collectionViews.buttons[global].firstMatch.exists)
+    XCTAssertFalse(app.buttons["项目体检"].exists)
+    app.buttons["管理项目模板"].tap()
+    toggleGlobal(true)
+    app.navigationBars["项目模板"].buttons.firstMatch.tap()
+    app.collectionViews.buttons[global].firstMatch.tap()
+    XCTAssertTrue(input.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertTrue((input.value as? String)?.hasPrefix("local prompt\n\n请审查") == true)
+  }
+
+  @MainActor
   func testTemplateDraft() {
     continueAfterFailure = false
     let app = XCUIApplication()

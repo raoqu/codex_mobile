@@ -43,6 +43,7 @@ import SwiftUI
 
 enum Destination: Hashable {
   case queue
+  case templates(String)
   case plans(String)
   case plan(String)
   case draft(String, imported: ShortcutDraft? = nil, templates: Bool = false)
@@ -213,6 +214,14 @@ private struct WorkspaceTabs: View {
       .navigationDestination(for: Destination.self) { destination in
         switch destination {
         case .queue: QueueManager()
+        case .templates(let id):
+          if let pin = client.pair?.pin,
+            let project = client.data.projects.first(where: { $0.id == id })
+          {
+            TaskTemplateSettings(scope: TemplateScope(pin: pin, project: id, name: project.name))
+          } else {
+            ContentUnavailableView("项目已移出列表", systemImage: "folder")
+          }
         case .plans(let project):
           ProjectPlans(id: project) { id in if path.last == destination { path.append(.plan(id)) } }
         case .plan(let id): PlanDetail(id: id)
@@ -271,7 +280,7 @@ private struct WorkspaceTabs: View {
           if let chat = client.data.chats.first(where: { $0.id == id }) {
             client.openedProject(chat.project)
           }
-        case .queue, .plan, .plans, nil: break
+        case .queue, .plan, .plans, .templates, nil: break
         }
         client.select(ids.last?.selected ?? "", queue: ids.last == .queue)
       }
@@ -541,6 +550,9 @@ private struct WorkspaceTabs: View {
       if p.readOnly != true {
         Button("从模板创建任务", systemImage: "doc.on.doc") {
           if path.isEmpty { path = [.draft(p.id, templates: true)] }
+        }
+        Button("管理项目模板", systemImage: "slider.horizontal.3") {
+          if path.isEmpty { path = [.templates(p.id)] }
         }
       }
       Button("项目计划", systemImage: "checklist") { if path.isEmpty { path = [.plans(p.id)] } }

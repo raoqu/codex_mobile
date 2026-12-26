@@ -29,7 +29,10 @@ struct NewConversation: View {
   @State private var sending = false
   @State private var templates: Bool
   #if !SHARE_EXTENSION
-    @AppStorage(TaskTemplate.key) private var templateData = Data()
+    private var templateScope: TemplateScope? {
+      guard let pin = client.pair?.pin else { return nil }
+      return TemplateScope(pin: pin, project: project.id, name: project.name)
+    }
   #endif
   @State private var sendOnOpen: Bool
   @State private var requestID = UUID().uuidString
@@ -80,10 +83,10 @@ struct NewConversation: View {
             Text("\(host) · \(project.displayGroup)").font(.subheadline).foregroundStyle(.secondary)
           }
           #if !SHARE_EXTENSION
-            if share == nil && original.isEmpty && draft.isEmpty && project.readOnly != true {
-              ForEach(TaskTemplate.read(templateData).prefix(2)) { template in
-                Button(template.name) { insert(template) }.lineLimit(1).buttonStyle(.bordered)
-              }
+            if share == nil, original.isEmpty, draft.isEmpty, project.readOnly != true,
+              let templateScope
+            {
+              TaskSuggestions(library: .init(scope: templateScope), insert: insert)
             }
           #endif
         }.multilineTextAlignment(.center).padding()
@@ -153,10 +156,12 @@ struct NewConversation: View {
     .onAppear { focused = !templates }
     #if !SHARE_EXTENSION
       .sheet(isPresented: $templates) {
-        TaskTemplateList(
-          choose: insert, project: draft.isEmpty && files.isEmpty ? project.id : nil,
-          openPlan: openPlan
-        ).onDisappear { focused = true }
+        if let templateScope {
+          TaskTemplateList(
+            scope: templateScope, choose: insert,
+            openPlan: draft.isEmpty && files.isEmpty ? openPlan : nil
+          ).onDisappear { focused = true }
+        }
       }
     #endif
   }

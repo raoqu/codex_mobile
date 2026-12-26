@@ -95,7 +95,6 @@ struct PlanStart: View {
   var scheduling = false
   let open: (String) -> Void
   @EnvironmentObject private var client: Client
-  @AppStorage(ReviewTemplate.key) private var templates = Data()
   @State private var template: ReviewTemplate?
   @State private var previous: ReviewSchedule?
   @State private var loaded = false
@@ -138,7 +137,12 @@ struct PlanStart: View {
         }
         Stepper("最多 \(limit) 条提案", value: $limit, in: 1...10)
       }
-      if client.data.reviews != nil { templateSection }
+      if client.data.reviews != nil, let pin = client.pair?.pin,
+        let target = client.data.projects.first(where: { $0.id == project })
+      {
+        ReviewTemplatePicker(
+          scope: TemplateScope(pin: pin, project: project, name: target.name), template: $template)
+      }
       if scheduling {
         recurrence
       } else {
@@ -191,22 +195,6 @@ struct PlanStart: View {
       }
       .onChange(of: limit) { key = UUID().uuidString }
       .onChange(of: days) { key = UUID().uuidString }
-  }
-  private var templateSection: some View {
-    Section {
-      Menu {
-        Button("标准流程") { template = nil }
-        ForEach(ReviewTemplate.read(templates)) { item in
-          Button(item.name) { template = item }
-        }
-      } label: {
-        LabeledContent("多阶段模板", value: template?.name ?? "标准流程")
-      }.accessibilityIdentifier("chooseReviewTemplate")
-      if let template { ReviewTemplateDetail(template: template) }
-      NavigationLink("管理多阶段模板") { ReviewTemplates() }
-    } footer: {
-      if template != nil { Text("本次使用所选模板的副本。修改模板后，请重新选择以应用更新。") }
-    }
   }
   private var recurrence: some View {
     Section {
