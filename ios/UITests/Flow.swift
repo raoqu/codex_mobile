@@ -1558,6 +1558,29 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testPromptLinks() throws {
+    let url = "https://example.invalid/models/Example-3.3-flash"
+    let app = openExample("Review [\(url)](\(url))\nSee [details](https://example.invalid/docs)")
+    XCTAssertTrue(app.staticTexts["收到原始 Markdown"].waitForExistence(timeout: 8))
+    func checkLinks() {
+      for label in [url, "details"] {
+        // The conversation is still in the hierarchy behind the replay sheet.
+        let links = app.links.matching(NSPredicate(format: "label == %@", label))
+        XCTAssertTrue(links.allElementsBoundByIndex.contains { $0.isHittable }, label)
+      }
+    }
+    checkLinks()
+    capture("prompt-links")
+    app.buttons["回放缓存"].firstMatch.tap()
+    let playback = app.navigationBars["回放缓存"]
+    XCTAssertTrue(playback.waitForExistence(timeout: 5))
+    checkLinks()
+    playback.buttons["完成"].tap()
+    XCTAssertTrue(playback.waitForNonExistence(timeout: 5))
+    archiveExample(app)
+  }
+
+  @MainActor
   func testMarkdown() throws {
     continueAfterFailure = false
     let app = XCUIApplication()

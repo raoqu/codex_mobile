@@ -94,7 +94,7 @@ struct PromptText: View {
 
   var body: some View {
     let text = steer?.text ?? job.prompt
-    let prefix = steer == nil ? "" : "引导 · "
+    let prefix = AttributedString(steer == nil ? "" : "引导 · ")
     let attachments = steer == nil ? job.attachments : steer?.attachments
     if job.id.hasPrefix("desktop-"),
       let prompt = DesktopPrompt(text, imageCount: attachments?.filter(\.image).count ?? 0)
@@ -112,10 +112,10 @@ struct PromptText: View {
               Button("复制文件路径", systemImage: "doc.on.doc") { UIPasteboard.general.string = path }
             }
         }
-        Text(prefix + prompt.request).textSelection(.enabled)
+        Text(prefix + InlineSyntax.prompt(prompt.request)).textSelection(.enabled)
       }
     } else if !text.isEmpty {
-      Text(prefix + text).textSelection(.enabled)
+      Text(prefix + InlineSyntax.prompt(text)).textSelection(.enabled)
     }
   }
 }

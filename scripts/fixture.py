@@ -190,6 +190,10 @@ for line in sys.stdin:
             finish("请选择一个字母，我会告诉你它的下一个字母。\n- A\n- B\n- C")
         elif params["input"][0].get("text") == "B":
             finish("下一轮收到 B")
+        elif params["input"][0].get("text", "").startswith("Review [https://example.invalid/"):
+            url = "https://example.invalid/models/Example-3.3-flash"
+            assert params["input"][0]["text"] == f"Review [{url}]({url})\nSee [details](https://example.invalid/docs)"
+            finish("收到原始 Markdown")
         elif params["input"][0].get("text") == "Markdown example":
             report = """## 四、当前版本需要哪些改造
 

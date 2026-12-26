@@ -224,17 +224,6 @@ struct MessageComposer: View {
   }
 }
 
-extension URL {
-  static func webLink(_ text: String) -> URL? {
-    guard text.prefix(4).lowercased() == "http", !text.contains(where: \.isWhitespace),
-      let url = URL(string: text),
-      let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
-      let host = url.host, !host.isEmpty
-    else { return nil }
-    return url
-  }
-}
-
 // Keep the editable string as the message. Link attributes are local to the
 // text view, so neither the separating space nor instructions carry formatting.
 private struct LinkDraftEditor: UIViewRepresentable {

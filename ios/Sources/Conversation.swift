@@ -201,7 +201,7 @@ struct Conversation: View {
         HStack(alignment: .top, spacing: 12) {
           Text("\(n + 1)").monospacedDigit().foregroundStyle(.secondary)
           VStack(alignment: .leading, spacing: 2) {
-            Text(j.prompt).lineLimit(4)
+            Text(InlineSyntax.prompt(j.prompt)).lineLimit(4)
             SentAttachments(job: j, files: j.attachments)
             if (j.writerRetries ?? 0) > 0 {
               Text("等待 Mac 释放会话，主机会自动重试。").font(.caption).foregroundStyle(.secondary)
@@ -433,7 +433,8 @@ struct Conversation: View {
           HStack {
             Image(systemName: "text.line.first.and.arrowtriangle.forward")
             Text("队列 · \(waiting.count)").bold()
-            Text(waiting.first?.prompt ?? "").foregroundStyle(.secondary).lineLimit(1)
+            Text(String(InlineSyntax.prompt(waiting.first?.prompt ?? "").characters))
+              .foregroundStyle(.secondary).lineLimit(1)
             Spacer()
             Image(systemName: "chevron.up")
           }.font(.footnote).padding(.vertical, 6)

@@ -1,8 +1,73 @@
 import Foundation
 
+extension URL {
+  var isWebLink: Bool {
+    ["http", "https"].contains(scheme?.lowercased()) && host?.isEmpty == false
+  }
+
+  static func webLink(_ text: String) -> URL? {
+    guard text.prefix(4).lowercased() == "http", !text.contains(where: \.isWhitespace),
+      let url = URL(string: text), url.isWebLink
+    else { return nil }
+    return url
+  }
+}
+
 // Resolve Codex-specific inline notation before Markdown consumes escapes
 // or interprets punctuation in literal file names as emphasis.
 enum InlineSyntax {
+  // Only replace web links. Keep the rest of the prompt, including code,
+  // whitespace and Markdown examples, exactly as the user typed it.
+  static func prompt(_ source: String) -> AttributedString {
+    guard source.contains("]("), source.contains("://"),
+      let parsed = try? AttributedString(
+        markdown: source, options: .init(appliesSourcePositionAttributes: true))
+    else { return AttributedString(source) }
+
+    var result = AttributedString()
+    var start = source.startIndex
+    for run in parsed.runs {
+      guard let url = run.link, url.isWebLink, run.imageURL == nil,
+        let position = run.markdownSourcePosition, let label = Range(position, in: source),
+        label.lowerBound > start, !source[label].contains("![")
+      else { continue }
+      let prefix = source[start..<label.lowerBound]
+      guard prefix.last == "[", let end = linkEnd(source[label.upperBound...]) else { continue }
+      result.append(AttributedString(prefix.dropLast()))
+      // A URL used as its own label can contain literal Markdown punctuation.
+      var link =
+        source[label] == url.absoluteString
+        ? AttributedString(source[label]) : AttributedString(parsed[run.range].characters)
+      link.link = url
+      result.append(link)
+      start = end
+    }
+    result.append(AttributedString(source[start...]))
+    return result
+  }
+
+  // Foundation reports the label's source range, excluding the destination.
+  // Stop at its closing parenthesis even for URLs like /wiki/Swift_(language).
+  private static func linkEnd(_ suffix: Substring) -> String.Index? {
+    guard suffix.hasPrefix("](") else { return nil }
+    var rest = suffix.dropFirst(2).drop(while: \.isWhitespace)
+    if rest.first == "<" {
+      guard let end = rest.firstIndex(of: ">") else { return nil }
+      rest = rest[rest.index(after: end)...]
+    } else {
+      var depth = 0
+      while let c = rest.first, !c.isWhitespace {
+        if c == ")", depth == 0 { break }
+        rest.removeFirst()
+        if c == "\\" { _ = rest.popFirst() }
+        if c == "(" { depth += 1 }
+        if c == ")" { depth -= 1 }
+      }
+    }
+    // A link may also have a quoted or parenthesized title.
+    return rest.prefixMatch(of: #/\s*(?:"[^"]*"|'[^']*'|\([^)]*\))?\s*\)/#)?.range.upperBound
+  }
+
   // Keep the accepted attributes in sync with host/citation.go.
   private static let attribute =
     #"(?:purpose|line|start|end|startLine|endLine)[ \t]*=[ \t]*(?:"[^"\\\x00-\x1f\x60]*"|[0-9]+)"#

@@ -141,6 +141,33 @@ guard case .paragraph(let directive) = MarkdownDocument(browser).blocks[0].conte
 precondition(String(directive.characters) == browser)
 print("Markdown 文件名、排版、表格跳转和正文隔离检查通过")
 
+let modelURL = "https://huggingface.co/inclusionAI/Ling-3.3-flash"
+let question = InlineSyntax.prompt("为我分析 [\(modelURL)](\(modelURL))\n可以用在 Mac 上吗？")
+precondition(String(question.characters) == "为我分析 \(modelURL)\n可以用在 Mac 上吗？")
+precondition(question.runs.compactMap(\.link) == [URL(string: modelURL)!])
+let linkedText = question.runs.first { $0.link != nil }!
+precondition(String(question[linkedText.range].characters) == modelURL)
+let patternURL = "https://example.org/search?q=**term**"
+precondition(String(InlineSyntax.prompt("[\(patternURL)](\(patternURL))").characters) == patternURL)
+let reference = "https://example.org/Swift_(language)?a=1&b=2#intro"
+let instructions = InlineSyntax.prompt(
+  "引导 · 📎  **保留** [资料](\(reference))[示例](<http://example.org/a b> \"标题\")。\n\n# 下一行")
+precondition(String(instructions.characters) == "引导 · 📎  **保留** 资料示例。\n\n# 下一行")
+precondition(
+  instructions.runs.compactMap { $0.link?.absoluteString } == [
+    reference, "http://example.org/a%20b",
+  ])
+for literal in [
+  "`[示例](https://example.org)`", "```md\n[示例](https://example.org)\n```",
+  "\\[示例](https://example.org)", "![图片](https://example.org/a.jpg)", "[网页](https://)",
+  "[![图](https://example.org/a.jpg)](https://example.org)",
+  "[未完成](https://example.org", "[文件](file:///tmp/a)", "[路径](/tmp/a)",
+  "[引用](sandbox:/mnt/data/a)", "[操作](custom://open)", "[脚本](javascript:alert(1))",
+] {
+  precondition(InlineSyntax.prompt(literal) == AttributedString(literal), "错误识别 " + literal)
+}
+print("用户指令中的网页链接、换行、代码与文件路径检查通过")
+
 let fileName = "译本 [1] #20% (新)_a_b_.pdf"
 let path = "/tmp/资料/" + fileName
 let citation = #":codex-file-citation{path="\#(path)" purpose="output"}"#
