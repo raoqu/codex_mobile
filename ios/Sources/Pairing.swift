@@ -69,7 +69,7 @@ struct Pairing: View {
           AppearancePicker(appearance: $appearance)
           VStack(spacing: 8) {
             if !client.hosts.isEmpty { Text("添加主机").font(.headline) }
-            Text("在 Mac 上打开配对码，用手机扫码连接。\n未启用中继时，请连接同一局域网。")
+            Text("扫描 Mac 上的配对码，自动添加直连地址和已启用的中继。未启用中继时，请连接同一局域网。")
               .foregroundStyle(.secondary).font(.subheadline).multilineTextAlignment(.center)
               .lineSpacing(4)
           }

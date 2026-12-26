@@ -34,11 +34,14 @@ struct MenuChecks {
     try install.save(next, replacing: original)
     let saved = try install.pair
     precondition(saved == next && saved.mode == .reverse)
-    let request = VNDetectBarcodesRequest()
-    request.symbologies = [.qr]
-    try VNImageRequestHandler(url: root.appendingPathComponent("pair.png")).perform([request])
-    let decoded = request.results?.first?.payloadStringValue ?? ""
-    let scanned = try JSONDecoder().decode(Pairing.self, from: Data(decoded.utf8))
+    func scan(_ file: String) throws -> Pairing {
+      let request = VNDetectBarcodesRequest()
+      request.symbologies = [.qr]
+      try VNImageRequestHandler(url: root.appendingPathComponent(file)).perform([request])
+      let decoded = request.results?.first?.payloadStringValue ?? ""
+      return try JSONDecoder().decode(Pairing.self, from: Data(decoded.utf8))
+    }
+    let scanned = try scan("pair.png")
     precondition(scanned == next)
     do {
       try install.save(original, replacing: original)
@@ -48,8 +51,21 @@ struct MenuChecks {
     try install.export(address, to: target)
     let model = MenuModel(install)
     model.online = true
-    for showSettings in [false, true] {
-      let view = NSHostingView(rootView: MenuPanel(model: model, close: {}, settings: showSettings))
+    let popover = NSPopover()
+    let normal = CGRect(x: 0, y: 80, width: 1728, height: 1004)
+    let compact = CGRect(x: -1024, y: 0, width: 1024, height: 460)
+    let panel = MenuPanel(model: model, close: {})
+    MenuApp.prepare(popover, panel: panel, visibleFrame: compact)
+    precondition(popover.contentSize.width == MenuPanel.size.width)
+    precondition(popover.contentSize.height <= compact.height - 40)
+    precondition(popover.contentViewController?.view.fittingSize == popover.contentSize)
+    let qr = try NSImage(data: saved.qr())!
+    for name in ["pair", "server", "qr"] {
+      let content = MenuPanel(
+        model: model, close: {}, settings: name == "server", code: name == "qr" ? qr : nil)
+      MenuApp.prepare(popover, panel: content, visibleFrame: normal)
+      let view = popover.contentViewController!.view
+      precondition(popover.contentSize == MenuPanel.size && view.fittingSize == popover.contentSize)
       let window = NSWindow(
         contentRect: CGRect(origin: .zero, size: view.fittingSize),
         styleMask: .borderless, backing: .buffered, defer: false)
@@ -60,11 +76,14 @@ struct MenuChecks {
       let rep = view.bitmapImageRepForCachingDisplay(in: area)!
       view.cacheDisplay(in: area, to: rep)
       try rep.representation(using: .png, properties: [:])!.write(
-        to: root.appendingPathComponent(showSettings ? "menu-server.png" : "menu-pair.png"))
+        to: root.appendingPathComponent("menu-\(name).png"))
     }
+    let visible = try scan("menu-qr.png")
+    precondition(visible == saved && visible.relay == address)
     try install.save(original, replacing: saved)
     let cleared = try install.pair
-    precondition(cleared == original)
-    print("菜单栏地址校验、配对码扫描、配置更新与中继导出通过")
+    let direct = try scan("pair.png")
+    precondition(cleared == original && direct == original && direct.relay == nil)
+    print("菜单栏弹窗尺寸、屏幕配对码扫描、直连和中继切换与导出通过")
   }
 }

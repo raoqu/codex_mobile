@@ -11,7 +11,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.47、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.47.1、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.47.1（构建号 56）修复 Mac 菜单栏弹窗越过屏幕上沿的问题，Mac 与 iPhone 都提示扫码会自动添加已启用的中继。菜单测试检查正常和受限屏幕尺寸，识别渲染后的配对码，并验证停用中继后新码仅含直连。配对协议兼容旧版，无需更新中继服务。更新 Mac 后核对菜单栏底部版本，确认二维码、标题和关闭按钮均可见。
 
 1.47 增加 Mac 菜单栏和可独立分发的出站中继。iOS 沿用 1.46.1（构建号 54）和原配对协议。已有中继不需要更新。开发机执行 `./dev.sh check`，提交后执行 `./build.sh` 和 `./deploy.sh`。新增检查使用临时身份验证二维码解码、切换与关闭线路、导出文件范围、摘要、并发反向隧道和 TLS 数据传输。
 
@@ -230,7 +232,7 @@ shasum -a 256 release.pub
 openssl dgst -sha256 -verify release.pub -signature CodexMobile-Mac.zip.sig CodexMobile-Mac.zip
 ```
 
-校验通过后解压，在图形桌面双击 `CodexMobile/Install.command`，或进入 CodexMobile 运行 `./deploy.sh host`。安装只使用朋友自己的用户目录和 Codex 登录。默认主机任务具有完整访问，需限制时改用 `MOBILE_SANDBOX=workspace-write ./deploy.sh host`。菜单栏终端图标打开「手机配对」→「显示配对码」，用自己的 iPhone 在同一局域网扫码。配对码具有主机访问权限，不要发给别人。关闭面板会隐藏配对码。
+校验通过后解压，在图形桌面双击 `CodexMobile/Install.command`，或进入 CodexMobile 运行 `./deploy.sh host`。安装只使用朋友自己的用户目录和 Codex 登录。默认主机任务具有完整访问，需限制时改用 `MOBILE_SANDBOX=workspace-write ./deploy.sh host`。菜单栏终端图标打开「手机配对」→「显示配对码」，用自己的 iPhone 扫码。未启用中继时需要连接同一局域网。已保存的中继地址随配对码自动导入，手机无需另填。配对码具有主机访问权限，不要发给别人。关闭面板会隐藏配对码。
 
 ### 用自己的公网服务器
 

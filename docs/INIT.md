@@ -104,7 +104,7 @@ open "$PERSONAL/ios/CodexMobile.xcodeproj"
 3. 检查分享扩展的 Bundle ID 为主标识加 `.Share`。两个目标的 `ShareAccessGroup` 和钥匙串共享组均应为 `$(AppIdentifierPrefix)主标识.sharing`。保留主程序首个私有组。免费账户支持 Keychain Sharing。[Apple 能力清单](https://developer.apple.com/help/account/reference/supported-capabilities-ios)
 4. 连接并解锁 iPhone，由机主确认信任和配对，按提示在「设置 → 隐私与安全性 → 开发者模式」启用并重启确认。选这台 iPhone，按 ⌘R。若签名失败，检查两个目标的团队、标识、设备和免费配额。7 天后打开**同一份工程**重新运行即可续装，无需重装 Mac 或中继。[Apple 开发者模式](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)
 
-**扫码由机主亲自完成。** 如果还要部署中继，可以等第 4 节保存成功后再扫。手机与 Mac 连接同一局域网，在 Mac 菜单栏点「手机配对 → 显示配对码」，在 iPhone 点「扫描配对码」，允许相机和本地网络权限。确认显示自己的主机和项目列表。二维码等同访问凭据，不要让 AI 截图、读取或发送给他人。
+**扫码由机主亲自完成。** 如果需要外网访问，先完成第 4 节并保存中继，手机扫码一次就能同时添加直连和中继地址，无需再配置服务器。仅直连时先让手机与 Mac 连接同一局域网。在 Mac 菜单栏点「手机配对 → 显示配对码」，在 iPhone 点「扫描配对码」，允许相机和本地网络权限。确认显示自己的主机和项目列表。二维码等同访问凭据，不要让 AI 截图、读取或发送给他人。
 
 ## 4. 部署自己的公网中继
 

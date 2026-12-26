@@ -99,10 +99,11 @@ final class MenuModel: ObservableObject {
 }
 
 struct MenuPanel: View {
+  static let size = CGSize(width: 382, height: 490)
   @ObservedObject var model: MenuModel
   var close: () -> Void
   @State var settings = false
-  @State private var code: NSImage?
+  @State var code: NSImage?
   private let accent = Color(red: 0.31, green: 0.35, blue: 0.9)
 
   var body: some View {
@@ -155,7 +156,7 @@ struct MenuPanel: View {
           .keyboardShortcut(.cancelAction)
       }
     }
-    .padding(20).frame(width: 382, height: 490, alignment: .topLeading)
+    .padding(20).frame(width: Self.size.width, height: Self.size.height, alignment: .topLeading)
     .background(Color(nsColor: .windowBackgroundColor))
     .tint(accent)
     .onChange(of: settings) { _, _ in code = nil }
@@ -171,8 +172,7 @@ struct MenuPanel: View {
         } label: {
           Image(nsImage: code).interpolation(.none).resizable()
             .frame(width: 212, height: 212).clipShape(.rect(cornerRadius: 12))
-        }.buttonStyle(.plain).accessibilityLabel("隐藏配对码")
-        Text("在 iPhone 上扫描，点码可隐藏。请勿分享。").font(.callout)
+        }.buttonStyle(.plain).accessibilityLabel("隐藏配对码").help("点击隐藏配对码")
       } else {
         VStack(spacing: 12) {
           Image(systemName: "qrcode.viewfinder").font(.system(size: 42, weight: .light))
@@ -185,13 +185,14 @@ struct MenuPanel: View {
           }.buttonStyle(.borderedProminent).controlSize(.large)
         }.frame(maxWidth: .infinity, minHeight: 212)
           .background(.background.opacity(0.65), in: .rect(cornerRadius: 14))
-        Text("扫码后可操作这台 Mac，请勿分享配对码。").font(.callout)
       }
+      Text(pair.relay == nil ? "扫码后可直连这台 Mac。请勿分享配对码。" : "扫码自动添加直连和中继。请勿分享配对码。")
+        .font(.callout)
       VStack(spacing: 6) {
         LabeledContent("直连", value: pair.url)
         LabeledContent("中继", value: pair.relay ?? "未启用")
       }.font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-    }
+    }.frame(maxWidth: .infinity)
   }
 
   private var relayForm: some View {
@@ -271,15 +272,33 @@ final class MenuApp: NSObject, NSApplicationDelegate {
     popover.behavior = .transient
   }
 
+  static func prepare(_ popover: NSPopover, panel: MenuPanel, visibleFrame: CGRect) {
+    // Leave space for AppKit's margins and arrow on the status item's display.
+    let size = CGSize(
+      width: min(MenuPanel.size.width, max(1, visibleFrame.width - 44)),
+      height: min(MenuPanel.size.height, max(1, visibleFrame.height - 44)))
+    if size == MenuPanel.size {
+      popover.contentViewController = NSHostingController(rootView: panel)
+    } else {
+      popover.contentViewController = NSHostingController(
+        rootView: ScrollView([.horizontal, .vertical]) { panel }
+          .frame(width: size.width, height: size.height))
+    }
+    // AppKit positions the popover using contentSize before SwiftUI lays out its view.
+    popover.contentSize = size
+  }
+
   @objc private func toggle() {
     if popover.isShown {
       popover.performClose(nil)
       return
     }
-    guard let button = status.button else { return }
+    guard let button = status.button, let screen = button.window?.screen ?? NSScreen.main else {
+      return
+    }
     model.refresh()
-    popover.contentViewController = NSHostingController(
-      rootView: MenuPanel(model: model, close: { [weak self] in self?.popover.performClose(nil) }))
+    let panel = MenuPanel(model: model, close: { [weak self] in self?.popover.performClose(nil) })
+    Self.prepare(popover, panel: panel, visibleFrame: screen.visibleFrame)
     NSApp.activate(ignoringOtherApps: true)
     popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     Task { await model.ping() }
