@@ -227,6 +227,43 @@ final class WorkflowTests: XCTestCase {
   }
 
   @MainActor
+  func testTemplateFlow() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    let create = app.buttons["新建会话"].firstMatch
+    XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    create.tap()
+    let input = app.descendants(matching: .any)["composer"].firstMatch
+    XCTAssertTrue(input.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    let names = ["代码审查", "分析项目架构", "总结最近提交", "检查测试覆盖", "完善项目文档"]
+    let buttons = names.map { app.buttons[$0].firstMatch }
+    XCTAssertTrue(buttons.allSatisfy { $0.isHittable })
+    let frames = buttons.map(\.frame)
+    XCTAssertLessThan(frames[0].width, frames[1].width)
+    var sharedRow = false
+    for (current, next) in zip(frames, frames.dropFirst()) {
+      if abs(current.midY - next.midY) < 1 {
+        XCTAssertLessThan(current.maxX, next.minX)
+        sharedRow = true
+      } else {
+        XCTAssertLessThan(current.maxY, next.minY)
+      }
+    }
+    XCTAssertTrue(sharedRow)
+    if frames.reduce(0, { $0 + $1.width }) > app.frame.width {
+      XCTAssertLessThan(frames[0].maxY, frames[4].minY)
+    }
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "template-flow"
+    shot.lifetime = .keepAlways
+    add(shot)
+    buttons[4].tap()
+    XCTAssertTrue((input.value as? String)?.contains("完善项目文档") == true)
+    XCTAssertFalse(buttons[0].exists)
+  }
+
+  @MainActor
   func testTemplateDraft() {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -235,14 +272,14 @@ final class WorkflowTests: XCTestCase {
     XCTAssertTrue(menu.waitForExistence(timeout: 10))
     menu.tap()
     app.buttons["从模板创建任务"].tap()
-    let pick = app.buttons["总结最近提交"].firstMatch
-    XCTAssertTrue(pick.waitForExistence(timeout: 4))
+    let pick = app.collectionViews.buttons["总结最近提交"].firstMatch
+    XCTAssertTrue(pick.wait(for: \.isHittable, toEqual: true, timeout: 5))
     pick.tap()
     let input = app.descendants(matching: .any)["composer"].firstMatch
     XCTAssertTrue(input.wait(for: \.isHittable, toEqual: true, timeout: 5))
     XCTAssertTrue((input.value as? String)?.contains("最近 10 次") == true)
     app.buttons["任务模板"].tap()
-    app.buttons["代码审查"].firstMatch.tap()
+    app.collectionViews.buttons["代码审查"].firstMatch.tap()
     XCTAssertTrue(input.wait(for: \.isHittable, toEqual: true, timeout: 5))
     XCTAssertTrue((input.value as? String)?.contains("只分析") == true)
     XCTAssertTrue((input.value as? String)?.contains("最近 10 次") == true)

@@ -12,7 +12,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.61.3、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.61.4、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.61.4（iOS 构建号 81）将「新会话」中的任务模板按钮改为横向排列、自动换行。用 `./deploy.sh ios` 覆盖安装，沿用模板和配对，无需更新 Mac 主机或中继。隔离模拟器上的 `WorkflowTests/testTemplateFlow` 检查按钮排列、换行和点选填入草稿。
 
 1.61.3（iOS 构建号 80）移除「接收分享」中的快捷指令入口和「用附件创建会话」动作。原「提示模板」更名为「快捷功能」，沿用原有分享配置。用 `./deploy.sh ios` 覆盖安装主应用与分享扩展，无需更新 Mac 主机或中继。核对「接收分享」只显示「默认项目」和「快捷功能」，系统分享菜单仍可创建会话或使用已有快捷功能。
 
