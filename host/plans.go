@@ -185,6 +185,13 @@ func (s *Store) planAction(project *Project, a *planCommand) (string, error) {
 		if p == nil || p.Project != project.ID || p.Version != a.Version {
 			return "", errors.New("计划已更新，请核对最新内容")
 		}
+		if a.Kind == "cancel" {
+			if len(a.IDs) != 0 {
+				return "", invalid
+			}
+			s.cancelPlan(p)
+			return p.ID, nil
+		}
 		if p.Task != "" {
 			if a.Kind != "stop" {
 				return "", errors.New("请等待当前步骤完成")
@@ -196,8 +203,8 @@ func (s *Store) planAction(project *Project, a *planCommand) (string, error) {
 						s.finishAnalysis(j)
 						return p.ID, nil
 					}
-					if r := s.active[j.Chat]; r != nil && r.analysisCancel != nil {
-						r.analysisCancel()
+					if r := s.active[j.Chat]; r != nil && r.job == j {
+						r.cancel()
 						return p.ID, nil
 					}
 				}
@@ -258,6 +265,41 @@ func (s *Store) planAction(project *Project, a *planCommand) (string, error) {
 	p.update()
 	return p.ID, nil
 }
+
+// Called under the scheduler lock. A late analysis or goal result must not
+// restore the plan or advance its batch. Keep actual conversation history.
+func (s *Store) cancelPlan(p *plan) {
+	s.Plans = slices.DeleteFunc(s.Plans, func(other *plan) bool { return other == p })
+	task := p.Task
+	if f := p.feature(p.Current); f != nil {
+		task = f.Job
+	}
+	if task == "" {
+		return
+	}
+	for i, j := range s.Jobs {
+		if j.ID != task || j.Plan != p.ID {
+			continue
+		}
+		if r := s.active[j.Chat]; r != nil && r.job == j {
+			r.cancel()
+		}
+		if j.Status != "queued" {
+			return
+		}
+		// Only the current step is queued. Discard its unused placeholder,
+		// never the original chat of a queued resume.
+		j.Status = "canceled"
+		s.Jobs = slices.Delete(s.Jobs, i, i+1)
+		if !slices.ContainsFunc(s.Jobs, func(other *Job) bool { return other.Chat == j.Chat }) {
+			s.Chats = slices.DeleteFunc(s.Chats, func(c *Chat) bool {
+				return c.ID == j.Chat && c.Thread == "" && !c.Desktop
+			})
+		}
+		break
+	}
+}
+
 func (p *plan) scanPrompt() string {
 	b, _ := json.Marshal(object{"体检补充要求": p.Template.Review, "关注范围": p.Focus, "数量上限": p.Limit})
 	return "只读审查当前项目的文档、核心实现、测试与用户路径。禁止修改、提交或部署。按用户价值、影响范围、成本综合降序给出功能、缺陷、技术债提案。每项注明实际文件和代码依据、痛点、收益、影响范围与成本、依赖（无则写无）、可测试的验收标准。不重复已有功能，证据不足可以少于上限或返回空数组。每个字段简洁、使用中文。要求：" + string(b)

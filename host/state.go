@@ -137,7 +137,7 @@ type control struct {
 	reply    chan error
 }
 type run struct {
-	analysisCancel   context.CancelFunc
+	cancel           context.CancelFunc
 	desktop          *desktop
 	job              *Job
 	path, thread     string
@@ -366,23 +366,23 @@ func (s *Store) schedule() {
 			r.desktop = s.desktop
 			r.projectID, r.title = p.nativeID, c.Title
 		}
+		// Publish the cancellation handle before a plan can be removed.
+		ctx, cancel := context.WithTimeout(s.ctx, 2*time.Hour)
+		r.cancel = cancel
 		s.active[c.ID] = r
 		s.commit()
 		s.workers.Add(1)
-		go s.work(r)
+		go s.work(ctx, r)
 	}
 }
-func (s *Store) work(r *run) {
+func (s *Store) work(ctx context.Context, r *run) {
 	defer s.workers.Done()
-	ctx, cancel := context.WithTimeout(s.ctx, 2*time.Hour)
-	defer cancel()
-	if r.job.Analysis != "" {
-		s.Lock()
-		r.analysisCancel = cancel
-		s.Unlock()
-	}
+	defer r.cancel()
 	var after string
-	e := s.execute(ctx, s, r)
+	e := ctx.Err()
+	if e == nil {
+		e = s.execute(ctx, s, r)
+	}
 	if r.job.Goal && e == nil {
 		after = revisionAt(ctx, r.path)
 	}
@@ -391,6 +391,9 @@ func (s *Store) work(r *run) {
 	defer s.Unlock()
 	j := r.job
 	j.expireQuestions()
+	if ctx.Err() == context.Canceled && s.ctx.Err() == nil {
+		e = errStopped
+	}
 	rejected := e == errWriterBusy && r.thread != "" && j.Turn == "" && ctx.Err() == nil
 	if rejected && !isRetryID(j.ID) && j.WriterRetries >= 0 && j.WriterRetries < len(writerDelays) {
 		// Release the worker and keep this input in its original queue slot.

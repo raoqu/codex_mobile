@@ -2,6 +2,63 @@ import XCTest
 
 final class WorkflowTests: XCTestCase {
   @MainActor
+  func testCancelPlan() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    let menu = app.buttons["codex-mobile 项目菜单"].firstMatch
+    func history() {
+      XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 10))
+      menu.tap()
+      app.buttons["项目计划"].tap()
+      XCTAssertTrue(app.navigationBars["项目计划"].waitForExistence(timeout: 5))
+    }
+    func swipe(_ row: XCUIElement) {
+      XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      row.swipeLeft()
+      let cancel = app.buttons["取消"].firstMatch
+      XCTAssertTrue(cancel.wait(for: \.isHittable, toEqual: true, timeout: 3))
+      cancel.tap()
+      XCTAssertTrue(app.alerts["取消并清除计划？"].waitForExistence(timeout: 3))
+    }
+
+    history()
+    for fromSession in [true, false] {
+      app.buttons["项目体检"].tap()
+      app.buttons["开始体检"].tap()
+      // The second scan must offer the same proposals again.
+      XCTAssertTrue(app.buttons["选择样例分组"].firstMatch.waitForExistence(timeout: 10))
+      app.navigationBars.buttons.firstMatch.tap()
+      let latest = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'plan-'"))
+        .firstMatch
+      XCTAssertTrue(latest.waitForExistence(timeout: 5))
+      let row = app.buttons[latest.identifier]
+      if fromSession {
+        swipe(row)
+        app.alerts.buttons["保留"].tap()
+        XCTAssertTrue(row.exists)
+        app.navigationBars["项目计划"].buttons.firstMatch.tap()
+        app.buttons["会话"].tap()
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        row.swipeRight()
+        XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        app.buttons["会话"].tap()
+      }
+      swipe(row)
+      app.alerts.buttons["取消并清除"].tap()
+      XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+      if !fromSession {
+        app.navigationBars["项目计划"].buttons.firstMatch.tap()
+        app.buttons["会话"].tap()
+        XCTAssertFalse(row.exists)
+      }
+      app.buttons["项目"].tap()
+      history()
+      XCTAssertFalse(row.exists)
+    }
+  }
+
+  @MainActor
   func testTemplateRowEditing() {
     continueAfterFailure = false
     let app = XCUIApplication()

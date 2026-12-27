@@ -25,7 +25,7 @@ struct Sessions: View {
       if !pending.isEmpty {
         Section("待我处理") {
           ForEach(pending.reversed()) { p in
-            PlanRow(plan: p, title: projects[p.project]?.name ?? p.title)
+            PlanRow(plan: p, project: projects[p.project], inSessions: true)
           }
         }
       }

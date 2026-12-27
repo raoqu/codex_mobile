@@ -12,7 +12,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.63、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.64、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.64（iOS 构建号 85）支持从「历史计划」和「待我处理」左滑取消并永久清除计划。队列清空后从服务外执行 `./deploy.sh host`，用 `./deploy.sh ios` 覆盖安装客户端，无需更新中继。旧主机不显示取消入口。升级保留原有计划，回滚不会恢复主动清除的记录。`TestCancelPlan` 系列验证版本、调度、原生轮次中断、目录增量及重启。隔离模拟器的 `WorkflowTests/testCancelPlan` 验证两处手势、保留、清除和再次体检。
 
 1.63（iOS 构建号 84）移除模板行尾的「修改」链接，支持按项目移除常用预设，从全局多阶段配置添加预设和全局模板。用 `./deploy.sh ios` 覆盖安装，保留已有模板、计划、定期体检副本和配对，无需升级 Mac 或中继。`./dev.sh check` 验证旧项目、预设开关、默认项与主机隔离。隔离模拟器的 `WorkflowTests/testReviewMembership` 和 `testTemplateRowEditing` 验证两种体检的选项、全局添加、项目移除、点击和左滑编辑。
 

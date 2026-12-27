@@ -130,6 +130,12 @@ func codex(ctx context.Context, s *Store, r *run) error {
 		args = append([]string{"--enable", "goals"}, args...)
 	}
 	cmd := exec.CommandContext(ctx, bin, args...)
+	if r.job.Goal {
+		// Give the native turn a chance to handle the interrupt and flush
+		// history before falling back to terminating its private server.
+		cmd.Cancel = nil
+		cmd.WaitDelay = 3 * time.Second
+	}
 	return session(ctx, s, r, cmd)
 }
 func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
@@ -165,6 +171,9 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 	}()
 	enc := json.NewEncoder(in)
 	send := func(id int, method string, p object) error {
+		if ctx.Err() != nil && method != "turn/interrupt" {
+			return ctx.Err()
+		}
 		v := object{"method": method, "params": p}
 		if id != 0 {
 			v["id"] = id
@@ -197,6 +206,11 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 	awaitingGoal := false
 	turnActive := false
 	goalQueries := map[string]bool{}
+	defer func() {
+		if turnActive && parent.Err() != nil {
+			_ = send(seq+1, "turn/interrupt", object{"threadId": thread, "turnId": j.Turn})
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():

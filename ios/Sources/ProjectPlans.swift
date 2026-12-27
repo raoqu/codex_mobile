@@ -1,10 +1,27 @@
 import CryptoKit
 import SwiftUI
 
+extension Client {
+  fileprivate func canManagePlan(in project: Project?) -> Bool {
+    guard online, !replaying, let project, project.readOnly != true else { return false }
+    return project.desktop != true || data.syncIssue == nil
+  }
+}
+
 struct PlanRow: View {
   let plan: PlanSummary
-  let title: String
+  let project: Project?
+  var inSessions = false
+  @EnvironmentObject private var client: Client
+  @State private var confirming: PlanSummary?
+  @State private var busy = false
+
+  private var canCancel: Bool {
+    (plan.planningVersion ?? 0) >= 7 && !busy && client.canManagePlan(in: project)
+  }
+
   var body: some View {
+    let title = inSessions ? project?.name ?? plan.title : plan.title
     NavigationLink(value: Destination.plan(plan.id)) {
       HStack(spacing: 12) {
         Image(systemName: plan.needsReview ? "checklist" : "doc.text").foregroundStyle(Color.iris)
@@ -16,11 +33,100 @@ struct PlanRow: View {
           }
         }
         Spacer()
-        Text(
-          Date(timeIntervalSince1970: TimeInterval(plan.created)),
-          format: .dateTime.month().day().hour().minute()
-        ).font(.caption).foregroundStyle(.secondary)
+        if busy {
+          ProgressView().accessibilityLabel("正在取消计划")
+        } else {
+          Text(
+            Date(timeIntervalSince1970: TimeInterval(plan.created)),
+            format: .dateTime.month().day().hour().minute()
+          ).font(.caption).foregroundStyle(.secondary)
+        }
       }.padding(.vertical, 4)
+    }
+    .accessibilityIdentifier("plan-" + plan.id)
+    .background {
+      if inSessions && canCancel { PlanSwipePriority() }
+    }
+    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+      if canCancel {
+        Button("取消", systemImage: "trash") { confirming = plan }
+          .tint(.red).accessibilityHint("取消并清除这份计划")
+      }
+    }
+    .alert(
+      "取消并清除计划？",
+      isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+      presenting: confirming
+    ) { target in
+      Button("保留", role: .cancel) {}
+      Button("取消并清除", role: .destructive) { cancel(target) }
+    } message: { target in
+      let created = Date(timeIntervalSince1970: TimeInterval(target.created))
+      Text(
+        "\(project?.name ?? title) · \(target.title)\n\(created.formatted(date: .abbreviated, time: .shortened))\n\n将停止这份计划的任务，永久清除全部提案、设计和报告。已有会话、项目改动和定期体检设置会保留。"
+      )
+    }
+  }
+
+  private func cancel(_ target: PlanSummary) {
+    guard canCancel, target == plan else {
+      client.alert = "计划或连接状态已变化，请刷新后重试。"
+      return
+    }
+    busy = true
+    Task {
+      defer { busy = false }
+      do {
+        try await client.planAction(
+          "cancel", project: target.project, id: target.id, version: target.version)
+      } catch { client.alert = error.localizedDescription }
+    }
+  }
+}
+
+// Let the list reveal its native actions before the enclosing tab pager
+// can change pages. Only a single leftward drag inside this row takes priority.
+private struct PlanSwipePriority: UIViewRepresentable {
+  func makeUIView(context: Context) -> Marker { Marker() }
+  func updateUIView(_ view: Marker, context: Context) {}
+
+  final class Marker: UIView, UIGestureRecognizerDelegate {
+    private lazy var pan = UIPanGestureRecognizer()
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      pan.view?.removeGestureRecognizer(pan)
+      guard window != nil else { return }
+      isUserInteractionEnabled = false
+      var parent = superview
+      while let view = parent, !(view is UIScrollView) { parent = view.superview }
+      pan.delegate = self
+      pan.maximumNumberOfTouches = 1
+      pan.cancelsTouchesInView = false
+      parent?.addGestureRecognizer(pan)
+    }
+
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+      let y = touch.location(in: self).y
+      return bounds.minY <= y && y < bounds.maxY
+    }
+
+    override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+      let velocity = pan.velocity(in: self)
+      return -velocity.x > abs(velocity.y)
+    }
+
+    func gestureRecognizer(
+      _ gesture: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
+    ) -> Bool {
+      guard let scroll = other.view as? UIScrollView else { return false }
+      return scroll.isPagingEnabled && other === scroll.panGestureRecognizer
+    }
+
+    func gestureRecognizer(
+      _ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+    ) -> Bool {
+      other.view === gesture.view
     }
   }
 }
@@ -60,7 +166,7 @@ struct ProjectPlans: View {
         }
         if !items.isEmpty {
           Section("历史计划") {
-            ForEach(items.reversed()) { plan in PlanRow(plan: plan, title: plan.title) }
+            ForEach(items.reversed()) { plan in PlanRow(plan: plan, project: project) }
           }
         }
       } else {
@@ -244,11 +350,8 @@ struct PlanDetail: View {
   @State private var reload = 0
   private var summary: PlanSummary? { client.data.plans?.first { $0.id == id } }
   private var ready: Bool {
-    guard let summary, let detail, summary.version == detail.version, client.online,
-      !client.replaying, !busy,
-      let project = client.data.projects.first(where: { $0.id == summary.project })
-    else { return false }
-    return project.readOnly != true && (project.desktop != true || client.data.syncIssue == nil)
+    guard let summary, let detail, summary.version == detail.version, !busy else { return false }
+    return client.canManagePlan(in: client.data.projects.first { $0.id == summary.project })
   }
   var body: some View {
     List {
@@ -308,14 +411,18 @@ struct PlanDetail: View {
         }
         if !plan.locked { proposals(plan) }
       } else if error == nil {
-        if client.online && summary == nil { Text("正在同步计划，或项目已不可用") } else { ProgressView("载入计划") }
+        if client.online && summary == nil {
+          Text(detail == nil ? "正在同步计划，或项目已不可用" : "计划已清除或项目已不可用")
+        } else {
+          ProgressView("载入计划")
+        }
       }
     }
     .navigationTitle(summary?.title ?? "项目计划").navigationBarTitleDisplayMode(.inline)
     .task(id: "\(summary?.version ?? 0)-\(client.online)-\(reload)") { await fetch() }
     .refreshable { await fetch() }
     .safeAreaInset(edge: .bottom) {
-      if !selected.isEmpty && detail?.locked == false {
+      if summary != nil && !selected.isEmpty && detail?.locked == false {
         Button("采纳到待办（\(selected.count)）") { change("accepted", ids: Array(selected)) }
           .buttonStyle(.borderedProminent).controlSize(.large).disabled(
             !ready || detail?.task != nil
