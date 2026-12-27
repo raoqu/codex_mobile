@@ -3,11 +3,14 @@ import SwiftUI
 protocol LibraryTemplate: Identifiable, Codable where ID == String {
   static var key: String { get }
   static var defaults: [Self] { get }
+  static var presets: [Self] { get }
   var name: String { get set }
   var summary: String { get }
 }
 
 extension LibraryTemplate {
+  static var presets: [Self] { [] }
+
   static func read(_ data: Data) -> [Self] {
     (try? JSONDecoder().decode([Self].self, from: data)) ?? defaults
   }
@@ -29,14 +32,18 @@ struct ProjectTemplates<Item: LibraryTemplate>: Codable {
   var automatic = true
   var overrides: [String: Bool] = [:]
 
+  private func inherited(_ item: Item, optional: Set<String>) -> Bool {
+    // Read-only presets were available even in projects that opted out of new custom templates.
+    Item.presets.contains { $0.id == item.id } || (automatic && !optional.contains(item.id))
+  }
+
   func includes(_ item: Item, optional: Set<String>) -> Bool {
-    overrides[item.id] ?? (automatic && !optional.contains(item.id))
+    overrides[item.id] ?? inherited(item, optional: optional)
   }
 
   mutating func set(_ item: Item, included: Bool, optional: Set<String>) {
     if !included && preferredID == item.id { preferredID = nil }
-    let inherited = automatic && !optional.contains(item.id)
-    overrides[item.id] = included == inherited ? nil : included
+    overrides[item.id] = included == inherited(item, optional: optional) ? nil : included
   }
 
   // Switching how future additions are handled preserves today's selection.
@@ -44,9 +51,15 @@ struct ProjectTemplates<Item: LibraryTemplate>: Codable {
     let previous = self
     automatic = value
     overrides = [:]
-    for item in global {
+    for item in Item.presets + global {
       set(item, included: previous.includes(item, optional: optional), optional: optional)
     }
+  }
+
+  mutating func restoreDefaults(optional: Set<String>) {
+    automatic = true
+    overrides = [:]
+    if let id = preferredID, optional.contains(id) { preferredID = nil }
   }
 }
 
@@ -71,14 +84,15 @@ struct TemplateLibrary<Item: LibraryTemplate>: DynamicProperty {
   var project: ProjectTemplates<Item> {
     (try? JSONDecoder().decode(ProjectTemplates<Item>.self, from: projectData)) ?? .init()
   }
-  var choices: (local: [Item], global: [Item]) {
+  var choices: (presets: [Item], local: [Item], global: [Item]) {
     let selection = project
     let optional = optional
-    return (selection.local, global.filter { selection.includes($0, optional: optional) })
+    func included(_ item: Item) -> Bool { selection.includes(item, optional: optional) }
+    return (Item.presets.filter(included), selection.local, global.filter(included))
   }
   var available: [Item] {
     let items = choices
-    return items.local + items.global
+    return items.presets + items.local + items.global
   }
   var editable: [Item] { scope == nil ? global : project.local }
 

@@ -52,6 +52,6 @@ extension ReviewTemplate: LibraryTemplate {
 extension TemplateLibrary where Item == ReviewTemplate {
   var preferredReview: ReviewTemplate? {
     guard let id = project.preferredID else { return nil }
-    return ReviewTemplate.presets.first { $0.id == id } ?? available.first { $0.id == id }
+    return available.first { $0.id == id }
   }
 }

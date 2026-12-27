@@ -35,6 +35,9 @@ struct TemplateManager<Item: EditableTemplate, Header: View>: View {
   var body: some View {
     List {
       header()
+      if library.scope != nil && !Item.presets.isEmpty {
+        Section("常用预设") { switches(Item.presets) }
+      }
       editable
       if library.scope != nil { globalSelection }
     }.sheet(item: $edit) { TemplateEditor(item: $0, library: library) }
@@ -49,10 +52,7 @@ struct TemplateManager<Item: EditableTemplate, Header: View>: View {
         Button {
           edit = item
         } label: {
-          HStack(spacing: 12) {
-            TemplateRow(item: item, optional: optional.contains(item.id))
-            Text("修改").font(.subheadline).foregroundStyle(Color.iris).fixedSize()
-          }.contentShape(Rectangle())
+          TemplateRow(item: item, optional: optional.contains(item.id))
         }
         .buttonStyle(.plain).accessibilityLabel(item.name).accessibilityHint("修改模板")
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -72,8 +72,8 @@ struct TemplateManager<Item: EditableTemplate, Header: View>: View {
     } footer: {
       Text(
         library.scope == nil
-          ? "修改会同步到本机已启用该模板的项目。长按拖动排序，左滑可修改或删除。删除后会从所有项目移除。"
-          : "仅在本项目中使用。长按拖动排序，左滑可修改或删除。")
+          ? "轻点修改，长按拖动排序，左滑可修改或删除。修改会同步到本机已启用该模板的项目。删除后会从所有项目移除。"
+          : "仅在本项目中使用。轻点修改，长按拖动排序，左滑可修改或删除。")
     }
   }
 
@@ -89,29 +89,32 @@ struct TemplateManager<Item: EditableTemplate, Header: View>: View {
           set: { enabled in
             library.update { $0.setAutomatic(enabled, global: global, optional: optional) }
           }))
-      ForEach(global) { item in
-        Toggle(
-          isOn: Binding(
-            get: { project.includes(item, optional: optional) },
-            set: { enabled in
-              library.update { $0.set(item, included: enabled, optional: optional) }
-            })
-        ) {
-          TemplateRow(item: item)
-        }.accessibilityLabel(item.name)
-      }
+      switches(global)
       if !project.automatic || !project.overrides.isEmpty {
         Button("恢复全局默认") {
-          library.update {
-            $0.automatic = true
-            $0.overrides = [:]
-          }
+          library.update { $0.restoreDefaults(optional: optional) }
         }
       }
     } header: {
       Text("全局模板")
     } footer: {
       Text("开关只影响本项目。自动加入遵循全局模板的默认设置。恢复默认会保留项目专属模板。")
+    }
+  }
+
+  private func switches(_ items: [Item]) -> some View {
+    let project = library.project
+    let optional = library.optional
+    return ForEach(items) { item in
+      Toggle(
+        isOn: Binding(
+          get: { project.includes(item, optional: optional) },
+          set: { enabled in
+            library.update { $0.set(item, included: enabled, optional: optional) }
+          })
+      ) {
+        TemplateRow(item: item)
+      }.accessibilityLabel(item.name)
     }
   }
 }

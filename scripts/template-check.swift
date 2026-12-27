@@ -109,6 +109,25 @@ private func testReviewDefaults() throws {
       Library(scope: b).preferredReview == nil && Library(scope: other).preferredReview == nil)
   }
 
+  // Presets also start enabled in old projects that disabled automatic custom additions.
+  precondition(library.choices.presets == presets && Library(scope: b).choices.presets == presets)
+  let removed = presets[2]
+  library.update {
+    $0.set(removed, included: false, optional: library.optional)
+    $0.setAutomatic(true, global: library.global, optional: library.optional)
+  }
+  let reloaded = Library(scope: a)
+  precondition(reloaded.project.preferredID == nil && reloaded.preferredReview == nil)
+  precondition(reloaded.choices.presets == Array(presets.prefix(2)))
+  precondition(!reloaded.available.contains(removed))
+  precondition(Library(scope: b).available.contains(removed))
+  precondition(Library(scope: other).available.contains(removed))
+  library.update {
+    $0.setAutomatic(false, global: library.global, optional: library.optional)
+    $0.set(removed, included: true, optional: library.optional)
+  }
+  precondition(library.choices.presets == presets && library.preferredReview == nil)
+
   var copy = presets[0].editableCopy
   precondition(copy.id != presets[0].id && copy.design == presets[0].design)
   library.save(copy)
@@ -117,6 +136,11 @@ private func testReviewDefaults() throws {
   copy.review = "自定义范围"
   library.save(copy)
   precondition(library.preferredReview == copy && snapshot?.review == presets[0].review)
+  library.update {
+    $0.set(removed, included: false, optional: library.optional)
+    $0.restoreDefaults(optional: library.optional)
+  }
+  precondition(library.preferredReview == copy && library.choices.presets == presets)
   library.replace([])
   precondition(library.preferredReview == nil && library.project.preferredID == nil)
   library.update { $0.preferredID = "removed" }

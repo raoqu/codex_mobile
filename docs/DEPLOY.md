@@ -12,7 +12,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.62.1、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.63、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.63（iOS 构建号 84）移除模板行尾的「修改」链接，支持按项目移除常用预设，从全局多阶段配置添加预设和全局模板。用 `./deploy.sh ios` 覆盖安装，保留已有模板、计划、定期体检副本和配对，无需升级 Mac 或中继。`./dev.sh check` 验证旧项目、预设开关、默认项与主机隔离。隔离模拟器的 `WorkflowTests/testReviewMembership` 和 `testTemplateRowEditing` 验证两种体检的选项、全局添加、项目移除、点击和左滑编辑。
 
 1.62.1（iOS 构建号 83）增加「交互优化建议」多阶段预设。用 `./deploy.sh ios` 覆盖安装，保留项目默认、已有模板和计划，无需更新 Mac 主机或中继。`./dev.sh check` 检查预设 ID、各阶段内容及项目隔离。隔离模拟器的 `WorkflowTests/testInteractionPreset` 和 `testReviewPresets` 检查临时选择、应用到项目、逐项采纳、预览切换、取消及批准原生 Goal。
 

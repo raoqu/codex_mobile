@@ -92,7 +92,8 @@ struct ReviewTemplates: View {
           .disabled(!client.online || client.data.reviews == nil)
         }
         if let target {
-          ReviewDefault(scope: target).id(target.project)
+          ReviewProjectSettings(scope: target, canAdd: scope == nil)
+            .id(target.key(for: ReviewTemplate.key))
           if scope == nil {
             NavigationLink("管理项目模板") { ReviewTemplates(scope: target) }
           }
@@ -100,8 +101,10 @@ struct ReviewTemplates: View {
       } footer: {
         if client.data.reviews == nil {
           Text(client.online ? "使用多阶段配置需要 1.60 或更高版本的主机。" : "连接主机后可选择项目。")
+        } else if scope == nil {
+          Text("常用预设和新建的全局模板默认加入项目。选择项目后可添加模板或设置体检默认项。已有计划和定期体检保持原样。")
         } else {
-          Text("选好项目和默认模板后，去「项目计划」开始体检。已有计划和定期体检保持原样。")
+          Text("关闭开关可从本项目移除模板。项目体检和定期体检均可选用已加入的模板。")
         }
       }
       if scope == nil {
@@ -141,14 +144,34 @@ struct ReviewTemplates: View {
   }
 }
 
-private struct ReviewDefault: View {
+private struct ReviewProjectSettings: View {
   private var library: TemplateLibrary<ReviewTemplate>
+  private let canAdd: Bool
 
-  init(scope: TemplateScope) {
+  init(scope: TemplateScope, canAdd: Bool) {
     library = .init(scope: scope)
+    self.canAdd = canAdd
   }
 
   var body: some View {
+    if canAdd {
+      let project = library.project
+      let optional = library.optional
+      let missing = (ReviewTemplate.presets + library.global).filter {
+        !project.includes($0, optional: optional)
+      }
+      Menu {
+        ForEach(missing) { item in
+          Button(item.name) {
+            library.update { $0.set(item, included: true, optional: optional) }
+          }
+        }
+      } label: {
+        LabeledContent("添加到项目", value: missing.isEmpty ? "已全部添加" : "可添加 \(missing.count) 项")
+      }
+      .accessibilityIdentifier("addReviewTemplate")
+      .disabled(missing.isEmpty)
+    }
     ReviewMenu(title: "项目默认", library: library, selection: library.preferredReview) { template in
       library.update { $0.preferredID = template?.id }
     }.accessibilityIdentifier("defaultReviewTemplate")
@@ -165,7 +188,7 @@ private struct ReviewMenu: View {
     Menu {
       let items = library.choices
       Button("标准流程") { select(nil) }
-      choices("常用预设", ReviewTemplate.presets)
+      choices("常用预设", items.presets)
       choices("项目专属", items.local)
       choices("全局模板", items.global)
     } label: {

@@ -2,6 +2,98 @@ import XCTest
 
 final class WorkflowTests: XCTestCase {
   @MainActor
+  func testTemplateRowEditing() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    XCTAssertTrue(app.buttons["设置"].waitForExistence(timeout: 10))
+    app.buttons["设置"].tap()
+    app.buttons["任务模板"].tap()
+    let row = app.buttons["代码审查"].firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.staticTexts["修改"].exists)
+    row.tap()
+    let title = app.textFields["模板名称"]
+    XCTAssertTrue(title.waitForExistence(timeout: 5))
+    XCTAssertEqual(title.value as? String, "代码审查")
+    app.buttons["取消"].tap()
+    row.swipeLeft()
+    app.buttons["修改"].firstMatch.tap()
+    XCTAssertTrue(title.waitForExistence(timeout: 5))
+    XCTAssertEqual(title.value as? String, "代码审查")
+    app.buttons["取消"].tap()
+  }
+
+  @MainActor
+  func testReviewMembership() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    let preset = "项目架构评审与修正"
+    let custom = "Global" + String(UUID().uuidString.prefix(6))
+    func openSettings() {
+      app.launch()
+      XCTAssertTrue(app.buttons["设置"].waitForExistence(timeout: 10))
+      app.buttons["设置"].tap()
+      app.buttons["多阶段配置"].tap()
+      app.buttons["reviewProject"].tap()
+      app.buttons["codex-mobile"].firstMatch.tap()
+      XCTAssertTrue(app.buttons["defaultReviewTemplate"].waitForExistence(timeout: 5))
+    }
+
+    openSettings()
+    app.buttons["defaultReviewTemplate"].tap()
+    app.buttons[preset].firstMatch.tap()
+    app.buttons["管理项目模板"].tap()
+    let toggle = app.switches[preset].firstMatch
+    XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+    XCTAssertEqual(toggle.value as? String, "1")
+    toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
+    XCTAssertEqual(toggle.value as? String, "0")
+    app.navigationBars["多阶段模板"].buttons.firstMatch.tap()
+
+    let create = app.buttons["新建多阶段模板"]
+    if !create.isHittable { app.swipeUp() }
+    create.tap()
+    let automatic = app.switches["默认加入项目"].firstMatch
+    automatic.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
+    let title = app.textFields["模板名称"]
+    title.tap()
+    title.typeText(custom)
+    let prompt = app.textFields["例如优先检查离线操作和数据一致性"]
+    prompt.tap()
+    prompt.typeText("fixture")
+    app.buttons["保存"].tap()
+    let add = app.buttons["addReviewTemplate"]
+    if !add.isHittable { app.swipeDown() }
+    add.tap()
+    app.buttons[custom].firstMatch.tap()
+    app.navigationBars["多阶段配置"].buttons["完成"].tap()
+
+    app.launch()
+    let menu = app.buttons["codex-mobile 项目菜单"].firstMatch
+    XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    menu.tap()
+    app.buttons["项目计划"].tap()
+    for mode in ["项目体检", "定期体检"] {
+      app.buttons[mode].tap()
+      XCTAssertFalse(app.buttons["模板 · " + preset].exists)
+      app.buttons["chooseReviewTemplate"].tap()
+      XCTAssertTrue(app.buttons[custom].waitForExistence(timeout: 5))
+      XCTAssertFalse(app.buttons[preset].exists)
+      app.buttons[custom].tap()
+      XCTAssertTrue(app.buttons["模板 · " + custom].waitForExistence(timeout: 5))
+      app.navigationBars[mode].buttons["取消"].tap()
+    }
+
+    openSettings()
+    add.tap()
+    app.buttons[preset].firstMatch.tap()
+    app.buttons["defaultReviewTemplate"].tap()
+    XCTAssertTrue(app.buttons[preset].waitForExistence(timeout: 5))
+    app.buttons["标准流程"].tap()
+  }
+
+  @MainActor
   func testPlanHelp() {
     continueAfterFailure = false
     let app = XCUIApplication()
