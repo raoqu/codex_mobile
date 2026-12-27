@@ -101,12 +101,12 @@ func (s *Store) scanContext(ctx context.Context, r *run) (bool, error) {
 	unchanged := false
 	if base != "" {
 		if head == "" {
-			return false, errors.New("无法读取当前提交，请改用完整体检")
+			return false, errors.New("无法读取当前提交，请改用完整分析")
 		}
 		gitCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		defer cancel()
 		if exec.CommandContext(gitCtx, "git", "-C", r.path, "merge-base", "--is-ancestor", base, head).Run() != nil {
-			return false, errors.New("上次体检的提交已不在当前历史中，请改用完整体检")
+			return false, errors.New("上次分析的提交已不在当前历史中，请改用完整分析")
 		}
 		unchanged = base == head
 		history += "。仅对比已提交的变化，限定本项目目录。执行 git diff " + base + " " + head + " -- . 并按需阅读相关代码和测试。不要包含未提交改动。"

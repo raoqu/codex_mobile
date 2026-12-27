@@ -546,3 +546,23 @@ func testReplyPrompts() {
 
 testReplyPrompts()
 print("原生提问、异步回复、文字选择题与普通列表区分检查通过")
+
+func testScheduleCatalog() throws {
+  let frame = #"""
+    {"selected":"","projects":[],"chats":[],"indexVersion":"catalog","older":false,"order":[],"jobs":[],
+    "plans":[{"id":"p","project":"a","title":"定期 · 项目体检 · 示例","version":1,"created":1,"status":"scan","pending":0,"accepted":0}],
+    "reviews":[{"id":"r","project":"a","focus":"保留要求","days":1,"limit":4,"next":2}],
+    "scheduledTasks":[{"id":"t","project":"a","prompt":"普通任务","days":7,"next":1}]}
+    """#
+  let initial = try JSONDecoder().decode(Snapshot.self, from: Data(frame.utf8))
+  var resumed = Snapshot(reuseIndex: true, indexVersion: "catalog")
+  try resumed.merge(with: initial, first: true, resumed: true)
+  precondition(resumed.plans?.first?.displayTitle == "定时 · 多阶段任务 · 示例")
+  precondition(resumed.reviews?.first?.focus == "保留要求")
+  precondition(resumed.scheduledTasks?.first?.prompt == "普通任务")
+  var legacy = Snapshot()
+  try legacy.merge(with: resumed, first: true, resumed: false)
+  precondition(legacy.scheduledTasks == nil)
+}
+try testScheduleCatalog()
+print("定时任务目录、旧版标题及增量恢复检查通过")

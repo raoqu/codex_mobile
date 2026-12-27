@@ -109,43 +109,52 @@ private func testReviewDefaults() throws {
       Library(scope: b).preferredReview == nil && Library(scope: other).preferredReview == nil)
   }
 
-  // Presets also start enabled in old projects that disabled automatic custom additions.
-  precondition(library.choices.presets == presets && Library(scope: b).choices.presets == presets)
+  // Opting out of automatic additions in a legacy project no longer hides new entries.
+  let global = ReviewTemplate(name: "全局", review: "提案规则")
+  precondition(library.project.merged(with: presets + [global]) == presets + [global])
   let removed = presets[2]
-  library.update {
-    $0.set(removed, included: false, optional: library.optional)
-    $0.setAutomatic(true, global: library.global, optional: library.optional)
-  }
+  library.removeReview(removed)
   let reloaded = Library(scope: a)
   precondition(reloaded.project.preferredID == nil && reloaded.preferredReview == nil)
-  precondition(reloaded.choices.presets == Array(presets.prefix(2)))
   precondition(!reloaded.available.contains(removed))
   precondition(Library(scope: b).available.contains(removed))
   precondition(Library(scope: other).available.contains(removed))
-  library.update {
-    $0.setAutomatic(false, global: library.global, optional: library.optional)
-    $0.set(removed, included: true, optional: library.optional)
-  }
-  precondition(library.choices.presets == presets && library.preferredReview == nil)
 
-  var copy = presets[0].editableCopy
-  precondition(copy.id != presets[0].id && copy.design == presets[0].design)
+  var edited = presets[0]
+  edited.name = "项目内修改"
+  library.save(edited)
+  precondition(Library(scope: a).available.first == edited)
+  precondition(Library(scope: b).available.first == presets[0])
+  precondition(Library(scope: a).available.filter { $0.id == edited.id }.count == 1)
+  var copy = edited.editableCopy
+  precondition(copy.id != edited.id && copy.design == edited.design)
   library.save(copy)
   library.update { $0.preferredID = copy.id }
   let snapshot = library.preferredReview
-  copy.review = "自定义范围"
+  copy.review = "自定义要求"
   library.save(copy)
   precondition(library.preferredReview == copy && snapshot?.review == presets[0].review)
-  library.update {
-    $0.set(removed, included: false, optional: library.optional)
-    $0.restoreDefaults(optional: library.optional)
-  }
-  precondition(library.preferredReview == copy && library.choices.presets == presets)
-  library.replace([])
+  library.update { $0.order = [copy.id, edited.id] }
+  precondition(Library(scope: a).available.prefix(2) == [copy, edited])
+  library.removeReview(edited)
+  precondition(!Library(scope: a).available.contains { $0.id == edited.id })
+  library.removeReview(copy)
   precondition(library.preferredReview == nil && library.project.preferredID == nil)
-  library.update { $0.preferredID = "removed" }
-  precondition(library.preferredReview == nil)
+  library.update { $0.overrides = [:] }
+  precondition(Library(scope: a).available.starts(with: presets))
+
+  var selection = ProjectTemplates<ReviewTemplate>()
+  var local = global
+  local.review = "独立的规则"
+  selection.local = [local]
+  precondition(selection.merged(with: [global]) == [local])
+  precondition(selection.merged(with: []) == [local])
+  selection.local = []
+  selection.overrides[global.id] = false
+  precondition(selection.merged(with: [global]).isEmpty)
+  precondition(
+    ReviewTemplate(name: String(repeating: "x", count: 160)).editableCopy.name.utf8.count <= 160)
 }
 
 try testReviewDefaults()
-print("多阶段预设、项目默认、旧设置、主机隔离和副本检查通过")
+print("多阶段模板自动显示、项目修改和删除、排序、主机隔离、旧设置和独立副本检查通过")

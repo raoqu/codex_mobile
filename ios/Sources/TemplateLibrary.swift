@@ -4,12 +4,14 @@ protocol LibraryTemplate: Identifiable, Codable where ID == String {
   static var key: String { get }
   static var defaults: [Self] { get }
   static var presets: [Self] { get }
+  static var usesProjectCopies: Bool { get }
   var name: String { get set }
   var summary: String { get }
 }
 
 extension LibraryTemplate {
   static var presets: [Self] { [] }
+  static var usesProjectCopies: Bool { false }
 
   static func read(_ data: Data) -> [Self] {
     (try? JSONDecoder().decode([Self].self, from: data)) ?? defaults
@@ -24,17 +26,26 @@ struct TemplateScope {
   func key(for library: String) -> String { "\(library).project.\(pin).\(project)" }
 }
 
-// Keep global references by ID. Renaming or reordering a template never changes
-// membership, and removing a global template cannot leave a stale prompt behind.
 struct ProjectTemplates<Item: LibraryTemplate>: Codable {
   var local: [Item] = []
   var preferredID: String?
   var automatic = true
   var overrides: [String: Bool] = [:]
+  var order: [String]?
+
+  // Multi-stage templates inherit new entries automatically. Only save a
+  // local value on edit, a hidden ID on deletion and IDs on reorder.
+  func merged(with originals: [Item]) -> [Item] {
+    var remaining = Dictionary(local.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    for item in originals where overrides[item.id] != false && remaining[item.id] == nil {
+      remaining[item.id] = item
+    }
+    let ids = (order ?? []) + originals.map(\.id) + local.map(\.id)
+    return ids.compactMap { remaining.removeValue(forKey: $0) }
+  }
 
   private func inherited(_ item: Item, optional: Set<String>) -> Bool {
-    // Read-only presets were available even in projects that opted out of new custom templates.
-    Item.presets.contains { $0.id == item.id } || (automatic && !optional.contains(item.id))
+    automatic && !optional.contains(item.id)
   }
 
   func includes(_ item: Item, optional: Set<String>) -> Bool {
@@ -51,7 +62,7 @@ struct ProjectTemplates<Item: LibraryTemplate>: Codable {
     let previous = self
     automatic = value
     overrides = [:]
-    for item in Item.presets + global {
+    for item in global {
       set(item, included: previous.includes(item, optional: optional), optional: optional)
     }
   }
@@ -84,15 +95,16 @@ struct TemplateLibrary<Item: LibraryTemplate>: DynamicProperty {
   var project: ProjectTemplates<Item> {
     (try? JSONDecoder().decode(ProjectTemplates<Item>.self, from: projectData)) ?? .init()
   }
-  var choices: (presets: [Item], local: [Item], global: [Item]) {
+  var choices: (local: [Item], global: [Item]) {
     let selection = project
     let optional = optional
     func included(_ item: Item) -> Bool { selection.includes(item, optional: optional) }
-    return (Item.presets.filter(included), selection.local, global.filter(included))
+    return (selection.local, global.filter(included))
   }
   var available: [Item] {
+    if Item.usesProjectCopies { return project.merged(with: Item.presets + global) }
     let items = choices
-    return items.presets + items.local + items.global
+    return items.local + items.global
   }
   var editable: [Item] { scope == nil ? global : project.local }
 

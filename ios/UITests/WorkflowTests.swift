@@ -14,6 +14,7 @@ final class WorkflowTests: XCTestCase {
       XCTAssertTrue(app.navigationBars["项目计划"].waitForExistence(timeout: 5))
     }
     func swipe(_ row: XCUIElement) {
+      if !row.isHittable { app.swipeUp() }
       XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5))
       row.swipeLeft()
       let cancel = app.buttons["取消"].firstMatch
@@ -24,13 +25,14 @@ final class WorkflowTests: XCTestCase {
 
     history()
     for fromSession in [true, false] {
-      app.buttons["项目体检"].tap()
-      app.buttons["开始体检"].tap()
+      app.buttons["多阶段任务"].tap()
+      app.buttons["开始多阶段任务"].tap()
       // The second scan must offer the same proposals again.
       XCTAssertTrue(app.buttons["选择样例分组"].firstMatch.waitForExistence(timeout: 10))
       app.navigationBars.buttons.firstMatch.tap()
       let latest = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'plan-'"))
         .firstMatch
+      if !latest.isHittable { app.swipeUp() }
       XCTAssertTrue(latest.waitForExistence(timeout: 5))
       let row = app.buttons[latest.identifier]
       if fromSession {
@@ -82,72 +84,79 @@ final class WorkflowTests: XCTestCase {
   }
 
   @MainActor
-  func testReviewMembership() {
+  func testReviewMembership() throws {
     continueAfterFailure = false
     let app = XCUIApplication()
     let preset = "项目架构评审与修正"
-    let custom = "Global" + String(UUID().uuidString.prefix(6))
-    func openSettings() {
+    func open(_ project: String) {
       app.launch()
-      XCTAssertTrue(app.buttons["设置"].waitForExistence(timeout: 10))
-      app.buttons["设置"].tap()
-      app.buttons["多阶段配置"].tap()
-      app.buttons["reviewProject"].tap()
-      app.buttons["codex-mobile"].firstMatch.tap()
-      XCTAssertTrue(app.buttons["defaultReviewTemplate"].waitForExistence(timeout: 5))
+      let menu = app.buttons[project + " 项目菜单"].firstMatch
+      XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 10))
+      menu.tap()
+      app.buttons["项目计划"].tap()
+      XCTAssertTrue(app.navigationBars["项目计划"].waitForExistence(timeout: 5))
     }
 
-    openSettings()
-    app.buttons["defaultReviewTemplate"].tap()
-    app.buttons[preset].firstMatch.tap()
-    app.buttons["管理项目模板"].tap()
-    let toggle = app.switches[preset].firstMatch
-    XCTAssertTrue(toggle.waitForExistence(timeout: 5))
-    XCTAssertEqual(toggle.value as? String, "1")
-    toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
-    XCTAssertEqual(toggle.value as? String, "0")
-    app.navigationBars["多阶段模板"].buttons.firstMatch.tap()
-
-    let create = app.buttons["新建多阶段模板"]
-    if !create.isHittable { app.swipeUp() }
-    create.tap()
-    let automatic = app.switches["默认加入项目"].firstMatch
-    automatic.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
+    open("codex-mobile")
+    let row = app.buttons[preset].firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.switches[preset].exists)
+    XCTAssertFalse(app.buttons["addReviewTemplate"].exists)
+    row.swipeLeft()
+    app.buttons["修改"].firstMatch.tap()
     let title = app.textFields["模板名称"]
+    XCTAssertTrue(title.waitForExistence(timeout: 5))
+    XCTAssertEqual(title.value as? String, preset)
     title.tap()
-    title.typeText(custom)
-    let prompt = app.textFields["例如优先检查离线操作和数据一致性"]
-    prompt.tap()
-    prompt.typeText("fixture")
+    title.typeText("Test")
+    let renamed = try XCTUnwrap(title.value as? String)
+    XCTAssertNotEqual(renamed, preset)
     app.buttons["保存"].tap()
-    let add = app.buttons["addReviewTemplate"]
-    if !add.isHittable { app.swipeDown() }
-    add.tap()
-    app.buttons[custom].firstMatch.tap()
-    app.navigationBars["多阶段配置"].buttons["完成"].tap()
-
-    app.launch()
-    let menu = app.buttons["codex-mobile 项目菜单"].firstMatch
-    XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 10))
-    menu.tap()
-    app.buttons["项目计划"].tap()
-    for mode in ["项目体检", "定期体检"] {
-      app.buttons[mode].tap()
-      XCTAssertFalse(app.buttons["模板 · " + preset].exists)
-      app.buttons["chooseReviewTemplate"].tap()
-      XCTAssertTrue(app.buttons[custom].waitForExistence(timeout: 5))
-      XCTAssertFalse(app.buttons[preset].exists)
-      app.buttons[custom].tap()
-      XCTAssertTrue(app.buttons["模板 · " + custom].waitForExistence(timeout: 5))
-      app.navigationBars[mode].buttons["取消"].tap()
-    }
-
-    openSettings()
-    add.tap()
-    app.buttons[preset].firstMatch.tap()
-    app.buttons["defaultReviewTemplate"].tap()
-    XCTAssertTrue(app.buttons[preset].waitForExistence(timeout: 5))
-    app.buttons["标准流程"].tap()
+    let edited = app.buttons[renamed].firstMatch
+    XCTAssertTrue(edited.waitForExistence(timeout: 5))
+    XCTAssertFalse(row.exists)
+    edited.swipeLeft()
+    app.buttons["复制"].firstMatch.tap()
+    XCTAssertTrue(title.waitForExistence(timeout: 5))
+    let copy = renamed + " · 副本"
+    XCTAssertEqual(title.value as? String, copy)
+    app.buttons["保存"].tap()
+    XCTAssertTrue(app.buttons[copy].firstMatch.waitForExistence(timeout: 5))
+    edited.swipeLeft()
+    app.buttons["删除"].firstMatch.tap()
+    XCTAssertTrue(edited.waitForNonExistence(timeout: 5))
+    open("Desktop example")
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons[copy].firstMatch.exists)
+    open("codex-mobile")
+    XCTAssertFalse(row.exists)
+    XCTAssertFalse(edited.exists)
+    app.buttons["普通任务"].tap()
+    let chip = app.buttons[copy].firstMatch
+    XCTAssertTrue(chip.waitForExistence(timeout: 5))
+    XCTAssertFalse(row.exists)
+    if !chip.isHittable { app.swipeUp() }
+    chip.tap()
+    XCTAssertTrue(app.buttons["模板 · " + copy].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["chooseReviewTemplate"].exists)
+    app.navigationBars["多阶段任务"].buttons["取消"].tap()
+    XCTAssertTrue(app.buttons["任务模板"].waitForExistence(timeout: 4))
+    app.buttons["任务模板"].tap()
+    let list = app.collectionViews.buttons[copy].firstMatch
+    if !list.isHittable { app.swipeUp() }
+    XCTAssertTrue(list.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.collectionViews.buttons[preset].exists)
+    list.tap()
+    XCTAssertTrue(app.buttons["模板 · " + copy].waitForExistence(timeout: 5))
+    open("codex-mobile")
+    let duplicate = app.buttons[copy].firstMatch
+    if !duplicate.isHittable { app.swipeUp() }
+    duplicate.swipeLeft()
+    app.buttons["删除"].firstMatch.tap()
+    let restore = app.buttons["恢复已删除的预设和全局模板"]
+    if !restore.isHittable { app.swipeUp() }
+    restore.tap()
+    XCTAssertTrue(row.waitForExistence(timeout: 4))
   }
 
   @MainActor
@@ -159,33 +168,24 @@ final class WorkflowTests: XCTestCase {
     XCTAssertTrue(menu.waitForExistence(timeout: 10))
     menu.tap()
     app.buttons["项目计划"].tap()
-    for mode in ["项目体检", "定期体检"] {
+    for mode in ["多阶段任务", "定时多阶段任务"] {
       app.buttons[mode].tap()
       let form = app.navigationBars[mode]
-      let focus = app.textFields.firstMatch
-      focus.tap()
-      focus.typeText("sync")
+      XCTAssertTrue(form.waitForExistence(timeout: 5))
+      XCTAssertFalse(app.textFields.firstMatch.exists)
+      XCTAssertFalse(app.staticTexts["分析范围"].exists)
+      app.buttons["chooseReviewTemplate"].tap()
+      app.buttons["reviewOption-preset.interaction-optimization"].tap()
       form.buttons[mode + "说明"].tap()
       let help = app.navigationBars[mode + "说明"]
       XCTAssertTrue(help.waitForExistence(timeout: 5))
-      let specific = app.staticTexts[mode == "定期体检" ? "检查间隔" : "增量体检"]
-      if !specific.exists { app.swipeUp() }
-      XCTAssertTrue(specific.exists)
-      let topics = app.segmentedControls.firstMatch
-      topics.buttons["项目模板"].tap()
-      XCTAssertTrue(app.staticTexts["笔记应用 · 离线同步"].waitForExistence(timeout: 3))
-      topics.buttons["多阶段模板"].tap()
-      XCTAssertTrue(app.staticTexts["1 · 只读体检"].waitForExistence(timeout: 3))
-      XCTAssertTrue(app.staticTexts["2 · 设计与讨论"].exists)
-      let goal = app.staticTexts["3 · Goal 执行"]
-      if !goal.exists { app.swipeUp() }
-      XCTAssertTrue(goal.exists)
+      XCTAssertTrue(app.staticTexts["只分析新提交"].exists)
+      XCTAssertTrue(app.staticTexts["1 · 生成提案（只读）"].waitForExistence(timeout: 3))
       help.buttons["完成"].tap()
       XCTAssertTrue(form.waitForExistence(timeout: 5))
-      XCTAssertEqual(focus.value as? String, "sync")
+      XCTAssertTrue(app.buttons["模板 · 交互优化建议"].exists)
       form.buttons["取消"].tap()
     }
-    XCTAssertFalse(app.staticTexts["下次体检"].exists)
   }
 
   @MainActor
@@ -197,8 +197,8 @@ final class WorkflowTests: XCTestCase {
     XCTAssertTrue(menu.waitForExistence(timeout: 10))
     menu.tap()
     app.buttons["项目计划"].tap()
-    app.buttons["项目体检"].tap()
-    app.buttons["开始体检"].tap()
+    app.buttons["多阶段任务"].tap()
+    app.buttons["开始多阶段任务"].tap()
     reviewAndExecute(app, first: "样例分组", second: "样例排序")
   }
 
@@ -231,10 +231,11 @@ final class WorkflowTests: XCTestCase {
     XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 10))
     menu.tap()
     app.buttons["项目计划"].tap()
-    app.buttons["项目体检"].tap()
-    app.buttons["chooseReviewTemplate"].tap()
-    app.buttons[saved].tap()
-    let start = app.buttons["开始体检"]
+    let added = app.buttons[saved].firstMatch
+    if !added.isHittable { app.swipeUp() }
+    added.tap()
+    XCTAssertTrue(app.buttons["模板 · " + saved].waitForExistence(timeout: 5))
+    let start = app.buttons["开始多阶段任务"]
     if !start.isHittable { app.swipeUp() }
     start.tap()
     reviewAndExecute(app, first: "样例提醒", second: "样例搜索")
@@ -244,52 +245,19 @@ final class WorkflowTests: XCTestCase {
   func testReviewPresets() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    let feature = "新功能发掘与建议"
-    let architecture = "项目架构评审与修正"
-    func apply(_ name: String, to project: String) {
-      app.buttons["reviewProject"].tap()
-      app.buttons[project].firstMatch.tap()
-      let picker = app.buttons["defaultReviewTemplate"]
-      XCTAssertTrue(picker.wait(for: \.isHittable, toEqual: true, timeout: 5))
-      picker.tap()
-      app.buttons[name].firstMatch.tap()
-      XCTAssertTrue(picker.label.contains(name) || (picker.value as? String) == name)
-    }
-
     app.launch()
-    XCTAssertTrue(app.buttons["设置"].waitForExistence(timeout: 10))
-    app.buttons["设置"].tap()
-    app.buttons["多阶段配置"].tap()
-    XCTAssertTrue(app.buttons["preset.feature-discovery"].waitForExistence(timeout: 5))
-    XCTAssertTrue(app.buttons["preset.architecture-review"].exists)
-    XCTAssertTrue(app.buttons["preset.interaction-optimization"].exists)
-    apply("交互优化建议", to: "codex-mobile")
-    apply(feature, to: "Desktop example")
-    apply(architecture, to: "codex-mobile")
-    app.navigationBars["多阶段配置"].buttons["完成"].tap()
-
-    for (project, expected) in [("Desktop example", feature), ("codex-mobile", architecture)] {
-      app.launch()
-      let menu = app.buttons[project + " 项目菜单"].firstMatch
-      XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 10))
-      menu.tap()
-      app.buttons["项目计划"].tap()
-      app.buttons["项目体检"].tap()
-      XCTAssertTrue(app.buttons["模板 · " + expected].firstMatch.waitForExistence(timeout: 5))
-      if expected == feature {
-        app.buttons["chooseReviewTemplate"].tap()
-        app.buttons["标准流程"].tap()
-        XCTAssertFalse(app.buttons["模板 · " + expected].firstMatch.exists)
-        app.navigationBars["项目体检"].buttons["取消"].tap()
-        app.buttons["定期体检"].tap()
-        XCTAssertTrue(app.buttons["模板 · " + expected].firstMatch.waitForExistence(timeout: 5))
-        continue
-      }
-      let start = app.buttons["开始体检"]
-      if !start.isHittable { app.swipeUp() }
-      start.tap()
-      reviewAndExecute(app, first: "样例解耦", second: "样例分层")
+    let menu = app.buttons["codex-mobile 项目菜单"]
+    XCTAssertTrue(menu.waitForExistence(timeout: 10))
+    menu.tap()
+    app.buttons["项目计划"].tap()
+    for name in ["新功能发掘与建议", "项目架构评审与修正", "交互优化建议"] {
+      XCTAssertTrue(app.buttons[name].waitForExistence(timeout: 5))
     }
+    app.buttons["项目架构评审与修正"].tap()
+    XCTAssertTrue(app.buttons["模板 · 项目架构评审与修正"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["chooseReviewTemplate"].exists)
+    app.buttons["开始多阶段任务"].tap()
+    reviewAndExecute(app, first: "样例解耦", second: "样例分层")
   }
 
   @MainActor
@@ -301,11 +269,13 @@ final class WorkflowTests: XCTestCase {
     XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 10))
     menu.tap()
     app.buttons["项目计划"].tap()
-    app.buttons["项目体检"].tap()
-    app.buttons["chooseReviewTemplate"].tap()
-    app.buttons["交互优化建议"].tap()
+    app.buttons["普通任务"].tap()
+    let suggestion = app.buttons["交互优化建议"].firstMatch
+    XCTAssertTrue(suggestion.waitForExistence(timeout: 5))
+    if !suggestion.isHittable { app.swipeUp() }
+    suggestion.tap()
     XCTAssertTrue(app.buttons["模板 · 交互优化建议"].waitForExistence(timeout: 5))
-    let start = app.buttons["开始体检"]
+    let start = app.buttons["开始多阶段任务"]
     if !start.isHittable { app.swipeUp() }
     start.tap()
     reviewAndExecute(app, first: "样例保留输入", second: "样例防误触") {
@@ -366,37 +336,37 @@ final class WorkflowTests: XCTestCase {
     XCTAssertTrue(menu.waitForExistence(timeout: 10))
     menu.tap()
     app.buttons["项目计划"].tap()
-    app.buttons["定期体检"].tap()
-    app.buttons["管理多阶段模板"].tap()
-    app.buttons["新建多阶段模板"].tap()
-    let name = "Review" + String(UUID().uuidString.prefix(6))
-    let title = app.textFields["模板名称"]
-    title.tap()
-    title.typeText(name)
-    let prompt = app.textFields["例如优先检查离线操作和数据一致性"]
-    prompt.tap()
-    prompt.typeText("fixture")
-    app.buttons["保存"].tap()
-    app.navigationBars["多阶段模板"].buttons.firstMatch.tap()
+    app.buttons["定时普通任务"].tap()
+    let ordinary = app.buttons["开启定时普通任务"]
+    XCTAssertTrue(ordinary.waitForExistence(timeout: 5))
+    XCTAssertFalse(ordinary.isEnabled)
+    app.buttons["从普通任务模板填入"].tap()
+    app.buttons["总结最近提交"].firstMatch.tap()
+    app.segmentedControls.buttons["每天"].tap()
+    ordinary.tap()
+    app.alerts.buttons["取消"].tap()
+    ordinary.tap()
+    app.alerts.buttons["确认"].tap()
+    XCTAssertTrue(app.buttons["定时多阶段任务"].wait(for: \.isHittable, toEqual: true, timeout: 6))
+    app.buttons["定时多阶段任务"].tap()
     app.buttons["chooseReviewTemplate"].tap()
-    app.buttons[name].tap()
-    let start = app.buttons["开启定期体检"]
-    if !start.exists { app.swipeUp() }
-    XCTAssertTrue(start.waitForExistence(timeout: 5))
+    app.buttons["reviewOption-preset.interaction-optimization"].tap()
+    let start = app.buttons["开启定时多阶段任务"]
     if !start.isHittable { app.swipeUp() }
     start.tap()
-    let next = app.staticTexts["下次体检"].firstMatch
-    XCTAssertTrue(next.waitForExistence(timeout: 6))
-    app.buttons["定期体检"].tap()
-    let template = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
-    XCTAssertTrue(template.waitForExistence(timeout: 6))
-    let stop = app.buttons["关闭定期体检"]
-    if !stop.exists { app.swipeDown() }
+    XCTAssertTrue(app.buttons["定时普通任务"].wait(for: \.isHittable, toEqual: true, timeout: 6))
+    app.buttons["定时普通任务"].tap()
+    let stop = app.buttons["关闭定时普通任务"]
     XCTAssertTrue(stop.waitForExistence(timeout: 6))
-    if !stop.isHittable { app.swipeUp() }
+    XCTAssertTrue((app.textFields.firstMatch.value as? String)?.contains("最近 10 次") == true)
+    XCTAssertTrue(app.segmentedControls.buttons["每天"].isSelected)
     stop.tap()
-    XCTAssertTrue(app.buttons["定期体检"].waitForExistence(timeout: 5))
-    XCTAssertTrue(next.waitForNonExistence(timeout: 6))
+    app.buttons["定时多阶段任务"].tap()
+    XCTAssertTrue(app.buttons["模板 · 交互优化建议"].waitForExistence(timeout: 6))
+    app.buttons["关闭定时多阶段任务"].tap()
+    app.buttons["定时普通任务"].tap()
+    XCTAssertTrue(ordinary.waitForExistence(timeout: 5))
+    XCTAssertFalse(ordinary.isEnabled)
   }
 
   @MainActor
@@ -431,10 +401,12 @@ final class WorkflowTests: XCTestCase {
     XCTAssertFalse(pick.exists)
     manage.tap()
     let add = app.switches[name].firstMatch
-    if !add.isHittable { app.swipeUp() }
+    // A partially visible row can be hittable while its switch is below the screen.
+    app.swipeUp()
     XCTAssertTrue(add.wait(for: \.isHittable, toEqual: true, timeout: 5))
     XCTAssertEqual(add.value as? String, "0")
     add.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
+    XCTAssertEqual(add.value as? String, "1")
     app.navigationBars["项目模板"].buttons.firstMatch.tap()
     if !pick.isHittable { app.swipeUp() }
     XCTAssertTrue(pick.wait(for: \.isHittable, toEqual: true, timeout: 5))
@@ -494,7 +466,7 @@ final class WorkflowTests: XCTestCase {
     app.buttons["任务模板"].tap()
     XCTAssertTrue(pick.waitForExistence(timeout: 4))
     XCTAssertFalse(app.collectionViews.buttons[global].firstMatch.exists)
-    XCTAssertFalse(app.buttons["项目体检"].exists)
+    XCTAssertFalse(app.collectionViews.buttons["交互优化建议"].exists)
     app.buttons["管理项目模板"].tap()
     toggleGlobal(true)
     app.navigationBars["项目模板"].buttons.firstMatch.tap()
@@ -531,6 +503,8 @@ final class WorkflowTests: XCTestCase {
     if frames.reduce(0, { $0 + $1.width }) > app.frame.width {
       XCTAssertLessThan(frames[0].maxY, frames[4].minY)
     }
+    XCTAssertTrue(app.buttons["新功能发掘与建议"].exists)
+    XCTAssertTrue(app.buttons["交互优化建议"].exists)
     let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     shot.name = "template-flow"
     shot.lifetime = .keepAlways

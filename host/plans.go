@@ -144,13 +144,19 @@ func (s *Store) getPlan(w http.ResponseWriter, r *http.Request) {
 	w.Write(b)
 }
 func (s *Store) planAction(project *Project, a *planCommand) (string, error) {
-	if a == nil || project == nil || project.Hidden || len(a.Text) > 8192 || !validFields(80, a.ID) {
+	if a == nil || project == nil || project.Hidden || !validFields(80, a.ID) {
+		return "", invalid
+	}
+	if a.Kind == "scheduleTask" || a.Kind == "unscheduleTask" {
+		return s.configureTask(project, a)
+	}
+	if len(a.Text) > 8192 {
 		return "", invalid
 	}
 	if a.Kind == "unschedule" {
 		return s.configureReview(project.ID, a)
 	}
-	if project.ReadOnly || project.linked() && (s.desktop == nil || s.syncIssue != "") {
+	if !s.canStartTask(project) {
 		return "", invalid
 	}
 	a.Text = strings.TrimSpace(a.Text)
@@ -171,9 +177,9 @@ func (s *Store) planAction(project *Project, a *planCommand) (string, error) {
 		if a.Base != "" && a.Base != s.baseline(project.ID, a.Text, a.Template.Review) {
 			return "", errors.New("增量基线已更新，请重新选择")
 		}
-		p = &plan{planSummary: planSummary{ID: a.ID, Project: project.ID, Title: "项目体检", Created: time.Now().Unix()}, Focus: a.Text, Limit: a.Limit, Features: []*feature{}}
+		p = &plan{planSummary: planSummary{ID: a.ID, Project: project.ID, Title: "多阶段任务", Created: time.Now().Unix()}, Focus: a.Text, Limit: a.Limit, Features: []*feature{}}
 		if a.Base != "" {
-			p.Base, p.Title = a.Base, "增量体检"
+			p.Base, p.Title = a.Base, "多阶段任务 · 增量"
 		}
 		p.Template = a.Template
 		if p.Template.Name != "" {
@@ -301,7 +307,11 @@ func (s *Store) cancelPlan(p *plan) {
 }
 
 func (p *plan) scanPrompt() string {
-	b, _ := json.Marshal(object{"体检补充要求": p.Template.Review, "关注范围": p.Focus, "数量上限": p.Limit})
+	requirements := object{"提案要求": p.Template.Review, "数量上限": p.Limit}
+	if p.Focus != "" { // Previously saved plans and older clients.
+		requirements["补充要求"] = p.Focus
+	}
+	b, _ := json.Marshal(requirements)
 	return "只读审查当前项目的文档、核心实现、测试与用户路径。禁止修改、提交或部署。按用户价值、影响范围、成本综合降序给出功能、缺陷、技术债提案。每项注明实际文件和代码依据、痛点、收益、影响范围与成本、依赖（无则写无）、可测试的验收标准。不重复已有功能，证据不足可以少于上限或返回空数组。每个字段简洁、使用中文。要求：" + string(b)
 }
 func stringFields(keys ...string) object {
@@ -332,7 +342,7 @@ func validFields(max int, fields ...string) bool {
 }
 func (p *plan) parseProposals(text string) error {
 	var out struct{ Proposals []proposal }
-	err := errors.New("体检结果格式不正确或超过数量上限，未导入提案")
+	err := errors.New("提案格式不正确或超过数量上限，未导入提案")
 	if len(text) > 128<<10 || json.Unmarshal([]byte(text), &out) != nil || out.Proposals == nil || len(out.Proposals) > p.Limit {
 		return err
 	}

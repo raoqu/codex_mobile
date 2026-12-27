@@ -155,23 +155,24 @@ func (c *ChatView) completion() *Completion {
 }
 
 type Snapshot struct {
-	Reviews      *[]reviewSchedule `json:"reviews,omitempty"`
-	Plans        *[]planSummary    `json:"plans,omitempty"`
-	QueueVersion string            `json:"queueVersion,omitempty"`
-	AutoArchive  *archiveStatus    `json:"autoArchive,omitempty"`
-	WeeklyQuota  *weeklyQuota      `json:"weeklyQuota,omitempty"`
-	Groups       []string          `json:"groups,omitempty"`
-	Reuse        bool              `json:"reuseIndex,omitempty"`
-	SyncIssue    string            `json:"syncIssue,omitempty"`
-	Projects     []Project         `json:"projects"`
-	Chats        []*ChatView       `json:"chats"`
-	Selected     string            `json:"selected"`
-	Jobs         []*Job            `json:"jobs"`
-	Older        bool              `json:"older"`
-	Order        []string          `json:"order"`
-	IndexVersion string            `json:"indexVersion,omitempty"`
-	Versions     map[string]string `json:"versions,omitempty"`
-	Appends      []jobAppend       `json:"appends,omitempty"`
+	ScheduledTasks *[]taskSchedule   `json:"scheduledTasks,omitempty"`
+	Reviews        *[]reviewSchedule `json:"reviews,omitempty"`
+	Plans          *[]planSummary    `json:"plans,omitempty"`
+	QueueVersion   string            `json:"queueVersion,omitempty"`
+	AutoArchive    *archiveStatus    `json:"autoArchive,omitempty"`
+	WeeklyQuota    *weeklyQuota      `json:"weeklyQuota,omitempty"`
+	Groups         []string          `json:"groups,omitempty"`
+	Reuse          bool              `json:"reuseIndex,omitempty"`
+	SyncIssue      string            `json:"syncIssue,omitempty"`
+	Projects       []Project         `json:"projects"`
+	Chats          []*ChatView       `json:"chats"`
+	Selected       string            `json:"selected"`
+	Jobs           []*Job            `json:"jobs"`
+	Older          bool              `json:"older"`
+	Order          []string          `json:"order"`
+	IndexVersion   string            `json:"indexVersion,omitempty"`
+	Versions       map[string]string `json:"versions,omitempty"`
+	Appends        []jobAppend       `json:"appends,omitempty"`
 }
 
 type streamState struct {
@@ -253,6 +254,13 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 		}
 	}
 	v.Reviews = &reviews
+	tasks := []taskSchedule{}
+	for _, r := range s.ScheduledTasks {
+		if archiveProjects[r.Project] != nil {
+			tasks = append(tasks, r)
+		}
+	}
+	v.ScheduledTasks = &tasks
 	m := map[string]*ChatView{}
 	for _, c := range s.Chats {
 		if c.Hidden || c.Analysis {
@@ -367,12 +375,13 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 	}
 	client.selectJobs(&v)
 	if client.delta {
-		catalog, _ := json.Marshal([]any{v.Projects, v.Chats, v.Groups, v.AutoArchive, v.Plans, v.Reviews})
+		catalog, _ := json.Marshal([]any{v.Projects, v.Chats, v.Groups, v.AutoArchive, v.Plans, v.Reviews, v.ScheduledTasks})
 		digest := sha256.Sum256(catalog)
 		if digest == client.index {
 			v.Reuse = true
 			v.Plans = nil
 			v.Reviews = nil
+			v.ScheduledTasks = nil
 			v.AutoArchive = nil
 			v.Groups = nil
 			v.Projects = []Project{}

@@ -29,6 +29,12 @@ struct NewConversation: View {
   @State private var sending = false
   @State private var templates: Bool
   #if !SHARE_EXTENSION
+    @State private var staged: ReviewTemplate?
+
+    private var canStartPlan: Bool {
+      openPlan != nil && files.isEmpty && !importing && !sending && client.data.reviews != nil
+    }
+
     private var templateScope: TemplateScope? {
       guard let pin = client.pair?.pin else { return nil }
       return TemplateScope(pin: pin, project: project.id, name: project.name)
@@ -85,7 +91,13 @@ struct NewConversation: View {
       }
       #if !SHARE_EXTENSION
         if showSuggestions, let templateScope {
-          TaskSuggestions(library: .init(scope: templateScope), insert: insert)
+          TaskSuggestions(
+            library: .init(scope: templateScope), reviews: .init(scope: templateScope),
+            insert: insert, canStartPlan: canStartPlan
+          ) { template in
+            focused = false
+            staged = template
+          }
         }
       #endif
     }.multilineTextAlignment(.center).padding()
@@ -165,11 +177,23 @@ struct NewConversation: View {
     .interactiveDismissDisabled(sending)
     .onAppear { focused = !templates }
     #if !SHARE_EXTENSION
+      .sheet(item: $staged, onDismiss: { focused = true }) { template in
+        if let openPlan {
+          NavigationStack {
+            PlanStart(project: project.id, initial: template) { id in
+              staged = nil
+              openPlan(id)
+            }.toolbar {
+              ToolbarItem(placement: .cancellationAction) { Button("取消") { staged = nil } }
+            }
+          }
+        }
+      }
       .sheet(isPresented: $templates) {
         if let templateScope {
           TaskTemplateList(
             scope: templateScope, choose: insert,
-            openPlan: draft.isEmpty && files.isEmpty ? openPlan : nil
+            openPlan: draft.isEmpty && canStartPlan ? openPlan : nil
           ).onDisappear { focused = true }
         }
       }

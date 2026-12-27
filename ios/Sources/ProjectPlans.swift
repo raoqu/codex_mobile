@@ -21,7 +21,7 @@ struct PlanRow: View {
   }
 
   var body: some View {
-    let title = inSessions ? project?.name ?? plan.title : plan.title
+    let title = inSessions ? project?.name ?? plan.displayTitle : plan.displayTitle
     NavigationLink(value: Destination.plan(plan.id)) {
       HStack(spacing: 12) {
         Image(systemName: plan.needsReview ? "checklist" : "doc.text").foregroundStyle(Color.iris)
@@ -63,7 +63,7 @@ struct PlanRow: View {
     } message: { target in
       let created = Date(timeIntervalSince1970: TimeInterval(target.created))
       Text(
-        "\(project?.name ?? title) · \(target.title)\n\(created.formatted(date: .abbreviated, time: .shortened))\n\n将停止这份计划的任务，永久清除全部提案、设计和报告。已有会话、项目改动和定期体检设置会保留。"
+        "\(project?.name ?? title) · \(target.displayTitle)\n\(created.formatted(date: .abbreviated, time: .shortened))\n\n将停止这份计划的任务，永久清除全部提案、设计和报告。已有会话、项目改动和定时任务设置会保留。"
       )
     }
   }
@@ -133,35 +133,61 @@ private struct PlanSwipePriority: UIViewRepresentable {
 
 struct ProjectPlans: View {
   let id: String
-  let open: (String) -> Void
+  let open: (Destination) -> Void
   @EnvironmentObject private var client: Client
-  @State private var creating = false
-  @State private var scheduling = false
+  @State private var sheet: Editor?
+  // Present from the list, since closing swipe actions can recycle the row.
+  @State private var editingTemplate: ReviewTemplate?
+
+  private enum Editor: Identifiable {
+    case start(ReviewTemplate?)
+    case scheduleReview
+    case scheduleTask
+    var id: String {
+      switch self {
+      case .start(let item): "start." + (item?.id ?? "")
+      case .scheduleReview: "scheduleReview"
+      case .scheduleTask: "scheduleTask"
+      }
+    }
+  }
+
   var body: some View {
     let items = (client.data.plans ?? []).filter { $0.project == id }
     let project = client.data.projects.first { $0.id == id }
     List {
       if let project {
+        let enabled = client.canManagePlan(in: project)
         Section {
-          Button("项目体检", systemImage: "sparkle.magnifyingglass") { creating = true }
-            .disabled(!client.online || project.readOnly == true || client.data.plans == nil)
-          if let reviews = client.data.reviews {
-            let existing = reviews.first { $0.project == id }
-            Button("定期体检", systemImage: "calendar.badge.clock") { scheduling = true }
-              .disabled(!client.online || (project.readOnly == true && existing == nil))
-            if let existing {
-              LabeledContent("下次体检") {
-                Text(existing.nextDate, format: .dateTime.month().day().hour().minute())
-              }.font(.footnote).foregroundStyle(.secondary)
-            }
-          }
+          Button("普通任务", systemImage: "text.bubble") { open(.draft(id)) }
+            .disabled(!enabled)
+          Button("多阶段任务", systemImage: "square.stack.3d.up") { sheet = .start(nil) }
+            .foregroundStyle(Color.multiStage)
+            .disabled(!enabled || client.data.plans == nil)
         } header: {
           Text(project.name).textCase(nil)
-        } footer: {
-          if client.data.plans == nil {
-            Text("项目计划需要 1.56 或更高版本的主机。")
-          } else {
-            Text("只读分析项目，生成可评审的提案。")
+        }
+        if let reviews = client.data.reviews {
+          let review = reviews.first { $0.project == id }
+          let task = client.data.scheduledTasks?.first { $0.project == id }
+          Section {
+            scheduleButton("定时普通任务", next: task?.nextDate, editor: .scheduleTask)
+              .disabled(client.data.scheduledTasks == nil || (!enabled && task == nil))
+            scheduleButton("定时多阶段任务", next: review?.nextDate, editor: .scheduleReview)
+              .disabled(!enabled && review == nil)
+          } header: {
+            Text("定时任务 · 项目空闲时运行")
+          } footer: {
+            if client.data.scheduledTasks == nil {
+              Text("定时普通任务需要 1.65 或更高版本的主机。")
+            }
+          }.disabled(!client.online || client.replaying)
+          if let pin = client.pair?.pin, project.readOnly != true {
+            ProjectReviewSection(
+              scope: .init(pin: pin, project: id, name: project.name), edit: $editingTemplate
+            ) {
+              sheet = .start($0)
+            }
           }
         }
         if !items.isEmpty {
@@ -173,31 +199,157 @@ struct ProjectPlans: View {
         Text("项目不可用")
       }
     }
-    .sheet(isPresented: $scheduling) {
-      NavigationStack {
-        PlanStart(project: id, scheduling: true) { _ in scheduling = false }
-          .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("取消") { scheduling = false } }
-          }
+    .sheet(item: $editingTemplate) { item in
+      if let pin = client.pair?.pin, let project {
+        TemplateEditor(
+          item: item, library: .init(scope: .init(pin: pin, project: id, name: project.name)))
       }
     }
-    .sheet(isPresented: $creating) {
+    .sheet(item: $sheet) { editor in
       NavigationStack {
-        PlanStart(project: id) { result in
-          creating = false
-          open(result)
+        Group {
+          switch editor {
+          case .start(let item):
+            PlanStart(project: id, initial: item) { result in
+              sheet = nil
+              open(.plan(result))
+            }
+          case .scheduleReview:
+            PlanStart(project: id, scheduling: true) { _ in sheet = nil }
+          case .scheduleTask:
+            ScheduledTaskEditor(project: id) { sheet = nil }
+          }
         }.toolbar {
-          ToolbarItem(placement: .cancellationAction) { Button("取消") { creating = false } }
+          ToolbarItem(placement: .cancellationAction) { Button("取消") { sheet = nil } }
         }
       }
     }
     .navigationTitle("项目计划").navigationBarTitleDisplayMode(.inline)
     .refreshable { await client.refresh() }
   }
+
+  private func scheduleButton(_ title: String, next: Date?, editor: Editor) -> some View {
+    Button {
+      sheet = editor
+    } label: {
+      LabeledContent {
+        if let next {
+          Text(next, format: .dateTime.month().day().hour().minute())
+        } else {
+          Text("未开启")
+        }
+      } label: {
+        Label(title, systemImage: "calendar.badge.clock")
+      }
+    }.accessibilityLabel(title)
+  }
+}
+
+private struct Recurrence: View {
+  @Binding var days: Int
+
+  var body: some View {
+    Section {
+      Picker("运行间隔", selection: $days) {
+        Text("每天").tag(1)
+        Text("每周").tag(7)
+        Text("每 30 天").tag(30)
+      }.pickerStyle(.segmented)
+    } header: {
+      Text("运行间隔")
+    } footer: {
+      Text("从保存时起计算。到期后等 Mac 在线、项目空闲时运行。错过多次只补一次。")
+    }
+  }
+}
+
+private struct ScheduledTaskEditor: View {
+  let project: String
+  let close: () -> Void
+  @EnvironmentObject private var client: Client
+  @State private var previous: TaskSchedule?
+  @State private var loaded = false
+  @State private var prompt = ""
+  @State private var days = 7
+  @State private var busy = false
+  @State private var confirming = false
+  @State private var error: String?
+
+  private var target: Project? { client.data.projects.first { $0.id == project } }
+  private var title: String { previous == nil ? "开启定时普通任务" : "更新定时普通任务" }
+
+  var body: some View {
+    Form {
+      if let previous {
+        Section {
+          LabeledContent("下次运行") {
+            Text(previous.nextDate, format: .dateTime.month().day().hour().minute())
+          }
+          Button("关闭定时普通任务", role: .destructive) { submit(stop: true) }
+        }
+      }
+      Section {
+        LabeledContent("项目", value: target?.name ?? "不可用")
+        if let pin = client.pair?.pin, let target {
+          let scope = TemplateScope(pin: pin, project: project, name: target.name)
+          let choices = TemplateLibrary<TaskTemplate>(scope: scope).available
+          if !choices.isEmpty {
+            Menu("从普通任务模板填入", systemImage: "doc.on.doc") {
+              ForEach(choices) { item in Button(item.name) { prompt = item.prompt } }
+            }
+          }
+        }
+        TextField("任务内容", text: $prompt, axis: .vertical).lineLimit(3...10)
+        if prompt.utf8.count > 32768 {
+          Text("超出 32768 字节限制").foregroundStyle(Color.errorText)
+        }
+      } footer: {
+        Text("每次新建会话，直接执行上面的内容。任务会使用模型额度，可按主机权限修改文件。")
+      }
+      Recurrence(days: $days)
+      if let error { Text(error).foregroundStyle(Color.errorText) }
+      Button(title) { confirming = true }
+        .disabled(
+          !client.canManagePlan(in: target) || prompt.utf8.count > 32768
+            || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+    .disabled(busy || !client.online || client.replaying)
+    .navigationTitle("定时普通任务").navigationBarTitleDisplayMode(.inline)
+    .alert(title + "？", isPresented: $confirming) {
+      Button("取消", role: .cancel) {}
+      Button("确认") { submit(stop: false) }
+    } message: {
+      Text("「\(target?.name ?? "")」每 \(days) 天空闲时自动执行，可能修改项目。")
+    }
+    .onAppear {
+      guard !loaded else { return }
+      loaded = true
+      previous = client.data.scheduledTasks?.first { $0.project == project }
+      if let previous {
+        prompt = previous.prompt
+        days = previous.days
+      }
+    }
+  }
+
+  private func submit(stop: Bool) {
+    busy = true
+    error = nil
+    Task {
+      defer { busy = false }
+      do {
+        try await client.planAction(
+          stop ? "unscheduleTask" : "scheduleTask", project: project, id: UUID().uuidString,
+          text: stop ? "" : prompt, days: days, previous: previous?.id ?? "")
+        close()
+      } catch { self.error = error.localizedDescription }
+    }
+  }
 }
 
 struct PlanStart: View {
   let project: String
+  var initial: ReviewTemplate?
   var scheduling = false
   let open: (String) -> Void
   @EnvironmentObject private var client: Client
@@ -205,94 +357,97 @@ struct PlanStart: View {
   @State private var previous: ReviewSchedule?
   @State private var loaded = false
   @State private var days = 7
-  @State private var focus = ""
   @State private var limit = 5
   @State private var incremental = false
   @State private var showingHelp = false
   @State private var key = UUID().uuidString
   @State private var busy = false
   @State private var error: String?
+
+  private var title: String { scheduling ? "定时多阶段任务" : "多阶段任务" }
+  private var target: Project? { client.data.projects.first { $0.id == project } }
   private var templateScope: TemplateScope? {
-    guard client.data.reviews != nil, let pin = client.pair?.pin,
-      let target = client.data.projects.first(where: { $0.id == project })
-    else { return nil }
+    guard client.data.reviews != nil, let pin = client.pair?.pin, let target else { return nil }
     return TemplateScope(pin: pin, project: project, name: target.name)
   }
   private var baseline: String? {
-    var scope = focus.trimmingCharacters(in: .whitespacesAndNewlines)
-    if let template, !template.review.isEmpty { scope += "\0" + template.review }
+    let review = template?.review ?? ""
+    let scope = review.isEmpty ? "" : "\0" + review
     let hash = SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined()
     return client.data.plans?.last(where: {
       $0.project == project && $0.scanFocus == hash && $0.head != nil && $0.status != "scan"
         && $0.status != "failed"
     })?.head
   }
+
   var body: some View {
     Form {
       if scheduling, let previous {
-        Section("已开启") {
-          LabeledContent("下次体检") {
+        Section {
+          LabeledContent("下次运行") {
             Text(previous.nextDate, format: .dateTime.month().day().hour().minute())
           }
-          Button("关闭定期体检", role: .destructive) { submit("unschedule") }
+          Button("关闭定时多阶段任务", role: .destructive) { submit("unschedule") }
         }
       }
-      Section("分析范围") {
-        LabeledContent("项目", value: client.data.projects.first { $0.id == project }?.name ?? "不可用")
-        TextField("整个项目，也可指定模块或场景", text: $focus, axis: .vertical).lineLimit(2...5)
+      Section {
+        LabeledContent("项目", value: target?.name ?? "不可用")
+        if let initial {
+          ReviewTemplateDetail(template: initial)
+        }
+        Stepper("最多 \(limit) 条提案", value: $limit, in: 1...10)
         if !scheduling, let baseline {
-          Toggle("增量体检", isOn: $incremental)
+          Toggle("只分析新提交", isOn: $incremental)
           if incremental {
-            Text("仅检查 " + String(baseline.prefix(8)) + " 之后的提交。没有新提交时跳过模型请求。").font(.footnote)
+            Text("仅分析 " + String(baseline.prefix(8)) + " 之后的提交。没有新提交时跳过模型请求。").font(.footnote)
               .foregroundStyle(.secondary)
           }
         }
-        Stepper("最多 \(limit) 条提案", value: $limit, in: 1...10)
       }
-      if let templateScope {
-        ReviewTemplatePicker(scope: templateScope, template: $template)
+      if initial == nil, let templateScope {
+        ReviewTemplatePicker(library: .init(scope: templateScope), template: $template)
       }
       if scheduling {
-        recurrence
-      } else {
-        Section {
-          Label("只读检查文档、代码与测试", systemImage: "eye")
-          Label("按价值、影响范围和成本排序", systemImage: "list.number")
-          Label("由你选择采纳的提案", systemImage: "checklist")
-        } footer: {
-          Text("分析会使用模型额度。不会修改项目或自动启动实现。")
+        Recurrence(days: $days)
+        if let previous, !previous.focus.isEmpty {
+          Section("保留的旧版补充要求") { Text(previous.focus) }
         }
+      }
+      Section {
+        Label("只读生成提案", systemImage: "list.bullet")
+        Label("采纳后讨论并确认设计", systemImage: "bubble.left.and.bubble.right")
+        Label("批准后逐项执行", systemImage: "flag")
+      } footer: {
+        Text(
+          scheduling
+            ? "定时只生成提案，保留保存时的模板内容。已有基线时只分析新提交，结果在项目计划中评审。"
+            : "生成提案会使用模型额度。未经你确认，不会修改项目。")
       }
       if let error { Text(error).foregroundStyle(Color.errorText) }
-      Button(scheduling ? (previous == nil ? "开启定期体检" : "更新定期体检") : "开始体检") {
+      Button(scheduling ? (previous == nil ? "开启定时多阶段任务" : "更新定时多阶段任务") : "开始多阶段任务") {
         submit(scheduling ? "schedule" : "scan")
       }
-      .disabled(
-        focus.utf8.count > 8192 || client.data.projects.first { $0.id == project }?.readOnly == true
-          || (incremental && baseline == nil))
+      .disabled(!client.canManagePlan(in: target) || (incremental && baseline == nil))
     }.disabled(busy || !client.online || client.replaying)
-      .navigationTitle(scheduling ? "定期体检" : "项目体检").navigationBarTitleDisplayMode(.inline)
+      .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .topBarTrailing) {
-          Button(scheduling ? "定期体检说明" : "项目体检说明", systemImage: "questionmark.circle") {
-            showingHelp = true
-          }.labelStyle(.iconOnly)
+          Button(title + "说明", systemImage: "questionmark.circle") { showingHelp = true }
+            .labelStyle(.iconOnly)
         }
       }
-      .sheet(isPresented: $showingHelp) {
-        PlanHelp(scheduling: scheduling, supportsTemplates: client.data.reviews != nil)
-      }
+      .sheet(isPresented: $showingHelp) { PlanHelp(scheduling: scheduling) }
       .onAppear {
         guard !loaded else { return }
         loaded = true
         if scheduling, let item = client.data.reviews?.first(where: { $0.project == project }) {
           previous = item
           days = item.days
-          focus = item.focus
           limit = item.limit
           template = item.template
         } else if let templateScope {
-          template = TemplateLibrary<ReviewTemplate>(scope: templateScope).preferredReview
+          template =
+            initial ?? TemplateLibrary<ReviewTemplate>(scope: templateScope).preferredReview
         }
       }
       .onChange(of: template) {
@@ -300,26 +455,10 @@ struct PlanStart: View {
         key = UUID().uuidString
       }
       .onChange(of: incremental) { key = UUID().uuidString }
-      .onChange(of: focus) {
-        incremental = false
-        key = UUID().uuidString
-      }
       .onChange(of: limit) { key = UUID().uuidString }
       .onChange(of: days) { key = UUID().uuidString }
   }
-  private var recurrence: some View {
-    Section {
-      Picker("检查间隔", selection: $days) {
-        Text("每天").tag(1)
-        Text("每周").tag(7)
-        Text("每 30 天").tag(30)
-      }.pickerStyle(.segmented)
-    } header: {
-      Text("检查间隔")
-    } footer: {
-      Text("从保存时起按间隔运行。Mac 在线且项目空闲时只读体检，错过多次只补一次。没有基线时完整检查，之后按提交增量检查。可能消耗模型额度，结果留在项目计划中等你评审。")
-    }
-  }
+
   private func submit(_ kind: String) {
     busy = true
     error = nil
@@ -327,8 +466,9 @@ struct PlanStart: View {
       defer { busy = false }
       do {
         let id = try await client.planAction(
-          kind, project: project, id: key, text: focus, limit: limit,
-          base: incremental ? baseline ?? "" : "", template: template, days: scheduling ? days : 0,
+          kind, project: project, id: key, text: previous?.focus ?? "", limit: limit,
+          base: incremental ? baseline ?? "" : "", template: initial ?? template,
+          days: scheduling ? days : 0,
           previous: previous?.id ?? "")
         open(id)
       } catch { self.error = error.localizedDescription }
@@ -364,7 +504,7 @@ struct PlanDetail: View {
       if !client.online { Label("离线 · 等待主机同步", systemImage: "wifi.slash") }
       if let plan = detail, let summary {
         Section {
-          Text(plan.focus.isEmpty ? "整个项目" : plan.focus).font(.headline)
+          if !plan.focus.isEmpty { Text(plan.focus).font(.headline) }
           if let template = plan.template { ReviewTemplateDetail(template: template) }
           if let head = summary.head {
             Text((summary.base.map { String($0.prefix(8)) + " → " } ?? "") + String(head.prefix(8)))
@@ -382,13 +522,13 @@ struct PlanDetail: View {
               Button("停止") { change("stop") }.disabled(!ready)
             }
           } else if plan.status == "failed" {
-            Button("重新体检") { change("retryScan") }.disabled(!ready)
+            Button("重新生成提案") { change("retryScan") }.disabled(!ready)
           } else if plan.features.isEmpty {
             Text(summary.base != nil && summary.head == summary.base ? "没有新提交，本次未调用模型" : "没有新的提案")
               .foregroundStyle(.secondary)
           }
         } header: {
-          Text(client.data.projects.first { $0.id == plan.project }?.name ?? summary.title)
+          Text(client.data.projects.first { $0.id == plan.project }?.name ?? summary.displayTitle)
             .textCase(nil)
         }
         if (summary.planningVersion ?? 0) >= 4 {
@@ -418,7 +558,7 @@ struct PlanDetail: View {
         }
       }
     }
-    .navigationTitle(summary?.title ?? "项目计划").navigationBarTitleDisplayMode(.inline)
+    .navigationTitle(summary?.displayTitle ?? "项目计划").navigationBarTitleDisplayMode(.inline)
     .task(id: "\(summary?.version ?? 0)-\(client.online)-\(reload)") { await fetch() }
     .refreshable { await fetch() }
     .safeAreaInset(edge: .bottom) {

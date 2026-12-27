@@ -101,6 +101,7 @@ func (j *Job) interruptSteer() {
 }
 
 type State struct {
+	ScheduledTasks    []taskSchedule    `json:"scheduledTasks,omitempty"`
 	Reviews           []reviewSchedule  `json:"reviews,omitempty"`
 	Plans             []*plan           `json:"plans,omitempty"`
 	AutoArchive       archiveRule       `json:"autoArchive"`
@@ -471,6 +472,12 @@ func validJobID(id string) bool {
 	return len(id) <= 128 && !strings.HasPrefix(id, "desktop-")
 }
 
+// The caller commits the chat and first message together under the scheduler lock.
+func (s *Store) addConversation(project, chat, job, prompt string, files []Attachment, created int64) {
+	s.Chats = append(s.Chats, &Chat{ID: chat, Title: initialTitle(prompt), Project: project, Mode: "inherit"})
+	s.Jobs = append(s.Jobs, &Job{ID: job, Chat: chat, StartsChat: true, Prompt: prompt, Attachments: files, Created: created, Status: "queued"})
+}
+
 func (s *Store) act(ctx context.Context, a Action) (string, error) {
 	if a.Op == "archive" {
 		return a.Chat, s.archive(ctx, a.Chat)
@@ -490,7 +497,7 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 			return "", e
 		}
 	case "new":
-		if p != nil && (p.ReadOnly || p.Hidden || p.linked() && (s.desktop == nil || s.syncIssue != "")) {
+		if p != nil && !s.canStartTask(p) {
 			return "", errors.New("桌面项目不可用")
 		}
 		if p == nil {
@@ -502,7 +509,6 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 			if prompt == "" || a.ID == "" || !validJobID(a.ID) {
 				return "", invalid
 			}
-			a.Text = initialTitle(prompt)
 			for _, j := range s.Jobs {
 				if j.ID != a.ID {
 					continue
@@ -514,12 +520,13 @@ func (s *Store) act(ctx context.Context, a Action) (string, error) {
 				}
 				return "", invalid
 			}
-			// Persist the first job and its chat together before scheduling either.
-			s.Jobs = append(s.Jobs, &Job{ID: a.ID, Chat: id, StartsChat: true, Prompt: prompt, Attachments: a.upload.take(), Created: time.Now().Unix(), Status: "queued"})
-		} else if a.Text == "" || len(a.Text) > 256 {
-			return "", invalid
+			s.addConversation(p.ID, id, a.ID, prompt, a.upload.take(), time.Now().Unix())
+		} else {
+			if a.Text == "" || len(a.Text) > 256 {
+				return "", invalid
+			}
+			s.Chats = append(s.Chats, &Chat{ID: id, Title: a.Text, Project: p.ID, Mode: "inherit"})
 		}
-		s.Chats = append(s.Chats, &Chat{ID: id, Title: a.Text, Project: p.ID, Mode: "inherit"})
 	case "createGroup", "assignGroup":
 		if p == nil || p.Hidden {
 			return "", invalid

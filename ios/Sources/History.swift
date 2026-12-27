@@ -357,7 +357,17 @@ struct WeeklyQuota: Decodable, Equatable {
 }
 
 struct PlanSummary: Decodable, Equatable, Identifiable {
-  let id, project, title, status: String
+  let id, project, status: String
+  private let title: String
+  // Translate system titles from older hosts without changing a template name.
+  var displayTitle: String {
+    for (old, new) in [("项目体检", "多阶段任务"), ("增量体检", "多阶段任务 · 增量")] {
+      for prefix in ["", "定期 · "] where title.hasPrefix(prefix + old) {
+        return (prefix.isEmpty ? "" : "定时 · ") + new + title.dropFirst(prefix.count + old.count)
+      }
+    }
+    return title
+  }
   let version, pending, accepted: Int
   let planningVersion, reviewDesigns: Int?
   let head, base: String?
@@ -370,7 +380,7 @@ struct PlanSummary: Decodable, Equatable, Identifiable {
     case "blocked": return "执行受阻"
     case "paused": return "后续已暂停"
     case "verify": return "待核验发布"
-    case "scan": return "正在体检"
+    case "scan": return "正在生成提案"
     case "design": return "正在完善设计"
     case "discuss": return "正在分析问题"
     case "review" where (reviewDesigns ?? 0) > 0: return "\(reviewDesigns ?? 0) 项设计待确认"
@@ -397,6 +407,13 @@ struct ReviewTemplate: Codable, Equatable, Identifiable {
   var design = ""
   var goal = ""
 }
+struct TaskSchedule: Decodable, Equatable, Identifiable {
+  let id, project, prompt: String
+  let days: Int
+  let next: Int64
+  var nextDate: Date { Date(timeIntervalSince1970: TimeInterval(next)) }
+}
+
 struct ReviewSchedule: Decodable, Equatable, Identifiable {
   let id, project, focus: String
   let days, limit: Int
@@ -460,6 +477,7 @@ struct PlanFeature: Decodable, Identifiable {
 struct Snapshot: Decodable, Equatable {
   var plans: [PlanSummary]?
   var reviews: [ReviewSchedule]?
+  var scheduledTasks: [TaskSchedule]?
   var projects: [Project] = []
   var groups: [String]?
   var chats: [Chat] = []
@@ -490,6 +508,7 @@ struct Snapshot: Decodable, Equatable {
       guard reuse, indexVersion == previous.indexVersion else { throw HistoryError.invalidDelta }
       plans = previous.plans
       reviews = previous.reviews
+      scheduledTasks = previous.scheduledTasks
       autoArchive = previous.autoArchive
       projects = previous.projects
       groups = previous.groups

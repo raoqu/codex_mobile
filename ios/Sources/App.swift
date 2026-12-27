@@ -211,7 +211,9 @@ private struct WorkspaceTabs: View {
             ContentUnavailableView("项目已移出列表", systemImage: "folder")
           }
         case .plans(let project):
-          ProjectPlans(id: project) { id in if path.last == destination { path.append(.plan(id)) } }
+          ProjectPlans(id: project) { target in
+            if path.last == destination { path.append(target) }
+          }
         case .plan(let id): PlanDetail(id: id)
         case .draft(let project, let templates):
           if let target = client.data.projects.first(where: { $0.id == project }) {

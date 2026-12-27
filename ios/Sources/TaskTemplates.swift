@@ -74,25 +74,21 @@ struct TaskTemplateList: View {
           } label: {
             Label("管理项目模板", systemImage: "slider.horizontal.3")
           }
-          if let openPlan {
-            NavigationLink {
-              PlanStart(project: scope.project) { id in
-                dismiss()
-                openPlan(id)
-              }
-            } label: {
-              Label("项目体检", systemImage: "sparkle.magnifyingglass")
-            }
-            .disabled(client.data.plans == nil || !client.online)
-          }
         } header: {
           Text(scope.name).textCase(nil)
         } footer: {
-          Text("选择模板填入草稿，确认发送后才会创建会话。")
+          Text("普通任务模板填入草稿，确认发送后才会创建会话。")
         }
         TaskTemplateChoices(library: library) { item in
           choose(item)
           dismiss()
+        }
+        if let openPlan {
+          ReviewChoices(library: .init(scope: scope)) { id in
+            dismiss()
+            openPlan(id)
+          }
+          .disabled(!client.online || client.replaying)
         }
       }
       .navigationTitle("任务模板").navigationBarTitleDisplayMode(.inline)
@@ -115,7 +111,7 @@ private struct TaskTemplateChoices: View {
     let items = library.choices
     if items.local.isEmpty && items.global.isEmpty {
       ContentUnavailableView(
-        "暂无任务模板", systemImage: "doc.on.doc",
+        "暂无普通任务模板", systemImage: "doc.on.doc",
         description: Text("点右上角新建，或在「管理项目模板」中添加全局模板。"))
     } else {
       if !items.local.isEmpty { section("项目专属", items.local) }
@@ -136,16 +132,54 @@ private struct TaskTemplateChoices: View {
   }
 }
 
+private struct ReviewChoices: View {
+  let library: TemplateLibrary<ReviewTemplate>
+  let open: (String) -> Void
+
+  var body: some View {
+    let items = library.available
+    if let scope = library.scope, !items.isEmpty {
+      Section("多阶段任务") {
+        ForEach(items) { item in
+          NavigationLink {
+            PlanStart(project: scope.project, initial: item, open: open)
+          } label: {
+            Label(item.name, systemImage: "square.stack.3d.up").foregroundStyle(Color.multiStage)
+          }
+        }
+      }
+    }
+  }
+}
+
 struct TaskSuggestions: View {
   let library: TemplateLibrary<TaskTemplate>
+  let reviews: TemplateLibrary<ReviewTemplate>
   let insert: (TaskTemplate) -> Void
+  let canStartPlan: Bool
+  let start: (ReviewTemplate) -> Void
 
   var body: some View {
     let templates = library.available
-    if !templates.isEmpty {
-      TemplateFlow {
-        ForEach(templates) { template in
-          Button(template.name) { insert(template) }
+    let stages = canStartPlan ? reviews.available : []
+    if !templates.isEmpty || !stages.isEmpty {
+      VStack(spacing: 10) {
+        if !templates.isEmpty {
+          TemplateFlow {
+            ForEach(templates) { template in
+              Button(template.name) { insert(template) }.tint(Color.iris)
+            }
+          }
+        }
+        if !stages.isEmpty {
+          TemplateFlow {
+            ForEach(stages) { template in
+              Button(template.name, systemImage: "square.stack.3d.up") { start(template) }
+                .tint(Color.multiStage)
+                .accessibilityLabel(template.name)
+                .accessibilityHint("多阶段任务")
+            }
+          }
         }
       }.buttonStyle(.bordered)
     }

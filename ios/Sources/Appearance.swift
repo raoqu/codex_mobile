@@ -88,6 +88,7 @@ extension Color {
   static let canvas = adaptive(0xF3F4F9, 0x101118)
   static let paper = adaptive(0xFFFFFF, 0x1C1E29)
   static let iris = adaptive(0x484BC9, 0xAFB6FF)
+  static let multiStage = adaptive(0x006B60, 0x70E2C8)
   static let onIris = adaptive(0xFFFFFF, 0x16183B)
   static let highlight = adaptive(0xEBECFF, 0x303456)
   static let prompt = adaptive(0xE4E7FF, 0x282F51)

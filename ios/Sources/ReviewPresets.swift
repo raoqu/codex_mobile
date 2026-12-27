@@ -2,10 +2,10 @@ import Foundation
 
 extension ReviewTemplate: LibraryTemplate {
   static let key = "plan.reviewTemplates.v1"
+  static let usesProjectCopies = true
   static let defaults = [ReviewTemplate]()
 
   // Presets stay available even when the saved global library is empty.
-  // Editing starts a new template, so an existing project's preset stays intact.
   private static let delivery = """
     每个已批准的提案是一个独立交付步骤。只实现本项，按验收条件和项目约定验证，单独 Git 提交本项变更，基于该提交构建、按需签名并部署。核实实际版本与健康状态，报告提交、检查、产物与部署结果。任一步受阻或未核实就停止，保留可用版本，不合并交付或自行执行下一项。
     """
@@ -40,16 +40,28 @@ extension ReviewTemplate: LibraryTemplate {
   ]
 
   var summary: String {
-    [review.isEmpty ? nil : "体检", design.isEmpty ? nil : "设计", goal.isEmpty ? nil : "执行"]
+    [review.isEmpty ? nil : "提案", design.isEmpty ? nil : "设计", goal.isEmpty ? nil : "执行"]
       .compactMap { $0 }.joined(separator: " · ")
   }
 
   var editableCopy: Self {
-    .init(name: name + " · 副本", review: review, design: design, goal: goal)
+    var base = name
+    while (base + " · 副本").utf8.count > 160 { base.removeLast() }
+    return .init(name: base + " · 副本", review: review, design: design, goal: goal)
   }
 }
 
 extension TemplateLibrary where Item == ReviewTemplate {
+  func removeReview(_ item: ReviewTemplate) {
+    let inherited = (ReviewTemplate.presets + global).contains { $0.id == item.id }
+    update { selection in
+      selection.local.removeAll { $0.id == item.id }
+      selection.overrides[item.id] = inherited ? false : nil
+      selection.order?.removeAll { $0 == item.id }
+      if selection.preferredID == item.id { selection.preferredID = nil }
+    }
+  }
+
   var preferredReview: ReviewTemplate? {
     guard let id = project.preferredID else { return nil }
     return available.first { $0.id == id }

@@ -35,9 +35,6 @@ struct TemplateManager<Item: EditableTemplate, Header: View>: View {
   var body: some View {
     List {
       header()
-      if library.scope != nil && !Item.presets.isEmpty {
-        Section("常用预设") { switches(Item.presets) }
-      }
       editable
       if library.scope != nil { globalSelection }
     }.sheet(item: $edit) { TemplateEditor(item: $0, library: library) }
@@ -52,7 +49,7 @@ struct TemplateManager<Item: EditableTemplate, Header: View>: View {
         Button {
           edit = item
         } label: {
-          TemplateRow(item: item, optional: optional.contains(item.id))
+          TemplateRow(item: item, optional: !Item.usesProjectCopies && optional.contains(item.id))
         }
         .buttonStyle(.plain).accessibilityLabel(item.name).accessibilityHint("修改模板")
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -71,9 +68,11 @@ struct TemplateManager<Item: EditableTemplate, Header: View>: View {
       Text(library.scope.map { "项目专属 · " + $0.name } ?? "全局模板").textCase(nil)
     } footer: {
       Text(
-        library.scope == nil
-          ? "轻点修改，长按拖动排序，左滑可修改或删除。修改会同步到本机已启用该模板的项目。删除后会从所有项目移除。"
-          : "仅在本项目中使用。轻点修改，长按拖动排序，左滑可修改或删除。")
+        library.scope != nil
+          ? "仅在本项目中使用。轻点修改，长按拖动排序，左滑可修改或删除。"
+          : Item.usesProjectCopies
+            ? "自动显示在各项目中。修改或删除全局模板不会影响项目中已修改的副本。"
+            : "轻点修改，长按拖动排序，左滑可修改或删除。修改会同步到本机已启用该模板的项目。删除后会从所有项目移除。")
     }
   }
 
@@ -142,12 +141,14 @@ struct TemplateEditor<Item: EditableTemplate>: View {
       Form {
         Section {
           TextField("模板名称", text: $item.name)
-          if library.scope == nil {
+          if library.scope == nil && !Item.usesProjectCopies {
             Toggle("默认加入项目", isOn: $byDefault)
           }
         } footer: {
           if let scope = library.scope {
             Text("仅用于「\(scope.name)」。")
+          } else if Item.usesProjectCopies {
+            Text("各项目自动显示此模板。项目中已修改或删除的模板不会被覆盖。")
           } else {
             Text("关闭后，可在项目中按需添加。项目已有的单独选择优先。")
           }

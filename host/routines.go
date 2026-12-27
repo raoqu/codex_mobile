@@ -27,6 +27,58 @@ func (p *plan) scope() string {
 	return p.Focus + "\x00" + p.Template.Review
 }
 
+// Keep ordinary prompts out of the legacy read-only schedule feed. A client
+// that only understands reviews must never edit a write-capable schedule.
+type taskSchedule struct {
+	ID      string `json:"id"`
+	Project string `json:"project"`
+	Prompt  string `json:"prompt"`
+	Days    int    `json:"days"`
+	Next    int64  `json:"next"`
+}
+
+func validPeriod(days int) bool {
+	return days == 1 || days == 7 || days == 30
+}
+
+func nextDue(due, now int64, days int) int64 {
+	period := int64(days) * 86400
+	return due + ((now-due)/period+1)*period
+}
+
+func (s *Store) canStartTask(p *Project) bool {
+	return p != nil && !p.Hidden && !p.ReadOnly && (!p.linked() || s.desktop != nil && s.syncIssue == "")
+}
+
+func (s *Store) configureTask(project *Project, a *planCommand) (string, error) {
+	i := slices.IndexFunc(s.ScheduledTasks, func(v taskSchedule) bool { return v.Project == project.ID })
+	current := ""
+	if i >= 0 {
+		current = s.ScheduledTasks[i].ID
+	}
+	if current != a.Previous || a.ID == current {
+		return "", errors.New("定时普通任务已改变，请重新打开")
+	}
+	if a.Kind == "unscheduleTask" {
+		if i < 0 {
+			return "", invalid
+		}
+		s.ScheduledTasks = slices.Delete(s.ScheduledTasks, i, i+1)
+		return a.ID, nil
+	}
+	prompt := strings.TrimSpace(a.Text)
+	if !s.canStartTask(project) || !validPeriod(a.Days) || !validFields(32768, prompt) || a.Template != (reviewTemplate{}) {
+		return "", invalid
+	}
+	r := taskSchedule{ID: a.ID, Project: project.ID, Prompt: prompt, Days: a.Days, Next: time.Now().Unix() + int64(a.Days)*86400}
+	if i < 0 {
+		s.ScheduledTasks = append(s.ScheduledTasks, r)
+	} else {
+		s.ScheduledTasks[i] = r
+	}
+	return a.ID, nil
+}
+
 type reviewSchedule struct {
 	ID       string         `json:"id"`
 	Project  string         `json:"project"`
@@ -44,7 +96,7 @@ func (s *Store) configureReview(project string, a *planCommand) (string, error) 
 		current = s.Reviews[i].ID
 	}
 	if current != a.Previous || a.ID == current {
-		return "", errors.New("定期体检设置已改变，请重新打开")
+		return "", errors.New("定时多阶段任务已改变，请重新打开")
 	}
 	if a.Kind == "unschedule" {
 		if i < 0 {
@@ -53,7 +105,7 @@ func (s *Store) configureReview(project string, a *planCommand) (string, error) 
 		s.Reviews = slices.Delete(s.Reviews, i, i+1)
 		return a.ID, nil
 	}
-	if !slices.Contains([]int{1, 7, 30}, a.Days) || a.Limit < 1 || a.Limit > 10 || !a.Template.valid() {
+	if !validPeriod(a.Days) || a.Limit < 1 || a.Limit > 10 || !a.Template.valid() {
 		return "", invalid
 	}
 	r := reviewSchedule{ID: a.ID, Project: project, Days: a.Days, Limit: a.Limit, Focus: a.Text, Template: a.Template, Next: time.Now().Unix() + int64(a.Days)*86400}
@@ -65,7 +117,7 @@ func (s *Store) configureReview(project string, a *planCommand) (string, error) 
 	return a.ID, nil
 }
 
-func (s *Store) reviewBusy(project string) bool {
+func (s *Store) projectBusy(project string) bool {
 	for _, c := range s.Chats {
 		if c.Project == project && !c.Hidden && (c.Busy || s.active[c.ID] != nil) {
 			return true
@@ -81,16 +133,16 @@ func (s *Store) reviewBusy(project string) bool {
 	return false
 }
 
-// At most one missed review per project. Enqueue and advance its due date
-// in the same durable write before launching any analysis.
-func (s *Store) tickReviews(now time.Time) {
+// Catch up at most once per schedule. Enqueue and advance its due date
+// in the same durable write before launching the task.
+func (s *Store) tickSchedules(now time.Time) {
 	s.Lock()
 	defer s.Unlock()
 	if s.ctx.Err() != nil {
 		return
 	}
 	for i, r := range s.Reviews {
-		if now.Unix() < r.Next || !slices.Contains([]int{1, 7, 30}, r.Days) || s.reviewBusy(r.Project) {
+		if now.Unix() < r.Next || !validPeriod(r.Days) || s.projectBusy(r.Project) {
 			continue
 		}
 		a := &planCommand{Kind: "scan", ID: uid(), Limit: r.Limit, Text: r.Focus, Template: r.Template, Base: s.baseline(r.Project, r.Focus, r.Template.Review)}
@@ -99,9 +151,19 @@ func (s *Store) tickReviews(now time.Time) {
 			continue
 		}
 		p := s.plan(id)
-		p.Title = "定期 · " + p.Title
-		period := int64(r.Days) * 86400
-		s.Reviews[i].Next = r.Next + ((now.Unix()-r.Next)/period+1)*period
+		p.Title = "定时 · " + p.Title
+		s.Reviews[i].Next = nextDue(r.Next, now.Unix(), r.Days)
+		s.commit()
+		s.schedule()
+		return
+	}
+	for i, r := range s.ScheduledTasks {
+		if now.Unix() < r.Next || !validPeriod(r.Days) || !validFields(32768, r.Prompt) ||
+			!s.canStartTask(s.project(r.Project)) || s.projectBusy(r.Project) {
+			continue
+		}
+		s.addConversation(r.Project, uid(), uid(), r.Prompt, nil, now.Unix())
+		s.ScheduledTasks[i].Next = nextDue(r.Next, now.Unix(), r.Days)
 		s.commit()
 		s.schedule()
 		return

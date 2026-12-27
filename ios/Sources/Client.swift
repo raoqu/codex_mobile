@@ -816,8 +816,11 @@ final class Client: ObservableObject {
       "kind": kind, "id": id, "version": version, "ids": ids, "text": text, "limit": limit,
       "base": base,
     ]
+    if (kind == "scheduleTask" || kind == "unscheduleTask") && data.scheduledTasks == nil {
+      throw Failure("定时普通任务需要 1.65 或更高版本的主机")
+    }
     if days > 0 || template != nil {
-      guard data.reviews != nil else { throw Failure("定期体检和多阶段模板需要 1.60 或更高版本的主机") }
+      guard data.reviews != nil else { throw Failure("定时多阶段任务和多阶段模板需要 1.60 或更高版本的主机") }
       command["days"] = days
       command["previous"] = previous
       if let template {
