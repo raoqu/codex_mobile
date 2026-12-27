@@ -253,6 +253,16 @@ MOBILE_SANDBOX=workspace-write ./deploy.sh
 
 核对运行中服务可执行 `launchctl print "gui/$(id -u)/cc.raoqu.codex-mobile.host" | grep MOBILE_SANDBOX`。权限只影响随后启动的任务。移动任务可以签名和部署其他项目。更新正在承载该任务的 Codex Mobile 主机仍需等待队列清空，在该服务之外完成切换，避免中断当前任务。
 
+### 项目在外置盘或符号链接下
+
+如果会话能打开，但命令启动时报 `symlinked writable roots are not supported`，请在实际执行任务的 Mac 上升级主机。等该机任务和队列清空，在服务外执行 `./deploy.sh host`，另一台 Mac 按[通过 SSH 安装到另一台 Mac](#通过-ssh-安装到另一台-mac)操作。沿用现有沙箱、配对和签名。无需迁移文件、重建项目、升级 iOS 或改动中继。
+
+例如 `~/work` 链接到 `/Volumes/Data/work` 时，侧栏仍可使用 `~/work/repo`。手机新建、续写或创建分支时，主机用 `/Volumes/Data/work/repo` 作为工作目录。已结束的请求不会重放，核对原会话的执行进度后再继续。手机可以打开助手按两种路径引用的项目产物，项目内的子链接仍受限制。直接在桌面应用中启动的任务由桌面端管理。
+
+如目录仍不可用，在该 Mac 上用 `cd "$HOME/work/repo" && pwd -P` 核对目标，检查磁盘挂载位置与目录权限。手机提示等待时，在 Mac 上核对 host 的磁盘访问请求。断链或目标变化时先恢复正确挂载，再刷新手机项目列表。工作区模式仍限制网络与 Git 元数据写入。
+
+`./dev.sh check` 中的 TestInstalledSymlinkWorkspace 使用本地响应夹具，让独立和桌面 CLI 在上级目录为链接的临时项目中实际写文件。TestMobileDesktopRoundTrip、TestWorkspaceTargetChanged、TestFolderConsentBeforeStartup 与 TestSymlinkProjectFiles 分别覆盖原线程续写和分支、目标变更、等待授权以及项目文件读取范围。
+
 ## Mac 与手机直连
 
 仅更新兼容现有主机的 iOS 客户端时，先用干净提交执行 `./build.sh`，再执行 `SIMULATOR_ID=<模拟器UDID> IOS_DEVICE_ID=<真机UDID> ./deploy.sh ios`。两项设备参数可只指定其中一项。此模式验证提交、发布清单和签名，只安装到指定设备，保留配对，不切换 Mac 服务。可在主机有排队任务时使用。安装后核对应用版本，主机健康检查使用当前运行的主机提交。主机有变更时仍需在队列清空后按下方流程更新主机。

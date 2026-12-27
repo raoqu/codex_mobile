@@ -20,6 +20,7 @@ type message struct {
 	Params json.RawMessage
 	Result struct {
 		Goal           *nativeGoal
+		Cwd            string
 		Thread         struct{ ID, ProjectID string }
 		Sandbox        struct{ Type string }
 		ApprovalPolicy json.RawMessage
@@ -87,10 +88,8 @@ func writerConflict(thread, message string) bool {
 
 // Each job owns its transport. Durable context lives in Codex's thread store.
 func codex(ctx context.Context, s *Store, r *run) error {
-	if folder := protectedFolder(r.path); folder != "" {
-		if err := s.awaitFolder(ctx, r, folder, time.Second, 15*time.Minute); err != nil {
-			return err
-		}
+	if err := s.prepareWorkspace(ctx, r); err != nil {
+		return err
 	}
 	if r.job.Goal {
 		before := revisionAt(ctx, r.path)
@@ -131,9 +130,6 @@ func codex(ctx context.Context, s *Store, r *run) error {
 		args = append([]string{"--enable", "goals"}, args...)
 	}
 	cmd := exec.CommandContext(ctx, bin, args...)
-	if r.desktop != nil {
-		cmd.Env = append(os.Environ(), "CODEX_HOME="+r.desktop.home)
-	}
 	return session(ctx, s, r, cmd)
 }
 func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
@@ -145,6 +141,9 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 		return err
 	}
 	cmd.Dir = r.path
+	if r.desktop != nil {
+		cmd.Env = append(cmd.Environ(), "CODEX_HOME="+r.desktop.home, "PWD="+r.path)
+	}
 	in, e := cmd.StdinPipe()
 	if e != nil {
 		return e
@@ -431,6 +430,9 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 				}
 			case "2":
 				resuming = false
+				if m.Result.Cwd != "" && m.Result.Cwd != r.path {
+					return errors.New("Codex 未使用指定的项目工作目录，任务未发送。请检查主机版本和项目路径。")
+				}
 				if m.Result.Sandbox.Type != expected || string(m.Result.ApprovalPolicy) != `"never"` {
 					return fmt.Errorf("Codex 未确认主机配置的任务权限 %s，未发送任务，请检查主机策略和版本", mode)
 				}
@@ -462,6 +464,11 @@ func session(parent context.Context, s *Store, r *run, cmd *exec.Cmd) error {
 				}
 				fallthrough
 			case "4":
+				if r.projectPath != "" {
+					if err := r.checkWorkspace(); err != nil {
+						return err
+					}
+				}
 				if j.Analysis == "" && r.forkThread == "" {
 					s.Lock()
 					s.chat(j.Chat).Thread = thread

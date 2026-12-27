@@ -268,7 +268,7 @@ func screenshotPath(rel string) bool {
 
 // Root.OpenFile confines path resolution during races. Also reject hidden
 // files and symlinks, including the .local directory itself if it is a link.
-func openUnder(root, rel string, projectOutput bool) (*os.File, error) {
+func openUnder(root, rel string, project os.FileInfo) (*os.File, error) {
 	if !filepath.IsAbs(root) || root == "/" || !filepath.IsLocal(rel) {
 		return nil, os.ErrPermission
 	}
@@ -277,7 +277,16 @@ func openUnder(root, rel string, projectOutput bool) (*os.File, error) {
 		return nil, err
 	}
 	defer dir.Close()
-	screenshot := projectOutput && screenshotPath(rel)
+	if project != nil {
+		info, err := dir.Stat(".")
+		if err != nil {
+			return nil, err
+		}
+		if !os.SameFile(info, project) {
+			return nil, os.ErrPermission
+		}
+	}
+	screenshot := project != nil && screenshotPath(rel)
 	var part string
 	for i, component := range strings.Split(rel, "/") {
 		if strings.HasPrefix(component, ".") && !(i == 0 && screenshot) {
@@ -293,8 +302,8 @@ func openUnder(root, rel string, projectOutput bool) (*os.File, error) {
 		}
 		// Old replies link to the iPhone app bundle. Only offer its packaged
 		// sibling, never enumerate or recursively archive a directory.
-		if part == rel && info.IsDir() && projectOutput && filepath.Dir(rel) == "dist/iphoneos" && filepath.Ext(rel) == ".app" {
-			return openUnder(root, strings.TrimSuffix(rel, ".app")+".ipa", false)
+		if part == rel && info.IsDir() && project != nil && filepath.Dir(rel) == "dist/iphoneos" && filepath.Ext(rel) == ".app" {
+			return openUnder(root, strings.TrimSuffix(rel, ".app")+".ipa", project)
 		}
 	}
 	file, err := dir.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
@@ -327,20 +336,44 @@ func (s *Store) openLinked(project, path string) (*os.File, error) {
 		path = filepath.Join(project, path)
 	}
 	path = filepath.Clean(path)
-	if rel, err := filepath.Rel(strings.ToLower(filepath.Dir(s.file)), strings.ToLower(path)); err == nil && filepath.IsLocal(rel) {
+	private := filepath.Dir(s.file)
+	insidePrivate := func(root, name string) bool {
+		rel, err := filepath.Rel(strings.ToLower(root), strings.ToLower(name))
+		return err == nil && filepath.IsLocal(rel)
+	}
+	if insidePrivate(private, path) {
 		return nil, os.ErrPermission
+	}
+	// The desktop can cite the registered path, while commands run in the
+	// physical directory. Only translate the root, never a child link.
+	if project != "" {
+		real, info, resolveErr := projectRoot(project)
+		for _, root := range []string{project, real} {
+			rel, err := filepath.Rel(root, path)
+			if err != nil || !filepath.IsLocal(rel) {
+				continue
+			}
+			if resolveErr != nil {
+				return nil, resolveErr
+			}
+			actualPrivate, err := filepath.EvalSymlinks(private)
+			if err != nil || insidePrivate(actualPrivate, filepath.Join(real, rel)) {
+				return nil, os.ErrPermission
+			}
+			return openUnder(real, rel, info)
+		}
 	}
 	codexHome := os.Getenv("CODEX_HOME")
 	if codexHome == "" {
 		codexHome = filepath.Join(home, ".codex")
 	}
-	roots := []string{project, filepath.Join(home, "Downloads"), filepath.Join(home, "Desktop"),
+	roots := []string{filepath.Join(home, "Downloads"), filepath.Join(home, "Desktop"),
 		filepath.Join(home, "Documents"), filepath.Join(codexHome, "generated_images"),
 		filepath.Join(codexHome, "outputs"), os.TempDir(), "/tmp", "/private/tmp", "/mnt/data"}
 	for _, root := range roots {
 		rel, err := filepath.Rel(root, path)
 		if err == nil && filepath.IsLocal(rel) {
-			return openUnder(root, rel, root == project)
+			return openUnder(root, rel, nil)
 		}
 	}
 	return nil, os.ErrPermission
@@ -350,7 +383,7 @@ func (s *Store) openFile(f fileSource, root string) (*os.File, int64, error) {
 	var file *os.File
 	var err error
 	if f.digest != "" {
-		file, err = openUnder(root, f.path, false)
+		file, err = openUnder(root, f.path, nil)
 	} else {
 		file, err = s.openLinked(root, f.path)
 	}

@@ -36,8 +36,12 @@ func TestMobileDesktopRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	physical := filepath.Join(home, "external drive")
 	root := filepath.Join(home, "project")
-	if err = os.Mkdir(root, 0700); err != nil {
+	if err = os.Mkdir(physical, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(filepath.Base(physical), root); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
@@ -154,8 +158,14 @@ func TestMobileDesktopRoundTrip(t *testing.T) {
 	state := filepath.Join(dir, "state")
 	boot := func() *Store {
 		s, err := load(ctx, state, func(ctx context.Context, s *Store, r *run) error {
-			if r.projectID != pid || r.desktop != d {
-				t.Error("missing desktop project")
+			if r.projectID != pid || r.desktop != d || r.rootInfo == nil {
+				t.Error("missing desktop project or directory identity")
+			}
+			if err := s.prepareWorkspace(ctx, r); err != nil {
+				return err
+			}
+			if r.path != physical || r.projectPath != root {
+				t.Error("lost the physical workspace or the original project path")
 			}
 			return session(ctx, s, r, fixtureServer(ctx, bundledCLI, home, srv.URL))
 		})
@@ -271,7 +281,7 @@ func TestMobileDesktopRoundTrip(t *testing.T) {
 		call("thread/name/set", object{"threadId": tid, "name": "Desktop edit"})
 		call("turn/start", object{"threadId": tid, "input": input("second-on-desktop")})
 		// The desktop still owns the thread even though the turn has completed.
-		r := &run{job: &Job{Chat: id, Prompt: "not submitted"}, thread: tid, path: root, projectID: pid, desktop: d}
+		r := &run{job: &Job{Chat: id, Prompt: "not submitted"}, thread: tid, path: physical, projectID: pid, desktop: d}
 		if err := session(ctx, s, r, fixtureServer(ctx, bundledCLI, home, srv.URL)); err != errWriterBusy || r.job.Turn != "" || calls.Load() != 2 {
 			t.Fatalf("expected a safe busy rejection before submitting a turn: %v, calls=%d", err, calls.Load())
 		}

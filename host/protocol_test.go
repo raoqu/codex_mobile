@@ -221,7 +221,7 @@ func TestRejectUnexpectedTaskPermissions(t *testing.T) {
 	for _, full := range []bool{false, true} {
 		s.fullAccess = full
 		for _, thread := range []string{"", "existing"} {
-			for _, mismatch := range []string{"sandbox", "approval"} {
+			for _, mismatch := range []string{"sandbox", "approval", "cwd"} {
 				cmd := exec.CommandContext(ctx, "python3", "-u", "-c", `
 import json,pathlib,sys
 for raw in sys.stdin:
@@ -230,15 +230,21 @@ for raw in sys.stdin:
     if m["method"] in ("thread/start","thread/resume"):
         wrong="workspaceWrite" if m["params"]["sandbox"]=="danger-full-access" else "dangerFullAccess"
         expected="dangerFullAccess" if m["params"]["sandbox"]=="danger-full-access" else "workspaceWrite"
-        mode,approval = (wrong,"never") if sys.argv[1]=="sandbox" else (expected,"on-request")
-        print(json.dumps({"id":2,"result":{"thread":{"id":"existing"},"sandbox":{"type":mode},"approvalPolicy":approval}}))
+        mode=wrong if sys.argv[1]=="sandbox" else expected
+        approval="on-request" if sys.argv[1]=="approval" else "never"
+        cwd="/" if sys.argv[1]=="cwd" else m["params"]["cwd"]
+        print(json.dumps({"id":2,"result":{"thread":{"id":"existing"},"sandbox":{"type":mode},"approvalPolicy":approval,"cwd":cwd}}))
     if m["method"]=="turn/start":
         pathlib.Path("sent").touch()
         break
 `, mismatch)
 				r := &run{path: dir, thread: thread, job: &Job{Chat: "c", Prompt: "must not send"}}
 				err := session(ctx, s, r, cmd)
-				if err == nil || !strings.Contains(err.Error(), "未确认主机配置的任务权限") {
+				want := "未确认主机配置的任务权限"
+				if mismatch == "cwd" {
+					want = "工作目录"
+				}
+				if err == nil || !strings.Contains(err.Error(), want) {
 					t.Fatal("permission mismatch not rejected", mismatch, err)
 				}
 			}
@@ -301,6 +307,76 @@ func TestInstalledGoalContinuation(t *testing.T) {
 	}
 }
 
+func fixtureCommand(w http.ResponseWriter, command string) {
+	args, _ := json.Marshal(object{"cmd": command, "login": false})
+	w.Header().Set("Content-Type", "text/event-stream")
+	emit := func(kind string, data object) {
+		data["type"] = kind
+		b, _ := json.Marshal(data)
+		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", kind, b)
+	}
+	call := object{"id": "fc_1", "type": "function_call", "name": "exec_command", "call_id": "read", "arguments": string(args)}
+	emit("response.created", object{"response": object{"id": "resp_a", "status": "in_progress"}})
+	for _, phase := range []string{"added", "done"} {
+		emit("response.output_item."+phase, object{"output_index": 0, "item": call})
+	}
+	emit("response.completed", object{"response": object{"id": "resp_a", "status": "completed", "output": []object{call}}})
+}
+
+// Test an actual shell invocation: thread/start alone can succeed even when
+// the sandbox will reject every command because a parent directory is a link.
+func TestInstalledSymlinkWorkspace(t *testing.T) {
+	for _, bin := range []string{"codex", bundledCLI} {
+		t.Run(filepath.Base(bin), func(t *testing.T) {
+			if _, err := exec.LookPath(bin); err != nil {
+				t.Skip("not installed")
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			home := t.TempDir()
+			disk := t.TempDir()
+			target := filepath.Join(disk, "sample project")
+			if err := os.Mkdir(target, 0700); err != nil {
+				t.Fatal(err)
+			}
+			link := filepath.Join(home, "projects")
+			if err := os.Symlink(disk, link); err != nil {
+				t.Fatal(err)
+			}
+			root := filepath.Join(link, filepath.Base(target))
+			var calls atomic.Int64
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if !strings.HasSuffix(req.URL.Path, "/responses") {
+					http.NotFound(w, req)
+					return
+				}
+				n := calls.Add(1)
+				if n == 1 {
+					fixtureCommand(w, "printf verified > result.txt")
+					return
+				}
+				fixtureAnswer(w, n)
+			}))
+			defer srv.Close()
+			s, err := load(ctx, filepath.Join(home, "state"), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.Chats = []*Chat{{ID: "chat"}}
+			r := &run{path: root, job: &Job{Chat: "chat", Prompt: "workspace write"}}
+			if err := s.prepareWorkspace(ctx, r); err != nil {
+				t.Fatal(err)
+			}
+			if err := session(ctx, s, r, fixtureServer(ctx, bin, home, srv.URL)); err != nil {
+				t.Fatal(err)
+			}
+			if b, err := os.ReadFile(filepath.Join(target, "result.txt")); err != nil || string(b) != "verified" || calls.Load() != 2 {
+				t.Fatalf("sandbox did not write through the project link: %q %v", b, err)
+			}
+		})
+	}
+}
+
 func TestInstalledReadOnlyReview(t *testing.T) {
 	for _, bin := range []string{"codex", bundledCLI} {
 		t.Run(filepath.Base(bin)+"-review", func(t *testing.T) {
@@ -328,18 +404,7 @@ func TestInstalledReadOnlyReview(t *testing.T) {
 					}
 				}
 				if calls.Add(1) == 1 {
-					w.Header().Set("Content-Type", "text/event-stream")
-					emit := func(kind string, data object) {
-						data["type"] = kind
-						b, _ := json.Marshal(data)
-						fmt.Fprintf(w, "event: %s\ndata: %s\n\n", kind, b)
-					}
-					call := object{"id": "fc_1", "type": "function_call", "name": "exec_command", "call_id": "read", "arguments": `{"cmd":"cat example.swift; touch forbidden-write.txt","login":false}`}
-					emit("response.created", object{"response": object{"id": "resp_a", "status": "in_progress"}})
-					for _, phase := range []string{"added", "done"} {
-						emit("response.output_item."+phase, object{"output_index": 0, "item": call})
-					}
-					emit("response.completed", object{"response": object{"id": "resp_a", "status": "completed", "output": []object{call}}})
+					fixtureCommand(w, "cat example.swift; touch forbidden-write.txt")
 					return
 				}
 				if !strings.Contains(string(body.Input), "fixture-content") {

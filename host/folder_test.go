@@ -20,6 +20,9 @@ func TestFolderAccess(t *testing.T) {
 			t.Fatalf("%s: got %q, want %q", rel, got, want)
 		}
 	}
+	if protectedFolder("/Volumes/SSD/project") != "外置或网络磁盘" || protectedFolder("/Volumes-old/project") != "" {
+		t.Fatal("wrong volume access check")
+	}
 	s, _ := load(context.Background(), filepath.Join(home, "state"), nil)
 	r := &run{path: filepath.Join(home, "Downloads"), job: &Job{}}
 	if err := os.Mkdir(r.path, 0700); err != nil {
@@ -46,18 +49,22 @@ func TestFolderAccess(t *testing.T) {
 // Only the uncanceled one may reach the offline App Server after consent.
 func TestFolderConsentBeforeStartup(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	home := t.TempDir()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("HOME", home)
 	bin := filepath.Join(home, "fixture")
 	t.Setenv("CODEX_BIN", bin)
 	if err := os.WriteFile(bin, []byte(`#!/usr/bin/env python3
-import sys,json
+import sys,json,os
 with open("calls","a") as f: f.write("start\n")
 for line in sys.stdin:
     m=json.loads(line)
     if "id" not in m: continue
     result={}
     if m["method"]=="thread/resume":
+        assert m["params"]["cwd"] == os.getcwd() == os.environ["PWD"]
         thread=m["params"]["threadId"]
         result=dict(thread=dict(id=thread),approvalPolicy="never",sandbox=dict(type="workspaceWrite"))
     if m["method"]=="turn/start":
@@ -75,7 +82,11 @@ for line in sys.stdin:
 	if err := os.Mkdir(path, 0700); err != nil {
 		t.Fatal(err)
 	}
-	s.Projects = []*Project{{ID: "p", Path: path}}
+	alias := filepath.Join(home, "work")
+	if err := os.Symlink("Downloads", alias); err != nil {
+		t.Fatal(err)
+	}
+	s.Projects = []*Project{{ID: "p", Path: alias}}
 	s.Chats = []*Chat{{ID: "a", Thread: "a", Project: "p"}, {ID: "b", Thread: "b", Project: "p"}}
 	check := &folderCheck{done: make(chan struct{})}
 	s.folderChecks.Store(path, check)
@@ -131,5 +142,44 @@ for line in sys.stdin:
 	}
 	if calls, err := os.ReadFile(filepath.Join(path, "calls")); err != nil || string(calls) != "start\nb hello\n" {
 		t.Fatalf("unexpected submissions: %q %v", calls, err)
+	}
+}
+
+func TestWorkspaceTargetChanged(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(dir, "project")
+	target := t.TempDir()
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Store{}
+	ctx := context.Background()
+	r := &run{path: link, rootInfo: info}
+	if err := s.prepareWorkspace(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
+	if r.checkWorkspace() != errProjectChanged || s.prepareWorkspace(ctx, &run{path: link, rootInfo: info}) != errProjectChanged {
+		t.Fatal("accepted a changed target before submission or after a stale desktop scan")
+	}
+	for _, dst := range []string{"/", "missing", "project"} {
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(dst, link); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.prepareWorkspace(ctx, &run{path: link}); err == nil || !strings.Contains(err.Error(), "未发送") {
+			t.Fatal("unexpected workspace", dst, err)
+		}
 	}
 }

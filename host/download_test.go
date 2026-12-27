@@ -132,6 +132,62 @@ func TestPaddedFileDestinations(t *testing.T) {
 	}
 }
 
+func TestSymlinkProjectFiles(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The target is not implicitly authorized by the per-user temp root.
+	t.Setenv("TMPDIR", t.TempDir())
+	root := filepath.Join(base, "external drive", "repo")
+	alias := filepath.Join(base, "project")
+	private := filepath.Join(base, "host")
+	for _, dir := range []string{root, private} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{filepath.Join(root, "report.md"), filepath.Join(root, ".secret"), filepath.Join(private, "report.md")} {
+		if err := os.WriteFile(path, []byte("output"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("report.md", filepath.Join(root, "nested")); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := load(context.Background(), filepath.Join(private, "state"), nil)
+	s.Projects = []*Project{{ID: "p", Path: alias}}
+	s.Chats = []*Chat{{ID: "c", Project: "p"}}
+	j := &Job{ID: "one", Chat: "c", Status: "completed"}
+	s.Jobs = []*Job{j}
+	check := func(path string, code int) {
+		t.Helper()
+		j.Summary = "[output](<" + path + ">)"
+		w := getFile(s, j.Chat, j.ID, fileHash(path), false)
+		if w.Code != code || code == 200 && w.Body.String() != "output" {
+			t.Errorf("%s: %d %q", path, w.Code, w.Body)
+		}
+	}
+	for _, prefix := range []string{"", alias, root} {
+		check(filepath.Join(prefix, "report.md"), 200)
+		check(filepath.Join(prefix, "nested"), 404)
+		check(filepath.Join(prefix, ".secret"), 404)
+	}
+	for _, dst := range []string{private, "/"} {
+		if err := os.Remove(alias); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(dst, alias); err != nil {
+			t.Fatal(err)
+		}
+		check("report.md", 404)
+		check(filepath.Join(alias, root, "report.md"), 404)
+	}
+}
+
 func TestDownloadImage(t *testing.T) {
 	s, _ := load(context.Background(), filepath.Join(t.TempDir(), "state"), nil)
 	root := t.TempDir()

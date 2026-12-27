@@ -141,6 +141,8 @@ type run struct {
 	desktop          *desktop
 	job              *Job
 	path, thread     string
+	projectPath      string
+	rootInfo         os.FileInfo
 	forkThread       string
 	projectID, title string
 	stopWaiting      context.CancelCauseFunc
@@ -157,6 +159,7 @@ type Store struct {
 	fullAccess     bool // launch-time Mac policy, never accepted from the mobile API
 	started        bool
 	desktop        *desktop
+	projectRoots   catalogDirs // desktop identities for the next dispatch, never persisted
 	syncIssue      string
 	quota          *weeklyQuota
 	sync.Mutex
@@ -343,7 +346,7 @@ func (s *Store) schedule() {
 			blocked = append(blocked, c)
 			continue
 		}
-		r := &run{job: j, path: p.Path, thread: c.Thread, commands: make(chan control), done: make(chan struct{})}
+		r := &run{job: j, path: p.Path, rootInfo: s.projectRoots[p.Path], thread: c.Thread, commands: make(chan control), done: make(chan struct{})}
 		if c.ForkFrom != "" {
 			parent := s.chat(c.ForkFrom)
 			if parent == nil || parent.Project != p.ID || !parent.Desktop || parent.Hidden || parent.ReadOnly || parent.Thread == "" || p.nativeID == "" {

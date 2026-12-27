@@ -150,10 +150,11 @@ type turnStamp struct {
 type catalog struct {
 	projects []*Project
 	chats    []*Chat
+	roots    catalogDirs
 }
 
 func (d *desktop) catalog(ctx context.Context) (catalog, error) {
-	var index catalog
+	index := catalog{roots: catalogDirs{}}
 	sidebar, err := d.sidebar(ctx)
 	if err != nil {
 		return index, err
@@ -198,7 +199,8 @@ func (d *desktop) catalog(ctx context.Context) (catalog, error) {
 			if pins[id] > 0 {
 				group = "置顶项目"
 			}
-			readOnly := binErr != nil || dirs.lookup(path) == nil || dirs.same(path, "/")
+			index.roots[path] = dirs.lookup(path)
+			readOnly := binErr != nil || index.roots[path] == nil || dirs.same(path, "/")
 			p := &Project{nativeID: id, ID: "mac-" + id, Name: name, Path: path, Group: group, Mode: defaultProjectMode, Desktop: true, ReadOnly: readOnly}
 			index.projects = append(index.projects, p)
 			byID[id] = p
@@ -306,6 +308,7 @@ func (d *desktop) catalog(ctx context.Context) (catalog, error) {
 func (s *Store) merge(index catalog) {
 	s.Lock()
 	defer s.Unlock()
+	s.projectRoots = index.roots
 	projects := []*Project{}
 	chats := []*Chat{}
 	seen := map[string]bool{}

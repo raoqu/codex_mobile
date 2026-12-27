@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,9 +12,74 @@ import (
 	"time"
 )
 
+// Resolve only the trusted project root. Resolving arbitrary paths inside it
+// would turn links to unrelated files into authorized download paths.
+func projectRoot(path string) (string, os.FileInfo, error) {
+	if !filepath.IsAbs(path) {
+		return "", nil, os.ErrInvalid
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", nil, err
+	}
+	info, err := os.Stat(real)
+	if err != nil {
+		return "", nil, err
+	}
+	if !info.IsDir() || real == "/" {
+		return "", nil, os.ErrInvalid
+	}
+	if real != path {
+		link, err := os.Stat(path)
+		if err != nil {
+			return "", nil, err
+		}
+		if !os.SameFile(info, link) {
+			return "", nil, os.ErrInvalid
+		}
+	}
+	return real, info, nil
+}
+
+var errProjectChanged = errors.New("项目目录或符号链接的目标已变化，任务未发送。请检查挂载位置并刷新项目。")
+
+// Keep the desktop's spelling for project membership, but give the sandbox
+// a physical writable root. This runs outside the scheduler lock on every try.
+func (s *Store) prepareWorkspace(ctx context.Context, r *run) error {
+	real, info, err := projectRoot(r.path)
+	if errors.Is(err, os.ErrPermission) {
+		return errors.New("Mac 不允许 host 访问项目目录，任务未发送。请检查目标目录和磁盘的访问权限。")
+	}
+	if err != nil {
+		return errors.New("无法访问项目目录，任务未发送。请检查磁盘是否已挂载、符号链接是否有效。")
+	}
+	if r.rootInfo != nil && !os.SameFile(r.rootInfo, info) {
+		return errProjectChanged
+	}
+	r.projectPath, r.path, r.rootInfo = r.path, real, info
+	if folder := cmp.Or(protectedFolder(real), protectedFolder(r.projectPath)); folder != "" {
+		if err := s.awaitFolder(ctx, r, folder, time.Second, 15*time.Minute); err != nil {
+			return err
+		}
+		return r.checkWorkspace()
+	}
+	return ctx.Err()
+}
+
+func (r *run) checkWorkspace() error {
+	path, info, err := projectRoot(r.projectPath)
+	if err != nil || path != r.path || !os.SameFile(info, r.rootInfo) {
+		return errProjectChanged
+	}
+	return nil
+}
+
 // A stat of the project directory can succeed while the first directory read
 // waits for macOS consent. Only probe on a task, never during catalog sync.
 func protectedFolder(path string) string {
+	if strings.HasPrefix(path, "/Volumes/") {
+		return "外置或网络磁盘"
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return ""
