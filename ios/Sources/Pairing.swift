@@ -102,7 +102,7 @@ struct Pairing: View {
           Button("取消", role: .cancel) {}
         } message: { host in
           if client.shareTemplates.contains(where: { $0.pin == host.pin }) {
-            Text("从这台设备移除「\(host.label)」的配对和相关提示模板？主机上的任务和历史会保留。")
+            Text("从这台设备移除「\(host.label)」的配对和相关快捷功能？主机上的任务和历史会保留。")
           } else {
             Text("从这台设备移除「\(host.label)」的配对？主机上的任务和历史会保留。")
           }

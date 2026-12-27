@@ -12,7 +12,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.61.2、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.61.3、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.61.3（iOS 构建号 80）移除「接收分享」中的快捷指令入口和「用附件创建会话」动作。原「提示模板」更名为「快捷功能」，沿用原有分享配置。用 `./deploy.sh ios` 覆盖安装主应用与分享扩展，无需更新 Mac 主机或中继。核对「接收分享」只显示「默认项目」和「快捷功能」，系统分享菜单仍可创建会话或使用已有快捷功能。
 
 1.61.2（iOS 构建号 79）在模板管理列表中增加「修改」入口，左滑也可修改预置模板。`./dev.sh check` 检查修改后的名称、提示词和项目启用状态。用 `./deploy.sh ios` 覆盖安装，保留已有模板和配对，无需更新 Mac 主机或中继。
 
@@ -22,7 +24,7 @@
 
 1.60.2（iOS 构建号 76）为「项目体检」和「定期体检」增加问号按钮，提供配置说明、项目模板和多阶段模板示例。运行 `./deploy.sh ios` 覆盖安装，保留配对和原有体检设置，无需更新主机或中继。隔离模拟器的 WorkflowTests/testPlanHelp 检查两种入口、示例切换和返回后的草稿。
 
-1.60.1（iOS 构建号 75）支持在「设置」中修改助手显示名称，分享预览和草稿顶部的图标增加歪头动效。执行 `./deploy.sh ios` 覆盖安装，保留配对，无需更新主机或中继。模拟器 testAssistantDisplayName 检查编辑、取消、重启和恢复默认名称，testShareLink 和 testShortcutDraft 覆盖分享预览和两种草稿。检查动效时确认「减弱动态效果」开启后图标保持静止。
+1.60.1（iOS 构建号 75）支持在「设置」中修改助手显示名称，分享预览和草稿顶部的图标增加歪头动效。执行 `./deploy.sh ios` 覆盖安装，保留配对，无需更新主机或中继。模拟器 testAssistantDisplayName 检查编辑、取消、重启和恢复默认名称，testShareLink 覆盖分享预览和草稿。检查动效时确认「减弱动态效果」开启后图标保持静止。
 
 1.60（构建号 74）加入多阶段模板和定期体检，修复桌面版只读体检启动参数。用 ./deploy.sh host 与 ./deploy.sh ios 升级两端。定期体检默认关闭，由 Mac 在运行时调度。回滚前关闭定期体检并在服务外备份状态。TestReviewSchedule 用模拟时间覆盖休眠、停用和历史兼容，WorkflowTests 验证手机端设置。无需升级中继。
 
@@ -56,7 +58,7 @@
 
 1.50.2（iOS 构建号 63）将「二狗子」署名旁的时间统一为 `MM.dd HH:mm`，例如 `12.26 15:47`。用 `./deploy.sh ios` 覆盖安装即可，保留配对，无需更新主机或中继。模拟器 testDesktopHistory 和 testMobileDesktopFirstMessage 检查历史和实时回复的时间格式。
 
-1.50.1（iOS 构建号 62）将会话回复署名统一为「二狗子」，应用内狗头改用透明背景，主屏幕图标不变。用 `./deploy.sh ios` 覆盖安装即可，保留配对，无需更新主机或中继。模拟器 testDesktopHistory 和 testMobileDesktopFirstMessage 检查旧会话和新回复的署名，testShareLink 和 testShortcutDraft 检查分享预览和草稿标题。
+1.50.1（iOS 构建号 62）将会话回复署名统一为「二狗子」，应用内狗头改用透明背景，主屏幕图标不变。用 `./deploy.sh ios` 覆盖安装即可，保留配对，无需更新主机或中继。模拟器 testDesktopHistory 和 testMobileDesktopFirstMessage 检查旧会话和新回复的署名，testShareLink 检查分享预览和草稿标题。
 
 1.50（iOS 构建号 61）分享网页链接或纯文本网址时，和附件共用预览与模板菜单。只有一个「创建会话」入口时也先显示菜单。用 `./deploy.sh ios` 更新主应用和分享扩展，沿用原有配对、模板与默认项目，无需更新主机或中继。
 
@@ -64,11 +66,11 @@
 
 1.49（iOS 构建号 60）将主屏幕和系统分享菜单中的名称改为「二狗子」，图标换成斜吐舌头的卡通狗头。执行 `./deploy.sh ios` 即可覆盖安装，沿用应用标识、钥匙串、配对和分享设置，无需更新主机或中继。旧版 Mac 配对提示中的 Codex Mobile 指手机上的「二狗子」。
 
-在主屏幕核对图标和名称，从系统分享菜单打开「二狗子」，检查预览和草稿的标题只显示同一图标。模拟器 testMarkdownFile、testShareBatches、testShareExtension、testShareLink 和 testShortcutDraft 覆盖文档、图片、链接和快捷指令入口。
+在主屏幕核对图标和名称，从系统分享菜单打开「二狗子」，检查预览和草稿的标题只显示同一图标。模拟器 testMarkdownFile、testShareBatches、testShareExtension 和 testShareLink 覆盖文档、图片和链接入口。
 
 1.48（iOS 构建号 59，Mac 保持 1.47.3 构建号 58）在「设置」→「接收分享」增加「提示模板」。用 `./deploy.sh ios` 同步升级主应用和分享扩展，保留配对与默认项目，无需更新主机或中继。模板只保存在当前设备。旧版客户端不识别含模板的分享设置，如需回滚到旧版，先另存提示词并删除模板，恢复旧版分享目标格式。
 
-模拟器 testHostShareTemplates 用两台隔离主机检查新增、编辑、拖拽排序、重启后菜单顺序、跨主机选择非默认项目、照片与文件一同发送和删除。testHostSharing、testShareLink、testDefaultProject 和 testShortcutDraft 检查原有多主机、链接、默认项目和快捷指令流程。
+模拟器 testHostShareTemplates 用两台隔离主机检查新增、编辑、拖拽排序、重启后菜单顺序、跨主机选择非默认项目、照片与文件一同发送和删除。testHostSharing、testShareLink 和 testDefaultProject 检查原有多主机、链接和默认项目流程。
 
 1.47.3（Mac 构建号 58，iOS 保持 1.47.1 构建号 56）将旧中继发布目标移至仓库外，新增分发检查、朋友安装包与无历史源码包。无需更新远程中继。开发机执行 `./dev.sh check`，提交后执行 `./build.sh` 与 `./deploy.sh`。
 
@@ -86,7 +88,7 @@
 
 1.44（iOS 构建号 51）让桌面置顶项目在加入手机分组后继续显示在「置顶项目」。用 `./deploy.sh ios` 更新客户端，沿用已有主机、配对和中继。升级后同步目录即可恢复此前已分组的置顶项目，无需重新分组。`./dev.sh check` 检查分组顺序、收藏去重和旧版选择。模拟器 testPinnedProjectGroups 通过隔离的桌面索引验证加入已有组、新建组、重启、项目分布、桌面取消置顶和恢复默认分组。
 
-1.43（iOS 构建号 50）在系统分享列表中为每台启用分享且有可写默认项目的主机显示「创建会话」，副标题为「主机名 · 项目名」。用 `./deploy.sh ios` 更新客户端与内嵌分享扩展，沿用配对、主机和中继。升级后打开一次主应用，联网时自动补齐其他主机的分享目标。模拟器 testHostSharing 用两台隔离主机验证列表顺序、链接草稿和跨主机发送附件。testHostSwitch、testShareExtension、testShareLink 和快捷指令测试覆盖切换、移除及单主机流程。
+1.43（iOS 构建号 50）在系统分享列表中为每台启用分享且有可写默认项目的主机显示「创建会话」，副标题为「主机名 · 项目名」。用 `./deploy.sh ios` 更新客户端与内嵌分享扩展，沿用配对、主机和中继。升级后打开一次主应用，联网时自动补齐其他主机的分享目标。模拟器 testHostSharing 用两台隔离主机验证列表顺序、链接草稿和跨主机发送附件。testHostSwitch、testShareExtension 和 testShareLink 覆盖切换、移除及单主机流程。
 
 1.42（iOS 构建号 49）在项目栏加入收藏星标，项目组菜单首项「收藏」可跨组查看常用项目。用 `./deploy.sh ios` 更新客户端，沿用配对、主机和中继。模拟器 testProjectFavorites 检查星标位置、跨组收藏、搜索、重启和取消收藏。testHostSwitch 检查切换主机后的收藏与筛选。testGroupOrder、testGroupSearch 和 testTabsAndGroups 复查原有分组行为。
 
@@ -164,9 +166,9 @@
 
 模拟器测试 testTranscriptEntry 用 25 轮长短交错的桌面历史验证首次打开、向上翻阅、回到最新和缓存重进。testTranscriptCompletion 用本地替身依次生成长段输出和较短总结，检查完成后、重新打开及弹出键盘时最后一行在屏幕内。
 
-1.24（iOS 构建号 26）支持标准分享和快捷指令并存。标准分享先预览再点「创建会话」。可选的「用附件创建会话」动作直接打开主应用草稿，在「设置」中可查看共享表单的首次配置方法。使用原配对、默认项目和上传协议，无需更新中继。主应用包内的 Metadata.appintents 应包含 SharedConversationIntent，Share.appex 继续单独验签。
+1.24（iOS 构建号 26）支持标准分享和快捷指令并存。自 1.61.3 起只保留标准分享入口。Share.appex 继续单独验签。
 
-模拟器的 testShareExtension 覆盖单图、视频、文件、取消与发送。testShareBatches 在系统分享面板验证多图和混合文件。testShortcutDraft 在已配对的隔离模拟器向动作传入内存图片和本地文件，验证草稿、发送、回复和原草稿保留。testShortcutLaunch 在冷启动时调用同一动作，验证两份附件进入默认项目。样例入口仅编译到 Debug 模拟器，需测试启动参数和回环测试主机。真机的快捷指令可按 README 的步骤加入共享表单。
+模拟器的 testShareExtension 覆盖单图、视频、文件、取消与发送。testShareBatches 在系统分享面板验证多图和混合文件。
 
 1.23（iOS 构建号 25）把「项目分布」移到「会话」末尾，默认折叠，展开后仍可长按排序。第三个标签改为「设置」，点「默认项目」在浮层中选择。默认使用「自动选择最近项目」，保留已有固定项目或关闭分享的选择。沿用主机配对、协议和中继。
 

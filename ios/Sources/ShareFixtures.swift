@@ -1,27 +1,12 @@
 #if DEBUG && targetEnvironment(simulator)
-  import AppIntents
   import SwiftUI
 
   // XCUITest input only. No test files in release builds.
   struct ShareFixtures: View {
     @EnvironmentObject var client: Client
-    let path: [Destination]
     @State private var images: [URL] = []
     @State private var note: URL?
     @State private var markdown: URL?
-
-    static func launchShortcut() async throws {
-      guard let target = try ShareDestination.current(),
-        target.pair.url.hasPrefix("https://127.0.0.1:"), target.pair.name == "Studio",
-        target.project.id == "mac-p", target.project.name == "Desktop example"
-      else { return }
-      let intent = SharedConversationIntent()
-      intent.attachments = [
-        IntentFile(data: UIImage(resource: .dog).pngData()!, filename: "示例.png", type: .png),
-        IntentFile(data: Data("Local test".utf8), filename: "说明.txt", type: .plainText),
-      ]
-      _ = try await intent.perform()
-    }
 
     var body: some View {
       if ProcessInfo.processInfo.arguments.contains("--share-fixtures"),
@@ -30,34 +15,19 @@
       {
         Group {
           if let note, let markdown, let first = images.first {
-            if path.isEmpty {
-              VStack {
-                HStack {
-                  ShareLink("多图样例", items: images)
-                  ShareLink("混合样例", items: [first, note])
-                  ShareLink("文档样例", items: [note, markdown])
-                }
-                HStack {
-                  ShareLink(
-                    "链接样例", item: URL(string: "https://example.invalid/a%20b?q=1&v=2#top")!,
-                    preview: SharePreview("网页样例"))
-                  ShareLink("文字链接", item: "https://example.invalid/from-text")
-                }
-              }.buttonStyle(.borderedProminent)
-            } else if case .draft(_, nil, _) = path.last {
-              Button("导入快捷指令样例") {
-                Task {
-                  do {
-                    let intent = SharedConversationIntent()
-                    intent.attachments = [
-                      IntentFile(data: try Data(contentsOf: first), filename: "示例.png", type: .png),
-                      IntentFile(fileURL: note, type: .plainText),
-                    ]
-                    _ = try await intent.perform()
-                  } catch { client.alert = error.localizedDescription }
-                }
-              }.buttonStyle(.borderedProminent)
-            }
+            VStack {
+              HStack {
+                ShareLink("多图样例", items: images)
+                ShareLink("混合样例", items: [first, note])
+                ShareLink("文档样例", items: [note, markdown])
+              }
+              HStack {
+                ShareLink(
+                  "链接样例", item: URL(string: "https://example.invalid/a%20b?q=1&v=2#top")!,
+                  preview: SharePreview("网页样例"))
+                ShareLink("文字链接", item: "https://example.invalid/from-text")
+              }
+            }.buttonStyle(.borderedProminent)
           } else {
             Color.clear.frame(width: 1, height: 1)
           }

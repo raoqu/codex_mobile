@@ -1,4 +1,3 @@
-import AppIntents
 import SwiftUI
 
 private let automaticTitle = "自动选择最近项目"
@@ -48,19 +47,8 @@ struct WorkspaceSettings: View {
       }.listRowBackground(Color.paper)
       Section {
         row("默认项目", icon: "folder", value: selection) { choosing = true }
-        row("提示模板", icon: "text.quote", value: "\(client.shareTemplates.count) 个") {
+        row("快捷功能", icon: "text.quote", value: "\(client.shareTemplates.count) 个") {
           managingTemplates = true
-        }
-        DisclosureGroup {
-          VStack(alignment: .leading, spacing: 10) {
-            Text(
-              "在「快捷指令」中新建指令，添加「二狗子」的「用附件创建会话」，把「附件」设为「快捷指令输入」，并在详情中打开「在共享表单中显示」。接收类型选「文件」和「图像」。"
-            )
-            .font(.footnote).foregroundStyle(.secondary)
-            ShortcutsLink()
-          }.padding(.vertical, 6)
-        } label: {
-          Label("用快捷指令打开主应用", systemImage: "square.stack.3d.up")
         }
       } header: {
         Text("接收分享").font(.headline).foregroundStyle(.primary)
@@ -69,7 +57,7 @@ struct WorkspaceSettings: View {
         if client.sharePreference == "" {
           Text("当前主机已关闭分享。选择默认项目即可重新开启。")
         } else if let current {
-          Text("当前主机默认使用「\(current.name)」。分享时可选择模板或「创建会话」。快捷指令使用当前主机的默认项目。")
+          Text("当前主机默认使用「\(current.name)」。分享时可选择「创建会话」或快捷功能。")
         } else {
           Text("请连接主机并选择可写项目。")
         }

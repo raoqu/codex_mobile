@@ -12,6 +12,7 @@ struct NewConversation: View {
   struct Share {
     let destination: ShareDestination
     let links: [URL]
+    let files: [DraftFile]
     let sendImmediately: Bool
     let cancel: () -> Void
   }
@@ -24,7 +25,6 @@ struct NewConversation: View {
   @FocusState private var focused: Bool
   @State private var draft = ""
   @State private var files = [DraftFile]()
-  private let original: [DraftFile]
   @State private var importing = false
   @State private var sending = false
   @State private var templates: Bool
@@ -39,7 +39,7 @@ struct NewConversation: View {
   @State private var legacyDraft: String?
 
   init(
-    project: Project, files: [DraftFile] = [], share: Share? = nil, templates: Bool = false,
+    project: Project, share: Share? = nil, templates: Bool = false,
     openPlan: ((String) -> Void)? = nil,
     didCreate: @escaping (String) -> Void
   ) {
@@ -48,8 +48,7 @@ struct NewConversation: View {
     self.project = project
     self.share = share
     self.didCreate = didCreate
-    original = files
-    _files = State(initialValue: files)
+    _files = State(initialValue: share?.files ?? [])
     _sendOnOpen = State(
       initialValue: share?.sendImmediately == true && share?.destination.template != nil)
     let links = share?.links.map { $0.absoluteString + " " }.joined() ?? ""
@@ -74,7 +73,7 @@ struct NewConversation: View {
   }
 
   private var showSuggestions: Bool {
-    share == nil && original.isEmpty && draft.isEmpty && project.readOnly != true
+    share == nil && draft.isEmpty && project.readOnly != true
   }
 
   private var introduction: some View {
@@ -116,8 +115,8 @@ struct NewConversation: View {
         {
           Label("当前项目仅供查看", systemImage: "eye").font(.footnote).foregroundStyle(.secondary)
         } else {
-          if !original.isEmpty, files.isEmpty {
-            Button("恢复分享的附件", systemImage: "arrow.uturn.backward") { files = original }
+          if let share, !share.files.isEmpty, files.isEmpty {
+            Button("恢复分享的附件", systemImage: "arrow.uturn.backward") { files = share.files }
               .disabled(importing)
           }
           if share != nil, let error = client.alert {
@@ -137,7 +136,7 @@ struct NewConversation: View {
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       #if !SHARE_EXTENSION
-        if share == nil && original.isEmpty && project.readOnly != true {
+        if share == nil && project.readOnly != true {
           ToolbarItem(placement: .topBarTrailing) {
             Button("任务模板", systemImage: "doc.on.doc") {
               focused = false
@@ -152,7 +151,7 @@ struct NewConversation: View {
         }
       }
       ToolbarItem(placement: .principal) {
-        if share != nil || !original.isEmpty {
+        if share != nil {
           ShareMark()
         } else {
           HStack(spacing: 5) {
@@ -198,11 +197,6 @@ struct NewConversation: View {
             to: share.destination, prompt: text, id: key, files: files)
           didCreate(id)
           return
-        }
-        if !original.isEmpty {
-          guard let target = try ShareDestination.current(), target.pair == client.pair,
-            target.project.id == project.id, client.shareProjectID == project.id
-          else { throw Failure("分享目标已更改，请重新分享。") }
         }
         if legacyDraft == nil {
           let result = try await client.create(

@@ -22,12 +22,6 @@ struct ShareDestination: Equatable, Identifiable {
   static func recent(for pin: String) -> String { "recentShareProject." + pin }
 
   static func readAll() throws -> [Self] { try ShareMenu.read().destinations }
-
-  // Shortcuts always use the active host's default, never a template.
-  static func current() throws -> Self? {
-    guard let active = try Vault.read().first else { return nil }
-    return try ShareMenu.read().defaults.first { $0.pair == active }
-  }
 }
 
 // Publish the menu and its credentials in one keychain update. Only hosts

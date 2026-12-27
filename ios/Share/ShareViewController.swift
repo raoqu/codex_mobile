@@ -171,9 +171,10 @@ private struct ShareDraft: View {
 
   var body: some View {
     NewConversation(
-      project: destination.project, files: content.files,
+      project: destination.project,
       share: .init(
-        destination: destination, links: content.links, sendImmediately: sendImmediately,
+        destination: destination, links: content.links, files: content.files,
+        sendImmediately: sendImmediately,
         cancel: { finish(nil) })
     ) { id in finish(SharedChat(pin: destination.pair.pin, chat: id)) }
     .environmentObject(client)

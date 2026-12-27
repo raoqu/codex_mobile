@@ -33,17 +33,17 @@ struct ShareTemplateSettings: View {
       .overlay {
         if client.shareTemplates.isEmpty {
           ContentUnavailableView {
-            Label("还没有提示模板", systemImage: "text.quote")
+            Label("还没有快捷功能", systemImage: "text.quote")
           } description: {
-            Text("添加「总结网页」或「处理照片」等模板，分享链接或附件时就能从菜单中选择。")
+            Text("添加「总结网页」或「处理照片」等快捷功能，分享链接或附件时就能从菜单中选择。")
           }
         }
       }
-      .navigationTitle("提示模板").navigationBarTitleDisplayMode(.inline)
+      .navigationTitle("快捷功能").navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
         ToolbarItem(placement: .primaryAction) {
-          Button("添加模板", systemImage: "plus") {
+          Button("添加快捷功能", systemImage: "plus") {
             editing = nil
             showingEditor = true
           }
@@ -53,7 +53,7 @@ struct ShareTemplateSettings: View {
         ShareTemplateEditor(template: editing, currentPin: client.pair?.pin ?? "")
       }
       .alert(
-        "无法保存模板", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })
+        "无法保存快捷功能", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })
       ) {
         Button("好") { error = nil }
       } message: {
@@ -176,10 +176,10 @@ private struct ShareTemplateEditor: View {
       } header: {
         Text("提示词")
       } footer: {
-        Text("分享时轻点模板，直接发送网址、附件和提示词。向左或向右滑动模板，可先修改再发送。")
+        Text("分享时轻点快捷功能，直接发送网址、附件和提示词。左右滑动可先修改再发送。")
       }
     }
-    .navigationTitle(template == nil ? "添加模板" : "编辑模板")
+    .navigationTitle(template == nil ? "添加快捷功能" : "编辑快捷功能")
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItem(placement: .confirmationAction) {
@@ -207,7 +207,8 @@ private struct ShareTemplateEditor: View {
       }
     }
     .alert(
-      "无法保存模板", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })
+      "无法保存快捷功能",
+      isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })
     ) {
       Button("好") { saveError = nil }
     } message: {

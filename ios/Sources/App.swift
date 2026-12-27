@@ -4,17 +4,6 @@ import SwiftUI
   @StateObject private var client = Client()
   @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
   @Environment(\.scenePhase) var phase
-  #if DEBUG && targetEnvironment(simulator)
-    init() {
-      if ProcessInfo.processInfo.arguments.contains("--shortcut-on-launch") {
-        Task {
-          do { try await ShareFixtures.launchShortcut() } catch {
-            assertionFailure(error.localizedDescription)
-          }
-        }
-      }
-    }
-  #endif
 
   var body: some Scene {
     WindowGroup {
@@ -46,7 +35,7 @@ enum Destination: Hashable {
   case templates(String)
   case plans(String)
   case plan(String)
-  case draft(String, imported: ShortcutDraft? = nil, templates: Bool = false)
+  case draft(String, templates: Bool = false)
   case chat(String)
 
   var selected: String {
@@ -164,7 +153,6 @@ private struct Workspace: View {
 
 private struct WorkspaceTabs: View {
   @EnvironmentObject var client: Client
-  @ObservedObject private var shortcuts = ShortcutInbox.shared
   @Environment(\.scenePhase) private var phase
   @State private var path = [Destination]()
   @Binding var selection: WorkspaceSelection
@@ -225,11 +213,10 @@ private struct WorkspaceTabs: View {
         case .plans(let project):
           ProjectPlans(id: project) { id in if path.last == destination { path.append(.plan(id)) } }
         case .plan(let id): PlanDetail(id: id)
-        case .draft(let project, let imported, let templates):
-          let current = client.data.projects.first(where: { $0.id == project })
-          if let target = current ?? (client.online ? nil : imported?.project) {
+        case .draft(let project, let templates):
+          if let target = client.data.projects.first(where: { $0.id == project }) {
             NewConversation(
-              project: target, files: imported?.files ?? [], templates: templates,
+              project: target, templates: templates,
               openPlan: { id in
                 if path.last == destination { path = Array(path.dropLast()) + [.plan(id)] }
               }
@@ -260,8 +247,6 @@ private struct WorkspaceTabs: View {
           }
         }
       }
-      .onChange(of: shortcuts.pending?.id, initial: true) { _, _ in openShortcut() }
-      .onChange(of: phase) { _, _ in openShortcut() }
       // Switching hosts replaces the navigation stack. Wait for the new
       // catalog before consuming the receipt so the outgoing stack can't take it.
       .onChange(of: client.online ? selection.sharedChat : nil, initial: true) { _, receipt in
@@ -274,8 +259,8 @@ private struct WorkspaceTabs: View {
       }
       .onChange(of: path) { _, ids in
         switch ids.last {
-        case .draft(let project, let imported, _):
-          if imported == nil { client.openedProject(project) }
+        case .draft(let project, _):
+          client.openedProject(project)
         case .chat(let id):
           if let chat = client.data.chats.first(where: { $0.id == id }) {
             client.openedProject(chat.project)
@@ -309,7 +294,7 @@ private struct WorkspaceTabs: View {
       }
     }
     #if DEBUG && targetEnvironment(simulator)
-      .overlay { ShareFixtures(path: path) }
+      .overlay { if path.isEmpty { ShareFixtures() } }
     #endif
   }
 
@@ -349,19 +334,6 @@ private struct WorkspaceTabs: View {
         .frame(maxWidth: .infinity).contentShape(Rectangle())
     }.buttonStyle(.plain).accessibilityLabel(Text(label))
       .accessibilityAddTraits(selected ? .isSelected : [])
-  }
-
-  private func openShortcut() {
-    guard phase == .active, let draft = shortcuts.pending else { return }
-    shortcuts.pending = nil
-    guard client.pair?.pin == draft.pin, client.sharePreference != "" else {
-      client.alert = "分享目标已更改，请重新分享。"
-      return
-    }
-    settings = false
-    searching = false
-    // Keep an existing compose screen on the stack, including its unsent text.
-    path.append(.draft(draft.project.id, imported: draft))
   }
 
   // Moving a project changes its row identity so a lazy row cannot retain the

@@ -854,7 +854,7 @@ final class Flow: XCTestCase {
     app.launchArguments = ["--share-fixtures"]
     app.launch()
     let share = app.buttons["混合样例"].firstMatch
-    let templates = app.buttons["提示模板"].firstMatch
+    let templates = app.buttons["快捷功能"].firstMatch
     let name = app.descendants(matching: .any)["template-name"].firstMatch
     let prompt = app.descendants(matching: .any)["template-prompt"].firstMatch
     let save = app.buttons["保存"].firstMatch
@@ -866,9 +866,10 @@ final class Flow: XCTestCase {
       app.buttons["设置"].tap()
       XCTAssertTrue(templates.wait(for: \.isHittable, toEqual: true, timeout: 6))
       templates.tap()
+      XCTAssertTrue(app.navigationBars["快捷功能"].waitForExistence(timeout: 5))
     }
     func add(_ title: String, _ text: String, notebook: Bool) {
-      let add = app.buttons["添加模板"].firstMatch
+      let add = app.buttons["添加快捷功能"].firstMatch
       XCTAssertTrue(add.wait(for: \.isHittable, toEqual: true, timeout: 5))
       add.tap()
       XCTAssertTrue(name.waitForExistence(timeout: 5))
@@ -2417,73 +2418,6 @@ final class Flow: XCTestCase {
       XCTAssertTrue(create.waitForNonExistence(timeout: 8))
       app.terminate()
     }
-  }
-
-  @MainActor
-  func testShortcutDraft() throws {
-    #if !targetEnvironment(simulator)
-      throw XCTSkip("仅在模拟器使用快捷指令样例")
-    #endif
-    continueAfterFailure = false
-    let app = XCUIApplication()
-    app.launchArguments = ["--share-fixtures"]
-    app.launch()
-    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
-    app.buttons["new-chat-mac-p"].tap()
-    let input = app.descendants(matching: .any)["composer"].firstMatch
-    XCTAssertTrue(input.waitForExistence(timeout: 6))
-    input.tap()
-    input.typeText("Keep this")
-    XCTAssertTrue(app.navigationBars.staticTexts["新会话"].firstMatch.exists)
-    app.buttons["导入快捷指令样例"].firstMatch.tap()
-    let remove = app.buttons.matching(identifier: "remove-attachment")
-    XCTAssertTrue(remove.firstMatch.waitForExistence(timeout: 10))
-    checkShareTitle(app)
-    XCTAssertEqual(remove.count, 2)
-    XCTAssertTrue(remove.element(boundBy: 0).label.contains("示例.png"))
-    XCTAssertTrue(remove.element(boundBy: 1).label.contains("说明.txt"))
-    XCTAssertFalse(app.buttons["创建会话"].exists)
-    XCTAssertFalse(app.buttons["share-send"].exists)
-    XCTAssertTrue(app.staticTexts["Desktop example"].firstMatch.exists)
-    input.typeText("Shortcut batch")
-    capture("shortcut-draft")
-    app.buttons["发送到任务队列"].tap()
-    XCTAssertTrue(app.staticTexts["Fixture complete"].firstMatch.waitForExistence(timeout: 15))
-    XCTAssertEqual(app.scrollViews.staticTexts.matching(identifier: "Shortcut batch").count, 1)
-    app.buttons["会话菜单"].tap()
-    let archive = app.buttons["归档会话"].firstMatch
-    XCTAssertTrue(archive.wait(for: \.isEnabled, toEqual: true, timeout: 6))
-    archive.tap()
-    app.alerts.firstMatch.buttons["归档"].tap()
-    XCTAssertTrue(app.buttons["导入快捷指令样例"].firstMatch.waitForExistence(timeout: 8))
-    XCTAssertEqual(input.value as? String, "Keep this")
-    XCTAssertEqual(remove.count, 0)
-  }
-
-  @MainActor
-  func testShortcutLaunch() throws {
-    #if !targetEnvironment(simulator)
-      throw XCTSkip("仅在模拟器使用快捷指令样例")
-    #endif
-    continueAfterFailure = false
-    let app = XCUIApplication()
-    app.launch()
-    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
-    app.buttons["new-chat-mac-p"].tap()
-    XCTAssertTrue(app.staticTexts["Desktop example"].firstMatch.waitForExistence(timeout: 6))
-    app.terminate()
-    app.launchArguments = ["--shortcut-on-launch"]
-    app.launch()
-    let remove = app.buttons.matching(identifier: "remove-attachment")
-    XCTAssertTrue(remove.firstMatch.waitForExistence(timeout: 10))
-    XCTAssertEqual(remove.count, 2)
-    XCTAssertTrue(app.staticTexts["Desktop example"].firstMatch.exists)
-    XCTAssertFalse(app.buttons["创建会话"].exists)
-    XCTAssertTrue(app.buttons["发送到任务队列"].wait(for: \.isEnabled, toEqual: true, timeout: 8))
-    capture("shortcut-launch")
-    app.navigationBars.buttons.firstMatch.tap()
-    XCTAssertTrue(app.buttons["new-chat-mac-p"].waitForExistence(timeout: 6))
-    XCTAssertEqual(remove.count, 0)
   }
 
   @MainActor
