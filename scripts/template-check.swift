@@ -95,7 +95,9 @@ private func testReviewDefaults() throws {
   precondition(library.project.overrides == ["test": true])
   let presets = ReviewTemplate.presets
   precondition(
-    Set(presets.map(\.id)) == ["preset.feature-discovery", "preset.architecture-review"])
+    presets.map(\.id) == [
+      "preset.feature-discovery", "preset.architecture-review", "preset.interaction-optimization",
+    ])
   for preset in presets {
     for stage in [preset.review, preset.design, preset.goal] {
       precondition(!stage.isEmpty && stage.utf8.count <= 4096)

@@ -109,7 +109,10 @@ for line in sys.stdin:
     elif m["method"]=="thread/goal/set":
         assert params["status"] == "active"
         objective = params["objective"]
-        if "样例解耦" in objective or "样例提醒" in objective:
+        if "样例保留输入" in objective:
+            assert "仅实现已确认的交互优化" in objective and "交互回归测试" in objective
+            assert "Git 提交" in objective and "部署" in objective and "样例防误触" not in objective
+        elif "样例解耦" in objective or "样例提醒" in objective:
             assert "Git 提交" in objective and "部署" in objective
             if "样例解耦" in objective:
                 assert "架构问题" in objective and "样例分层" not in objective
@@ -142,7 +145,10 @@ for line in sys.stdin:
             assert "sandboxPolicy" not in params
             prompt = params["input"][0]["text"]
             category, titles = "功能", ["样例分组", "样例排序"]
-            if "架构合理性" in prompt:
+            if "现有界面的关键任务路径" in prompt:
+                assert "复现步骤" in prompt and "交互回归测试" not in prompt
+                category, titles = "缺陷", ["样例保留输入", "样例防误触"]
+            elif "架构合理性" in prompt:
                 category, titles = "技术债", ["样例解耦", "样例分层"]
             elif "只提新功能" in prompt:
                 titles = ["样例提醒", "样例搜索"]
@@ -152,6 +158,15 @@ for line in sys.stdin:
                 for t in titles]}))
         elif ephemeral and "screens" in params.get("outputSchema",{}).get("properties",{}):
             prompt = params["input"][0]["text"]
+            if "样例保留输入" in prompt:
+                assert "优化前后的操作步骤" in prompt and "连续画面" in prompt and "Git 提交" not in prompt
+                finish(json.dumps(dict(
+                    scenario="保存表单", scope="输入框", excluded="离线存储", interaction="重试",
+                    edgeCases="断网", implementation="保留草稿", criteria="重试时无需重新输入",
+                    requires=[], screens=[
+                        dict(title="提交失败", body="输入内容仍在", action="重试保存"),
+                        dict(title="已保存", body="保留的内容已提交", action="返回")])))
+                continue
             if "样例解耦" in prompt:
                 assert "接口及数据兼容性" in prompt and "Git 提交" not in prompt
             elif "样例提醒" in prompt:

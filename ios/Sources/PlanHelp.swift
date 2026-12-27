@@ -85,13 +85,14 @@ struct PlanHelp: View {
   }
 
   @ViewBuilder private var stageExample: some View {
+    let names = ReviewTemplate.presets.map { "「" + $0.name + "」" }.joined(separator: "、")
     Section {
       if !supportsTemplates {
         Text("多阶段模板需要 1.60 或更高版本的主机。").foregroundStyle(Color.warningText)
       }
       entry(
         "应用到项目", "folder",
-        "在「设置」→「多阶段配置」选项目，点「项目默认」选用「新功能发掘与建议」「项目架构评审与修正」或自建模板。新体检会预选该项，也可临时改选。选择「标准流程」可清除项目默认。"
+        "在「设置」→「多阶段配置」选项目，点「项目默认」选用\(names)或自建模板。新体检会预选该项，也可临时改选。选择「标准流程」可清除项目默认。"
       )
       entry(
         "新建与选用", "doc.badge.plus",

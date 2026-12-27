@@ -113,6 +113,8 @@ final class WorkflowTests: XCTestCase {
     app.buttons["多阶段配置"].tap()
     XCTAssertTrue(app.buttons["preset.feature-discovery"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["preset.architecture-review"].exists)
+    XCTAssertTrue(app.buttons["preset.interaction-optimization"].exists)
+    apply("交互优化建议", to: "codex-mobile")
     apply(feature, to: "Desktop example")
     apply(architecture, to: "codex-mobile")
     app.navigationBars["多阶段配置"].buttons["完成"].tap()
@@ -142,7 +144,34 @@ final class WorkflowTests: XCTestCase {
   }
 
   @MainActor
-  private func reviewAndExecute(_ app: XCUIApplication, first: String, second: String) {
+  func testInteractionPreset() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    let menu = app.buttons["codex-mobile 项目菜单"]
+    XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    menu.tap()
+    app.buttons["项目计划"].tap()
+    app.buttons["项目体检"].tap()
+    app.buttons["chooseReviewTemplate"].tap()
+    app.buttons["交互优化建议"].tap()
+    XCTAssertTrue(app.buttons["模板 · 交互优化建议"].waitForExistence(timeout: 5))
+    let start = app.buttons["开始体检"]
+    if !start.isHittable { app.swipeUp() }
+    start.tap()
+    reviewAndExecute(app, first: "样例保留输入", second: "样例防误触") {
+      let retry = app.buttons["重试保存"]
+      if !retry.isHittable { app.swipeUp() }
+      XCTAssertTrue(retry.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      retry.tap()
+      XCTAssertTrue(app.staticTexts["保留的内容已提交"].waitForExistence(timeout: 5))
+    }
+  }
+
+  @MainActor
+  private func reviewAndExecute(
+    _ app: XCUIApplication, first: String, second: String, preview: () -> Void = {}
+  ) {
     let pick = app.buttons["选择" + first].firstMatch
     XCTAssertTrue(pick.waitForExistence(timeout: 12))
     pick.tap()
@@ -157,6 +186,7 @@ final class WorkflowTests: XCTestCase {
       .firstMatch
     XCTAssertTrue(version.waitForExistence(timeout: 10))
     version.tap()
+    preview()
     let approve = app.buttons["通过设计"]
     if !approve.isHittable { app.swipeUp() }
     if !approve.isHittable { app.swipeUp() }
