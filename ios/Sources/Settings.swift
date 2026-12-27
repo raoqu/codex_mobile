@@ -11,6 +11,7 @@ struct WorkspaceSettings: View {
   @State private var choosing = false
   @State private var managingTemplates = false
   @State private var tasks = false
+  @State private var stages = false
   @State private var managingArchives = false
   let order: GroupOrder
   let showHosts: () -> Void
@@ -37,6 +38,7 @@ struct WorkspaceSettings: View {
       Section {
         row("主机", icon: "desktopcomputer", value: client.pair?.label ?? "", action: showHosts)
         row("任务模板", icon: "doc.on.doc", value: "全局") { tasks = true }
+        row("多阶段配置", icon: "list.bullet.clipboard", value: "按项目") { stages = true }
         row("自动归档", icon: "archivebox", value: archiveSummary) {
           managingArchives = true
         }.disabled(client.data.autoArchive == nil)
@@ -91,6 +93,14 @@ struct WorkspaceSettings: View {
     }
     .sheet(isPresented: $choosing) {
       ShareProjectPicker(order: order).preferredColorScheme(appearance.scheme)
+    }
+    .sheet(isPresented: $stages) {
+      NavigationStack {
+        ReviewTemplates(scope: nil)
+          .toolbar {
+            ToolbarItem(placement: .confirmationAction) { Button("完成") { stages = false } }
+          }
+      }.preferredColorScheme(appearance.scheme)
     }
     .sheet(isPresented: $tasks) {
       NavigationStack {

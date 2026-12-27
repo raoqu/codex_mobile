@@ -38,7 +38,7 @@ struct GoalPanel: View {
           }
         }
         if plan.status == "paused" {
-          Button("继续后续功能") { change("continue", [], "") }.disabled(!ready)
+          Button("继续后续任务") { change("continue", [], "") }.disabled(!ready)
         }
         if !options.isEmpty {
           Button(plan.locked ? "调整后续顺序（\(options.count)）" : "选择并排序已通过的设计（\(options.count)）") {
@@ -89,7 +89,7 @@ struct GoalPanel: View {
             receipt = ""
           }
         } message: {
-          Text("会将这条记录写入交付报告，放行后续功能。")
+          Text("会将这条记录写入交付报告，放行后续任务。")
         }
     }
     Button("跳过本项", role: .destructive) { skip = true }
@@ -98,7 +98,7 @@ struct GoalPanel: View {
         Button("取消", role: .cancel) {}
         Button("跳过", role: .destructive) { change("skip", [f.id], "") }
       } message: {
-        Text("不会撤销已有改动。有依赖冲突时，剩余功能将退回待办。")
+        Text("不会撤销已有改动。有依赖冲突时，剩余提案将退回待办。")
       }
   }
 }
@@ -132,7 +132,7 @@ private struct ExecutionOrder: View {
           }.onMove { from, to in ids.move(fromOffsets: from, toOffset: to) }
             .onDelete { offsets in ids.remove(atOffsets: offsets) }
         } footer: {
-          Text("拖动排序，移除的功能保留在待办。每项使用独立会话，按顺序执行，依赖或核验未通过时停止。")
+          Text("拖动排序，移除的提案保留在待办。每项使用独立会话，按顺序执行，依赖或核验未通过时停止。")
         }
         if let goal = plan.template?.goal, !goal.isEmpty {
           Section("模板中的执行要求") { Text(goal).font(.subheadline) }
@@ -150,11 +150,11 @@ private struct ExecutionOrder: View {
           .disabled(!ready || version != plan.version || (!plan.locked && ids.isEmpty))
           .padding()
       }
-      .alert("批准执行这 \(ids.count) 项功能？", isPresented: $confirm) {
+      .alert("批准执行这 \(ids.count) 项任务？", isPresented: $confirm) {
         Button("取消", role: .cancel) {}
         Button("批准并执行") { if version == plan.version && ready { submit(ids) } }
       } message: {
-        Text("将在 Mac 上修改项目，按项目约定验证、提交、构建和部署。核验通过后自动开始下一项，即使手机离线也会继续。")
+        Text("将在 Mac 上修改项目，每项单独验证、Git 提交、构建和部署。核验通过后自动开始下一项，即使手机离线也会继续。")
       }
     }
   }

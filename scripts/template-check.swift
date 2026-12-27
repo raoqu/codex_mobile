@@ -76,3 +76,50 @@ private func testTemplates() throws {
 
 try testTemplates()
 print("预置模板修改、全局默认、项目选择、跨主机隔离、重载与旧数据兼容检查通过")
+
+private func testReviewDefaults() throws {
+  typealias Library = TemplateLibrary<ReviewTemplate>
+  let pin = UUID().uuidString
+  let a = TemplateScope(pin: pin, project: "a", name: "同名")
+  let b = TemplateScope(pin: pin, project: "b", name: "同名")
+  let other = TemplateScope(pin: UUID().uuidString, project: "a", name: "同名")
+  defer {
+    for scope in [a, b, other] {
+      UserDefaults.standard.removeObject(forKey: scope.key(for: ReviewTemplate.key))
+    }
+  }
+  let old = Data(#"{"local":[],"automatic":false,"overrides":{"test":true}}"#.utf8)
+  UserDefaults.standard.set(old, forKey: a.key(for: ReviewTemplate.key))
+  let library = Library(scope: a)
+  precondition(library.preferredReview == nil && !library.project.automatic)
+  precondition(library.project.overrides == ["test": true])
+  let presets = ReviewTemplate.presets
+  precondition(
+    Set(presets.map(\.id)) == ["preset.feature-discovery", "preset.architecture-review"])
+  for preset in presets {
+    for stage in [preset.review, preset.design, preset.goal] {
+      precondition(!stage.isEmpty && stage.utf8.count <= 4096)
+    }
+    precondition(preset.goal.contains("Git 提交") && preset.goal.contains("部署"))
+    library.update { $0.preferredID = preset.id }
+    precondition(Library(scope: a).preferredReview == preset)
+    precondition(
+      Library(scope: b).preferredReview == nil && Library(scope: other).preferredReview == nil)
+  }
+
+  var copy = presets[0].editableCopy
+  precondition(copy.id != presets[0].id && copy.design == presets[0].design)
+  library.save(copy)
+  library.update { $0.preferredID = copy.id }
+  let snapshot = library.preferredReview
+  copy.review = "自定义范围"
+  library.save(copy)
+  precondition(library.preferredReview == copy && snapshot?.review == presets[0].review)
+  library.replace([])
+  precondition(library.preferredReview == nil && library.project.preferredID == nil)
+  library.update { $0.preferredID = "removed" }
+  precondition(library.preferredReview == nil)
+}
+
+try testReviewDefaults()
+print("多阶段预设、项目默认、旧设置、主机隔离和副本检查通过")

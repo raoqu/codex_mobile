@@ -1,14 +1,8 @@
 import SwiftUI
 
 extension ReviewTemplate: EditableTemplate {
-  static let key = "plan.reviewTemplates.v1"
-  static let defaults = [ReviewTemplate]()
   static let title = "多阶段模板"
   static var blank: Self { .init() }
-  var summary: String {
-    [review.isEmpty ? nil : "体检", design.isEmpty ? nil : "设计", goal.isEmpty ? nil : "执行"]
-      .compactMap { $0 }.joined(separator: " · ")
-  }
   mutating func trim() {
     name = name.trimmingCharacters(in: .whitespacesAndNewlines)
   }
@@ -47,11 +41,20 @@ struct ReviewTemplateDetail: View {
   let template: ReviewTemplate
   var body: some View {
     DisclosureGroup("模板 · " + template.name) {
-      if !template.review.isEmpty { field("只读体检", template.review) }
-      if !template.design.isEmpty { field("设计与讨论", template.design) }
-      if !template.goal.isEmpty { field("Goal 执行", template.goal) }
+      ReviewStages(template: template)
     }
   }
+}
+
+private struct ReviewStages: View {
+  let template: ReviewTemplate
+
+  var body: some View {
+    if !template.review.isEmpty { field("只读体检", template.review) }
+    if !template.design.isEmpty { field("设计与讨论", template.design) }
+    if !template.goal.isEmpty { field("执行 /goal", template.goal) }
+  }
+
   private func field(_ title: String, _ prompt: String) -> some View {
     VStack(alignment: .leading, spacing: 4) {
       Text(title).font(.caption).foregroundStyle(.secondary)
@@ -62,44 +65,131 @@ struct ReviewTemplateDetail: View {
 
 struct ReviewTemplates: View {
   let scope: TemplateScope?
+  @EnvironmentObject private var client: Client
+  @State private var choosing = false
+  @State private var projectID: String?
+  @State private var copy: ReviewTemplate?
+
+  private var target: TemplateScope? {
+    if let scope { return scope }
+    guard let pin = client.pair?.pin,
+      let project = client.data.projects.first(where: { $0.id == projectID && $0.readOnly != true })
+    else { return nil }
+    return TemplateScope(pin: pin, project: project.id, name: project.name)
+  }
 
   var body: some View {
-    TemplateManager(library: TemplateLibrary<ReviewTemplate>(scope: scope)) {
+    let library = TemplateLibrary<ReviewTemplate>(scope: scope)
+    TemplateManager(library: library) {
       Section {
-        Text("已创建的计划和定期体检保留原有提示词。").font(.footnote).foregroundStyle(.secondary)
+        if scope == nil {
+          Button {
+            choosing = true
+          } label: {
+            LabeledContent("应用到项目", value: target?.name ?? "选择项目")
+          }
+          .accessibilityIdentifier("reviewProject")
+          .disabled(!client.online || client.data.reviews == nil)
+        }
+        if let target {
+          ReviewDefault(scope: target).id(target.project)
+          if scope == nil {
+            NavigationLink("管理项目模板") { ReviewTemplates(scope: target) }
+          }
+        }
+      } footer: {
+        if client.data.reviews == nil {
+          Text(client.online ? "使用多阶段配置需要 1.60 或更高版本的主机。" : "连接主机后可选择项目。")
+        } else {
+          Text("选好项目和默认模板后，去「项目计划」开始体检。已有计划和定期体检保持原样。")
+        }
       }
-    }.navigationTitle("多阶段模板").navigationBarTitleDisplayMode(.inline)
+      if scope == nil {
+        Section {
+          ForEach(ReviewTemplate.presets) { preset in
+            DisclosureGroup(preset.name) {
+              ReviewStages(template: preset)
+              Button("另存为模板", systemImage: "doc.on.doc") { copy = preset.editableCopy }
+            }.accessibilityIdentifier(preset.id)
+          }
+        } header: {
+          Text("常用预设")
+        } footer: {
+          Text("先只读分析，由你逐项采纳、讨论并通过设计。确认执行 /goal 后，每项独立验证、Git 提交和部署，核验通过再继续。")
+        }
+      }
+    }
+    .navigationTitle(scope == nil ? "多阶段配置" : "多阶段模板")
+    .navigationBarTitleDisplayMode(.inline)
+    .sheet(item: $copy) { TemplateEditor(item: $0, library: library) }
+    .navigationDestination(isPresented: $choosing) {
+      if let pin = client.pair?.pin {
+        let order = GroupOrder(
+          groups: client.data.groups, projects: client.data.projects,
+          preferred: UserDefaults.standard.stringArray(forKey: "groupOrder." + pin) ?? [])
+        ShareProjectList(
+          order: order, count: client.data.projects.filter { $0.readOnly != true }.count,
+          selected: projectID, online: client.online, syncIssue: client.data.syncIssue,
+          choose: {
+            projectID = $0.id
+            choosing = false
+          }
+        ) { EmptyView() }
+        .navigationTitle("应用到项目").navigationBarTitleDisplayMode(.inline)
+      }
+    }
+  }
+}
+
+private struct ReviewDefault: View {
+  private var library: TemplateLibrary<ReviewTemplate>
+
+  init(scope: TemplateScope) {
+    library = .init(scope: scope)
+  }
+
+  var body: some View {
+    ReviewMenu(title: "项目默认", library: library, selection: library.preferredReview) { template in
+      library.update { $0.preferredID = template?.id }
+    }.accessibilityIdentifier("defaultReviewTemplate")
+  }
+}
+
+private struct ReviewMenu: View {
+  let title: String
+  let library: TemplateLibrary<ReviewTemplate>
+  let selection: ReviewTemplate?
+  let select: (ReviewTemplate?) -> Void
+
+  var body: some View {
+    Menu {
+      let items = library.choices
+      Button("标准流程") { select(nil) }
+      choices("常用预设", ReviewTemplate.presets)
+      choices("项目专属", items.local)
+      choices("全局模板", items.global)
+    } label: {
+      LabeledContent(title, value: selection?.name ?? "标准流程")
+    }
+  }
+
+  @ViewBuilder private func choices(_ title: String, _ items: [ReviewTemplate]) -> some View {
+    if !items.isEmpty {
+      Section(title) {
+        ForEach(items) { item in Button(item.name) { select(item) } }
+      }
+    }
   }
 }
 
 struct ReviewTemplatePicker: View {
   let scope: TemplateScope
   @Binding var template: ReviewTemplate?
-  private var library: TemplateLibrary<ReviewTemplate>
-
-  init(scope: TemplateScope, template: Binding<ReviewTemplate?>) {
-    self.scope = scope
-    _template = template
-    library = .init(scope: scope)
-  }
 
   var body: some View {
     Section {
-      Menu {
-        let items = library.choices
-        Button("标准流程") { template = nil }
-        if !items.local.isEmpty {
-          Section("项目专属") {
-            ForEach(items.local) { item in Button(item.name) { template = item } }
-          }
-        }
-        if !items.global.isEmpty {
-          Section("全局模板") {
-            ForEach(items.global) { item in Button(item.name) { template = item } }
-          }
-        }
-      } label: {
-        LabeledContent("多阶段模板", value: template?.name ?? "标准流程")
+      ReviewMenu(title: "多阶段模板", library: .init(scope: scope), selection: template) {
+        template = $0
       }.accessibilityIdentifier("chooseReviewTemplate")
       if let template { ReviewTemplateDetail(template: template) }
       NavigationLink("管理多阶段模板") { ReviewTemplates(scope: scope) }

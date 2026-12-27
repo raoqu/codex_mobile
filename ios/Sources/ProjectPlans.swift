@@ -55,7 +55,7 @@ struct ProjectPlans: View {
           if client.data.plans == nil {
             Text("项目计划需要 1.56 或更高版本的主机。")
           } else {
-            Text("只读分析项目，生成可评审的功能提案。")
+            Text("只读分析项目，生成可评审的提案。")
           }
         }
         if !items.isEmpty {
@@ -106,6 +106,12 @@ struct PlanStart: View {
   @State private var key = UUID().uuidString
   @State private var busy = false
   @State private var error: String?
+  private var templateScope: TemplateScope? {
+    guard client.data.reviews != nil, let pin = client.pair?.pin,
+      let target = client.data.projects.first(where: { $0.id == project })
+    else { return nil }
+    return TemplateScope(pin: pin, project: project, name: target.name)
+  }
   private var baseline: String? {
     var scope = focus.trimmingCharacters(in: .whitespacesAndNewlines)
     if let template, !template.review.isEmpty { scope += "\0" + template.review }
@@ -137,11 +143,8 @@ struct PlanStart: View {
         }
         Stepper("最多 \(limit) 条提案", value: $limit, in: 1...10)
       }
-      if client.data.reviews != nil, let pin = client.pair?.pin,
-        let target = client.data.projects.first(where: { $0.id == project })
-      {
-        ReviewTemplatePicker(
-          scope: TemplateScope(pin: pin, project: project, name: target.name), template: $template)
+      if let templateScope {
+        ReviewTemplatePicker(scope: templateScope, template: $template)
       }
       if scheduling {
         recurrence
@@ -174,14 +177,16 @@ struct PlanStart: View {
         PlanHelp(scheduling: scheduling, supportsTemplates: client.data.reviews != nil)
       }
       .onAppear {
-        guard scheduling, !loaded else { return }
+        guard !loaded else { return }
         loaded = true
-        if let item = client.data.reviews?.first(where: { $0.project == project }) {
+        if scheduling, let item = client.data.reviews?.first(where: { $0.project == project }) {
           previous = item
           days = item.days
           focus = item.focus
           limit = item.limit
           template = item.template
+        } else if let templateScope {
+          template = TemplateLibrary<ReviewTemplate>(scope: templateScope).preferredReview
         }
       }
       .onChange(of: template) {

@@ -25,6 +25,7 @@ struct TemplateScope {
 // membership, and removing a global template cannot leave a stale prompt behind.
 struct ProjectTemplates<Item: LibraryTemplate>: Codable {
   var local: [Item] = []
+  var preferredID: String?
   var automatic = true
   var overrides: [String: Bool] = [:]
 
@@ -33,6 +34,7 @@ struct ProjectTemplates<Item: LibraryTemplate>: Codable {
   }
 
   mutating func set(_ item: Item, included: Bool, optional: Set<String>) {
+    if !included && preferredID == item.id { preferredID = nil }
     let inherited = automatic && !optional.contains(item.id)
     overrides[item.id] = included == inherited ? nil : included
   }
@@ -101,7 +103,14 @@ struct TemplateLibrary<Item: LibraryTemplate>: DynamicProperty {
 
   func replace(_ items: [Item], optionalIDs: Set<String>? = nil) {
     if scope != nil {
-      update { $0.local = items }
+      update { selection in
+        if let id = selection.preferredID, selection.local.contains(where: { $0.id == id }),
+          !items.contains(where: { $0.id == id })
+        {
+          selection.preferredID = nil
+        }
+        selection.local = items
+      }
     } else {
       let excluded = (optionalIDs ?? optional).intersection(items.map(\.id))
       if let bytes = try? JSONEncoder().encode(items),

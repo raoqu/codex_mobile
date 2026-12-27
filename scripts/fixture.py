@@ -107,7 +107,16 @@ for line in sys.stdin:
         modes = {"workspace-write": "workspaceWrite", "danger-full-access": "dangerFullAccess", "read-only": "readOnly"}
         emit(id=m["id"], result=dict(thread=dict(id=thread, projectId=project), approvalPolicy=params["approvalPolicy"], sandbox=dict(type=modes[params["sandbox"]])))
     elif m["method"]=="thread/goal/set":
-        assert params["status"]=="active" and "样例分组" in params["objective"]
+        assert params["status"] == "active"
+        objective = params["objective"]
+        if "样例解耦" in objective or "样例提醒" in objective:
+            assert "Git 提交" in objective and "部署" in objective
+            if "样例解耦" in objective:
+                assert "架构问题" in objective and "样例分层" not in objective
+            else:
+                assert "实现新功能" in objective and "样例搜索" not in objective
+        else:
+            assert "样例分组" in objective
         goal=dict(threadId=thread, objective=params["objective"],status="active",tokensUsed=12,timeUsedSeconds=2)
         emit(id=m["id"],result=dict(goal=goal))
         event("turn/started", turn=dict(id="round"))
@@ -131,8 +140,22 @@ for line in sys.stdin:
         event("turn/started", turn=dict(id="round"))
         if ephemeral and "proposals" in params.get("outputSchema",{}).get("properties",{}):
             assert "sandboxPolicy" not in params
-            finish(json.dumps({"proposals":[dict(title=t,category="功能",problem="清单过长", evidence="Example.swift",value="节省时间",effort="小", dependencies="无",criteria="列表可见") for t in ["样例分组","样例排序"]]}))
+            prompt = params["input"][0]["text"]
+            category, titles = "功能", ["样例分组", "样例排序"]
+            if "架构合理性" in prompt:
+                category, titles = "技术债", ["样例解耦", "样例分层"]
+            elif "只提新功能" in prompt:
+                titles = ["样例提醒", "样例搜索"]
+            finish(json.dumps({"proposals": [
+                dict(title=t, category=category, problem="清单过长", evidence="Example.swift",
+                     value="节省时间", effort="小", dependencies="无", criteria="列表可见")
+                for t in titles]}))
         elif ephemeral and "screens" in params.get("outputSchema",{}).get("properties",{}):
+            prompt = params["input"][0]["text"]
+            if "样例解耦" in prompt:
+                assert "接口及数据兼容性" in prompt and "Git 提交" not in prompt
+            elif "样例提醒" in prompt:
+                assert "最小可用范围" in prompt and "Git 提交" not in prompt
             finish(json.dumps(dict(scenario="查找文件",scope="清单",excluded="导出",interaction="选择",edgeCases="空",implementation="本地排序",criteria="排序符合预期",requires=[],screens=[dict(title="预览",body="清单一",action="下一屏"),dict(title="预览二",body="清单二",action="返回")])) )
         elif ephemeral:
             time.sleep(5)
