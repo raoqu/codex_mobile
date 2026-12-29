@@ -14,6 +14,8 @@ struct NewConversation: View {
     let links: [URL]
     let files: [DraftFile]
     let sendImmediately: Bool
+    let loading: FileProgress?
+    let options: (() -> Void)?
     let cancel: () -> Void
   }
 
@@ -23,9 +25,12 @@ struct NewConversation: View {
   let didCreate: (String) -> Void
   @EnvironmentObject private var client: Client
   @FocusState private var focused: Bool
+  @State private var openedOptions = false
   @State private var draft = ""
   @State private var files = [DraftFile]()
-  @State private var importing = false
+  @State private var reading: FileProgress?
+  @State private var transfer: FileProgress?
+  private var importing: Bool { reading != nil || share?.loading != nil }
   @State private var sending = false
   @State private var templates: Bool
   #if !SHARE_EXTENSION
@@ -69,7 +74,8 @@ struct NewConversation: View {
 
   var body: some View {
     if sendOnOpen {
-      ProgressView("正在发送…")
+      FileProgress.Bar(step: transfer ?? FileProgress("正在发送"))
+        .frame(maxWidth: 360).padding()
         .navigationBarBackButtonHidden()
         .interactiveDismissDisabled()
         .onAppear { send() }
@@ -136,7 +142,8 @@ struct NewConversation: View {
               .font(.footnote).foregroundStyle(Color.errorText)
           }
           MessageComposer(
-            draft: $draft, files: $files, importing: $importing, requestID: $requestID,
+            draft: $draft, files: $files, reading: $reading, transfer: share?.loading ?? transfer,
+            requestID: $requestID,
             focused: $focused, sending: sending, canSend: canSend, newChat: true,
             sharing: share != nil, linkDraft: share?.links.isEmpty == false
           ) { _ in send() }
@@ -158,6 +165,15 @@ struct NewConversation: View {
         }
       #endif
       if let share {
+        if let options = share.options {
+          ToolbarItem(placement: .topBarLeading) {
+            Button("分享选项", systemImage: "ellipsis.circle") {
+              focused = false
+              openedOptions = true
+              options()
+            }.disabled(sending || importing)
+          }
+        }
         ToolbarItem(placement: .topBarTrailing) {
           Button("取消", action: share.cancel).disabled(sending)
         }
@@ -175,7 +191,12 @@ struct NewConversation: View {
     }
     .navigationBarBackButtonHidden(sending)
     .interactiveDismissDisabled(sending)
-    .onAppear { focused = !templates }
+    // Refocusing during a navigation pop can leave the keyboard covering
+    // the attachment strip inside the extension's remote hosting view.
+    .onAppear { focused = !templates && !openedOptions }
+    .onChange(of: share?.loading != nil) { wasLoading, loading in
+      if wasLoading, !loading, let share { files = share.files }
+    }
     #if !SHARE_EXTENSION
       .sheet(item: $staged, onDismiss: { focused = true }) { template in
         if let openPlan {
@@ -215,16 +236,17 @@ struct NewConversation: View {
     sending = true
     if share != nil { client.alert = nil }
     Task {
+      defer { transfer = nil }
       do {
         if let share {
           let id = try await client.sendShare(
-            to: share.destination, prompt: text, id: key, files: files)
+            to: share.destination, prompt: text, id: key, files: files, progress: { transfer = $0 })
           didCreate(id)
           return
         }
         if legacyDraft == nil {
           let result = try await client.create(
-            project: project.id, prompt: text, id: key, files: files)
+            project: project.id, prompt: text, id: key, files: files, progress: { transfer = $0 })
           if result.queued {
             didCreate(result.chat)
             return
@@ -233,7 +255,8 @@ struct NewConversation: View {
         }
         if let legacyDraft {
           try await client.perform(
-            "enqueue", chat: legacyDraft, text: text, id: key, files: files)
+            "enqueue", chat: legacyDraft, text: text, id: key, files: files,
+            progress: { transfer = $0 })
           didCreate(legacyDraft)
         }
       } catch is CancellationError {
@@ -251,7 +274,8 @@ struct NewConversation: View {
 struct MessageComposer: View {
   @Binding var draft: String
   @Binding var files: [DraftFile]
-  @Binding var importing: Bool
+  @Binding var reading: FileProgress?
+  let transfer: FileProgress?
   @Binding var requestID: String
   let focused: FocusState<Bool>.Binding
   let sending: Bool
@@ -266,11 +290,15 @@ struct MessageComposer: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
+      if let step = reading ?? transfer {
+        FileProgress.Bar(step: step).padding(.horizontal, 8).padding(.top, 3)
+      }
       if !files.isEmpty {
-        DraftAttachments(files: $files, sending: sending).disabled(sending || importing)
+        DraftAttachments(files: $files, sending: sending).disabled(
+          sending || reading != nil || transfer != nil)
       }
       HStack(alignment: .bottom, spacing: 6) {
-        AttachmentPicker(files: $files, loading: $importing).disabled(sending)
+        AttachmentPicker(files: $files, reading: $reading).disabled(sending || transfer != nil)
           .onChange(of: files.map(\.id)) { _, _ in requestID = UUID().uuidString }
         Group {
           if linkDraft {

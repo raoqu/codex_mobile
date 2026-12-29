@@ -51,7 +51,9 @@ private struct ShareContent {
   var links = [URL]()
   var files = [DraftFile]()
 
-  static func load(_ providers: [NSItemProvider]) async throws -> Self {
+  static func load(
+    _ providers: [NSItemProvider], reading: @MainActor ([URL], FileProgress) -> Void
+  ) async throws -> Self {
     guard !providers.isEmpty else { throw Failure("没有收到链接或附件，请重新分享。") }
     guard providers.count <= DraftFile.maximumCount else { throw Failure("每次最多分享 8 项内容。") }
     var content = Self()
@@ -84,7 +86,13 @@ private struct ShareContent {
       if !content.links.contains(url) { content.links.append(url) }
     }
     if !attachments.isEmpty {
-      content.files = try await DraftFile.batch(attachments) { try await DraftFile.shared(by: $0) }
+      let links = content.links
+      content.files = try await DraftFile.batch(Array(attachments.enumerated())) {
+        index, provider in
+        let step = FileProgress("正在读取分享", .reading(index, attachments.count), total: 1)
+        await reading(links, step)
+        return try await DraftFile.shared(by: provider, progress: step.units)
+      }
     }
     return content
   }
@@ -110,7 +118,7 @@ private struct ShareContent {
 extension DraftFile {
   // Provider-owned URLs expire when the completion handler returns. Read
   // each representation there and never retain a URL or trust a remote link.
-  static func shared(by provider: NSItemProvider) async throws -> DraftFile {
+  static func shared(by provider: NSItemProvider, progress: Progress) async throws -> DraftFile {
     let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
     let type =
       types.first { $0.conforms(to: .image) || $0.conforms(to: .movie) }
@@ -127,43 +135,51 @@ extension DraftFile {
                 throw error ?? Failure("无法打开分享的文件。")
               }
               return try sharedFile(
-                url, type: UTType(filenameExtension: url.pathExtension) ?? .data)
+                url, type: UTType(filenameExtension: url.pathExtension) ?? .data, progress: progress
+              )
             })
         }
       }
     }
     let suggested = provider.suggestedName
     return try await withCheckedThrowingContinuation { continuation in
-      provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, error in
+      let source = provider.loadFileRepresentation(forTypeIdentifier: type.identifier) {
+        url, error in
         continuation.resume(
           with: Result {
             guard let url, url.isFileURL else { throw error ?? Failure("无法读取分享的附件。") }
             return try sharedFile(url, type: type, suggested: suggested)
           })
       }
+      progress.addChild(source, withPendingUnitCount: 1)
     }
   }
 }
 
 // The preview and draft refer to the same batch. Providers are read once.
-private struct ShareChoice: Hashable {
-  let id: String
-  let sendImmediately: Bool
+private enum ShareChoice: Hashable {
+  case options
+  case draft(String, sendImmediately: Bool)
 }
 
 private struct ShareDraft: View {
   let destination: ShareDestination
   let content: ShareContent
+  let loading: FileProgress?
+  let options: (() -> Void)?
   let sendImmediately: Bool
   let finish: (SharedChat?) -> Void
   @StateObject private var client: Client
 
   init(
     _ destination: ShareDestination, content: ShareContent, sendImmediately: Bool,
+    loading: FileProgress? = nil, options: (() -> Void)? = nil,
     finish: @escaping (SharedChat?) -> Void
   ) {
     self.destination = destination
     self.content = content
+    self.loading = loading
+    self.options = options
     self.sendImmediately = sendImmediately
     self.finish = finish
     _client = StateObject(wrappedValue: Client(sharing: destination.pair))
@@ -174,9 +190,9 @@ private struct ShareDraft: View {
       project: destination.project,
       share: .init(
         destination: destination, links: content.links, files: content.files,
-        sendImmediately: sendImmediately,
+        sendImmediately: sendImmediately, loading: loading, options: options,
         cancel: { finish(nil) })
-    ) { id in finish(SharedChat(pin: destination.pair.pin, chat: id)) }
+    ) { id in finish(SharedChat(pin: destination.pair.pin, chat: id, viaRelay: client.viaRelay)) }
     .environmentObject(client)
   }
 }
@@ -184,20 +200,34 @@ private struct ShareDraft: View {
 private struct ShareEntry: View {
   let providers: [NSItemProvider]
   let finish: (SharedChat?) -> Void
-  @State private var choice: ShareChoice?
+  @State private var path = [ShareChoice]()
+  @State private var loading: FileProgress?
   @State private var destinations = [ShareDestination]()
   @State private var content = ShareContent()
   @State private var error: String?
 
   var body: some View {
-    NavigationStack {
-      preview
-        .navigationDestination(item: $choice) { action in
-          if let target = destinations.first(where: { $0.id == action.id }) {
-            ShareDraft(
-              target, content: content, sendImmediately: action.sendImmediately, finish: finish)
+    NavigationStack(path: $path) {
+      Group {
+        if error == nil, let target = destinations.first, target.template == nil {
+          // The first enabled default follows the current host. A shortcut
+          // must always be chosen explicitly, even when it is the only action.
+          ShareDraft(
+            target, content: content, sendImmediately: false, loading: loading,
+            options: { path = [.options] }, finish: finish)
+        } else {
+          preview
+        }
+      }
+      .navigationDestination(for: ShareChoice.self) { action in
+        switch action {
+        case .options: preview
+        case .draft(let id, let sendImmediately):
+          if let target = destinations.first(where: { $0.id == id }) {
+            ShareDraft(target, content: content, sendImmediately: sendImmediately, finish: finish)
           }
         }
+      }
     }
     .tint(.iris)
     .task {
@@ -207,7 +237,15 @@ private struct ShareEntry: View {
         guard !targets.isEmpty else {
           throw Failure("请先在「二狗子」中连接主机，并在「设置」中确认默认项目。")
         }
-        content = try await ShareContent.load(providers)
+        let batch = try await ShareContent.load(providers) { links, step in
+          guard !Task.isCancelled else { return }
+          content.links = links
+          loading = step
+          destinations = targets
+        }
+        try Task.checkCancellation()
+        content = batch
+        loading = nil
         destinations = targets
       } catch is CancellationError {
       } catch { self.error = error.localizedDescription }
@@ -219,7 +257,7 @@ private struct ShareEntry: View {
       if let error {
         ContentUnavailableView(
           "无法接收分享", systemImage: "square.and.arrow.down", description: Text(error))
-      } else if !destinations.isEmpty {
+      } else if loading == nil, !destinations.isEmpty {
         if content.links.isEmpty, content.files.count == 1, let text = content.files.first?.markdown
         {
           GeometryReader { bounds in
@@ -248,7 +286,7 @@ private struct ShareEntry: View {
           }.scrollBounceBehavior(.basedOnSize)
         }
       } else {
-        ProgressView("正在读取分享内容…")
+        FileProgress.Bar(step: loading ?? FileProgress("正在读取分享内容")).frame(maxWidth: 360).padding()
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -265,8 +303,12 @@ private struct ShareEntry: View {
       Divider()
       ForEach(destinations) { destination in
         ShareRow(destination: destination) { sendImmediately in
-          guard choice == nil else { return }
-          choice = ShareChoice(id: destination.id, sendImmediately: sendImmediately)
+          guard path.isEmpty || path.last == .options else { return }
+          if path.last == .options, destination == destinations.first {
+            path.removeLast()
+          } else {
+            path.append(.draft(destination.id, sendImmediately: sendImmediately))
+          }
         }
         Divider().padding(.leading, 50)
       }

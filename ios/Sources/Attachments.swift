@@ -55,7 +55,9 @@ struct DraftFile: Identifiable {
       thumbnail: try thumbnail(source, limit: 384), originalName: named, isModelImage: true)
   }
 
-  static func document(_ url: URL, named: String? = nil) throws -> DraftFile {
+  static func document(_ url: URL, named: String? = nil, progress: Progress? = nil) throws
+    -> DraftFile
+  {
     let scoped = url.startAccessingSecurityScopedResource()
     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
     var error: NSError?
@@ -70,8 +72,17 @@ struct DraftFile: Identifiable {
         }
         let handle = try FileHandle(forReadingFrom: local)
         defer { try? handle.close() }
-        let data = try handle.read(upToCount: maximumSize + 1) ?? Data()
-        guard data.count <= maximumSize else { throw Failure("单个文件最多 20 MB") }
+        var data = Data()
+        if let size = values.fileSize {
+          data.reserveCapacity(size)
+          progress?.totalUnitCount = Int64(size)
+        }
+        while let chunk = try handle.read(upToCount: 256 * 1024), !chunk.isEmpty {
+          try Task.checkCancellation()
+          data.append(chunk)
+          guard data.count <= maximumSize else { throw Failure("单个文件最多 20 MB") }
+          progress?.completedUnitCount = Int64(data.count)
+        }
         if let size = values.fileSize, data.count != size { throw Failure("文件读取不完整，请重新选择") }
         return try document(data, named: name)
       }
@@ -135,7 +146,9 @@ struct DraftFile: Identifiable {
     return name
   }
 
-  static func sharedFile(_ url: URL, type: UTType, suggested: String? = nil) throws -> DraftFile {
+  static func sharedFile(
+    _ url: URL, type: UTType, suggested: String? = nil, progress: Progress? = nil
+  ) throws -> DraftFile {
     guard url.isFileURL else { throw Failure("请分享本地文件。") }
     let raw = suggested.flatMap { $0.isEmpty ? nil : $0 } ?? url.lastPathComponent
     let name = sharedName(raw, type: type, fallback: url.pathExtension)
@@ -149,7 +162,7 @@ struct DraftFile: Identifiable {
         return try photo(source, limit: 3072, named: name)
       }
     }
-    return try document(url, named: name)
+    return try document(url, named: name, progress: progress)
   }
 
   static func body(_ fields: [String: String], files: [DraftFile], boundary: String) throws -> Data
@@ -184,7 +197,8 @@ private struct ChosenPhoto: Transferable {
 struct AttachmentPicker: View {
   @EnvironmentObject var client: Client
   @Binding var files: [DraftFile]
-  @Binding var loading: Bool
+  @Binding var reading: FileProgress?
+  private var loading: Bool { reading != nil }
   @State private var pickingPhotos = false
   @State private var pickingFiles = false
   @State private var photos: [PhotosPickerItem] = []
@@ -220,8 +234,14 @@ struct AttachmentPicker: View {
     .onChange(of: photos) { _, items in
       guard !items.isEmpty else { return }
       photos = []
-      add(items) { item in
-        guard let photo = try await item.loadTransferable(type: ChosenPhoto.self) else {
+      add(items) { item, progress in
+        let selected: ChosenPhoto? = try await withCheckedThrowingContinuation { continuation in
+          let source = item.loadTransferable(type: ChosenPhoto.self) {
+            continuation.resume(with: $0)
+          }
+          progress.addChild(source, withPendingUnitCount: 1)
+        }
+        guard let photo = selected else {
           throw Failure("无法导入照片，请检查照片是否已下载")
         }
         return photo.file
@@ -233,22 +253,25 @@ struct AttachmentPicker: View {
       switch result {
       case .failure(let error): client.alert = error.localizedDescription
       case .success(let urls):
-        add(urls) { url in try await Task.detached { try DraftFile.document(url) }.value }
+        add(urls) { url, progress in
+          try await Task.detached { try DraftFile.document(url, progress: progress) }.value
+        }
       }
     }
   }
 
-  private func add<T>(_ items: [T], load: @escaping (T) async throws -> DraftFile) {
+  private func add<T>(_ items: [T], load: @escaping (T, Progress) async throws -> DraftFile) {
     guard files.count + items.count <= DraftFile.maximumCount else {
       client.alert = "每条消息最多添加 8 个附件"
       return
     }
-    loading = true
     Task {
-      defer { loading = false }
+      defer { reading = nil }
       do {
-        for item in items {
-          let file = try await load(item)
+        for (index, item) in items.enumerated() {
+          let step = FileProgress("正在读取附件", .reading(index, items.count), total: 1)
+          reading = step
+          let file = try await load(item, step.units)
           guard files.reduce(file.data.count, { $0 + $1.data.count }) <= DraftFile.maximumTotal
           else {
             throw Failure("已选附件合计超过 32 MB，请减少附件")

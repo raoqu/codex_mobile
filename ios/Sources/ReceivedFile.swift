@@ -162,6 +162,7 @@ struct FileViewer: View {
   @State private var received: ReceivedFile?
   @State private var failure: String?
   @State private var attempt = 0
+  @State private var progress = FileProgress("正在读取文件")
   @State private var showPermissionHint = false
   @State private var exporting = false
   @State private var saving = false
@@ -220,8 +221,10 @@ struct FileViewer: View {
           }
         } else {
           VStack(spacing: 12) {
-            ProgressView("正在从 Mac 接收文件…")
-            if showPermissionHint {
+            FileProgress.Bar(step: progress).frame(maxWidth: 360)
+            if showPermissionHint, progress.kind == .download,
+              (progress.task?.countOfBytesReceived ?? 0) == 0
+            {
               Text("如果 Mac 弹出文件夹访问请求，请在 Mac 上允许 host 读取该文件夹。")
                 .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
@@ -254,7 +257,9 @@ struct FileViewer: View {
       guard received == nil else { return }
       failure = nil
       do {
-        received = try await client.receive(file, preview: false, reload: attempt > 0)
+        received = try await client.receive(file, preview: false, reload: attempt > 0) {
+          progress = $0
+        }
       } catch {
         if !Task.isCancelled { failure = error.localizedDescription }
       }

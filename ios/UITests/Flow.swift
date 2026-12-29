@@ -915,7 +915,7 @@ final class Flow: XCTestCase {
     app.launch()
     XCTAssertTrue(share.wait(for: \.isHittable, toEqual: true, timeout: 12))
     share.tap()
-    selectShareExtension(app)
+    _ = openShareEntry(app)
     XCTAssertTrue(remote.wait(for: \.isHittable, toEqual: true, timeout: 60))
     XCTAssertLessThan(remote.frame.midY, local.frame.midY)
     XCTAssertNil(remote.value)
@@ -1073,13 +1073,12 @@ final class Flow: XCTestCase {
     XCTAssertTrue(project.wait(for: \.isHittable, toEqual: true, timeout: 5))
     app.buttons["项目"].tap()
     XCTAssertTrue(share.wait(for: \.isHittable, toEqual: true, timeout: 5))
-    // Even with just one default, a link must still stop at the menu.
+    // The only remaining default opens directly, never the disabled host.
     app.buttons["文字链接"].firstMatch.tap()
-    let remaining = openShareEntry(app)
-    XCTAssertEqual(choices.count, 1)
-    XCTAssertEqual(remaining.value as? String, "Notebook")
-    XCTAssertFalse(editor.exists)
-    app.buttons["关闭"].firstMatch.tap()
+    openShareDraft(app)
+    XCTAssertTrue(app.staticTexts["Notebook · 独立主机"].firstMatch.exists)
+    XCTAssertEqual(editor.value as? String, "https://example.invalid/from-text ")
+    app.buttons["取消"].firstMatch.tap()
     app.terminate()
     app.launch()
     XCTAssertTrue(share.waitForExistence(timeout: 10))
@@ -2294,12 +2293,22 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
-  private func openShareEntry(_ app: XCUIApplication) -> XCUIElement {
+  private func openShareDraft(_ app: XCUIApplication) {
     selectShareExtension(app)
-    // The simulator may spend tens of seconds launching the separate extension process.
-    let create = app.buttons["创建会话"].firstMatch
-    XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 60))
+    let editor = app.descendants(matching: .any)["share-composer"].firstMatch
+    XCTAssertTrue(editor.waitForExistence(timeout: 60))
+    XCTAssertFalse(app.buttons["创建会话"].exists)
     checkShareTitle(app)
+  }
+
+  @MainActor
+  private func openShareEntry(_ app: XCUIApplication) -> XCUIElement {
+    openShareDraft(app)
+    let options = app.buttons["分享选项"].firstMatch
+    XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 8))
+    options.tap()
+    let create = app.buttons["创建会话"].firstMatch
+    XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 8))
     return create
   }
 
@@ -2322,12 +2331,7 @@ final class Flow: XCTestCase {
     let editor = app.descendants(matching: .any)["share-composer"].firstMatch
     func openLink(_ button: XCUIElement) {
       button.tap()
-      let create = openShareEntry(app)
-      XCTAssertFalse(editor.exists)
-      XCTAssertEqual(create.value as? String, "Studio")
-      create.tap()
-      XCTAssertTrue(editor.waitForExistence(timeout: 8))
-      checkShareTitle(app)
+      openShareDraft(app)
       XCTAssertTrue(app.staticTexts["Desktop example"].firstMatch.exists)
     }
     openLink(share)
@@ -2448,19 +2452,7 @@ final class Flow: XCTestCase {
       let share = app.buttons["分享或用其他应用打开"].firstMatch
       XCTAssertTrue(share.wait(for: \.isHittable, toEqual: true, timeout: 6))
       share.tap()
-      let create = openShareEntry(app)
-      XCTAssertFalse(editor.exists)
-      XCTAssertEqual(create.value as? String, "Studio")
-      if label == "下载高清成品" {
-        XCTAssertTrue(app.descendants(matching: .any)["share-single"].firstMatch.exists)
-        capture("share-single")
-      } else {
-        XCTAssertTrue(app.descendants(matching: .any)["share-documents"].firstMatch.exists)
-        capture(label == "视频" ? "share-video-preview" : "share-file-preview")
-      }
-      create.tap()
-      XCTAssertTrue(editor.waitForExistence(timeout: 12))
-      checkShareTitle(app)
+      openShareDraft(app)
       XCTAssertTrue(app.staticTexts["Desktop example"].firstMatch.exists)
       XCTAssertTrue(app.buttons["remove-attachment"].firstMatch.waitForExistence(timeout: 6))
       XCTAssertTrue(app.buttons["添加附件"].firstMatch.exists)

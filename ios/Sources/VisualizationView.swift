@@ -9,6 +9,7 @@ struct VisualizationView: View {
   @State private var expanded = false
   @State private var wide: Bool?
   @State private var attempt = 0
+  @State private var progress = FileProgress("正在加载图表")
 
   private var title: String {
     if let title = spec.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
@@ -62,7 +63,7 @@ struct VisualizationView: View {
             .font(.subheadline).frame(maxWidth: .infinity, minHeight: 44)
         }
       } else {
-        ProgressView("正在加载图表…").frame(maxWidth: .infinity, minHeight: 96)
+        FileProgress.Bar(step: progress).padding(.horizontal, 12).frame(minHeight: 96)
       }
     }
     .background(Color.paper).clipShape(.rect(cornerRadius: 14))
@@ -75,7 +76,7 @@ struct VisualizationView: View {
       guard page.webView == nil else { return }
       page.failure = nil
       do {
-        let html = try await client.visualization(file)
+        let html = try await client.visualization(file) { progress = $0 }
         try Task.checkCancellation()
         try page.load(html)
       } catch {

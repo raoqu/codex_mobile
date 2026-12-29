@@ -75,3 +75,25 @@ func checkViewedFiles() async throws {
 
 try await checkViewedFiles()
 print("文件 LRU、缩略图顺序、重启、主机隔离、淘汰与损坏恢复检查通过")
+
+// File providers can report fractional progress before a whole item arrives.
+func checkFileProgress() {
+  let first = FileProgress("读取", .reading(0, 2), total: 1)
+  precondition(first.fraction(0, 1) == nil)
+  let source = Progress.discreteProgress(totalUnitCount: 4)
+  first.units.addChild(source, withPendingUnitCount: 1)
+  source.completedUnitCount = 2
+  precondition(first.fraction(0, 1) == 0.25)
+  let second = FileProgress("读取", .reading(1, 2), total: 100)
+  precondition(second.fraction(0, 100) == 0.5)
+  second.units.completedUnitCount = 100
+  precondition(second.fraction(100, 100) == 1)
+  for kind in [FileProgress.Kind.upload, .download] {
+    let step = FileProgress("传输", kind)
+    precondition(step.fraction(120, -1) == nil && step.fraction(0, 0) == nil)
+    precondition(step.fraction(0, 400) == 0 && step.fraction(100, 400) == 0.25)
+    precondition(step.fraction(410, 400) == 1)
+  }
+}
+checkFileProgress()
+print("文件读取和传输进度检查通过")

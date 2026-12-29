@@ -98,6 +98,7 @@ private struct Workspaces: View {
         let target = client.hosts.first(where: { $0.pin == receipt.pin })
       else { return }
       if target.pin != client.pair?.pin { try client.activate(target) }
+      client.select(receipt.chat, preferRelay: receipt.viaRelay == true)
       selection.sharedChat = receipt
     } catch {
       client.alert = "无法打开已分享的会话。\(error.localizedDescription)"
@@ -113,8 +114,10 @@ private struct Workspace: View {
   private let favoritesKey: String
   @State private var preferredGroups: [String]
   private let orderKey: String
+  private let hostPin: String
 
   init(host: Pair, selection: Binding<WorkspaceSelection>) {
+    hostPin = host.pin
     _selection = selection
     _selectedGroup = AppStorage(host.groupFilterKey)
     favoritesKey = host.favoritesKey
@@ -132,7 +135,7 @@ private struct Workspace: View {
     // Only a successful catalog sync can confirm that a group was removed.
     let syncedGroups = client.online && client.data.syncIssue == nil ? order.all : nil
     WorkspaceTabs(
-      selection: $selection, selectedGroup: $selectedGroup, favorites: favorites,
+      hostPin: hostPin, selection: $selection, selectedGroup: $selectedGroup, favorites: favorites,
       toggleFavorite: toggleFavorite, order: order
     ) { names in
       preferredGroups = names
@@ -154,6 +157,7 @@ private struct Workspace: View {
 private struct WorkspaceTabs: View {
   @EnvironmentObject var client: Client
   @Environment(\.scenePhase) private var phase
+  let hostPin: String
   @State private var path = [Destination]()
   @Binding var selection: WorkspaceSelection
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -244,20 +248,25 @@ private struct WorkspaceTabs: View {
           } else if client.data.selected == id && !client.loadingHistory {
             ContentUnavailableView(
               "会话已移出列表", systemImage: "archivebox", description: Text("会话可能已在桌面端归档。"))
+          } else if !client.online, let issue = client.issue {
+            ContentUnavailableView(
+              "正在重新连接 Mac", systemImage: "wifi.exclamationmark", description: Text(issue))
           } else {
             ProgressView("正在载入会话")
           }
         }
       }
-      // Switching hosts replaces the navigation stack. Wait for the new
-      // catalog before consuming the receipt so the outgoing stack can't take it.
-      .onChange(of: client.online ? selection.sharedChat : nil, initial: true) { _, receipt in
-        guard let receipt, receipt.pin == client.pair?.pin else { return }
+      // Only the receiving host's stack can consume this receipt. Subscribe
+      // to the new chat immediately, even before the first catalog arrives.
+      .onChange(of: selection.sharedChat, initial: true) { _, receipt in
+        guard let receipt, receipt.pin == hostPin, receipt.pin == client.pair?.pin else { return }
         selection.sharedChat = nil
         settings = false
         grouping = nil
         searching = false
-        path.append(.chat(receipt.chat))
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { path.append(.chat(receipt.chat)) }
       }
       .onChange(of: path) { _, ids in
         switch ids.last {
@@ -272,8 +281,12 @@ private struct WorkspaceTabs: View {
         client.select(ids.last?.selected ?? "", queue: ids.last == .queue)
       }
       .onChange(of: client.data.chats.map(\.id)) { previous, current in
-        if case .chat(let id) = path.last, previous.contains(id), !current.contains(id) {
+        guard case .chat(let id) = path.last else { return }
+        if previous.contains(id), !current.contains(id) {
           path.removeLast()
+        } else if !previous.contains(id), let chat = client.data.chats.first(where: { $0.id == id })
+        {
+          client.openedProject(chat.project)
         }
       }
       .sheet(isPresented: $settings) { Pairing() }

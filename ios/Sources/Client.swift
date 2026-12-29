@@ -108,7 +108,19 @@ struct Failure: LocalizedError {
 }
 final class Pinned: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
   let expected: String
-  init(_ pin: String) { expected = pin }
+  let progress: FileProgress?
+  init(_ pin: String, progress: FileProgress? = nil) {
+    expected = pin
+    self.progress = progress
+  }
+
+  // Async downloads own their completion handler. Track their task directly
+  // and keep the same certificate and redirect checks on the task delegate.
+  func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+    guard let progress else { return }
+    Task { @MainActor in progress.task = task }
+  }
+
   func urlSession(
     _ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
@@ -166,6 +178,7 @@ final class Client: ObservableObject {
   private var limit = 20
   private var managingQueue = false
   private var foreground = true
+  private var preferSharedRelay = false
   private var discovering = Set<String>()
   private var resolvingShares = Set<String>()
   @Published private(set) var shareProjectID: String?
@@ -182,17 +195,20 @@ final class Client: ObservableObject {
   }
 
   func sendShare(
-    to target: ShareDestination, prompt: String, id: String, files: [DraftFile]
+    to target: ShareDestination, prompt: String, id: String, files: [DraftFile],
+    progress: @escaping (FileProgress) -> Void
   ) async throws -> String {
     guard sharing, pair == target.pair, try ShareDestination.readAll().contains(target) else {
       throw Failure("分享设置已更改，请重新分享。")
     }
+    progress(FileProgress("正在连接 Mac"))
     return try await withShareConnection {
       guard let project = data.projects.first(where: { $0.id == target.project.id }),
         project.readOnly != true, try ShareDestination.readAll().contains(target)
       else { throw Failure("分享设置已更改或项目不可用，请在「设置」中确认分享目标后重新分享。") }
       if project.desktop == true, let issue = data.syncIssue { throw Failure(issue) }
-      let result = try await create(project: project.id, prompt: prompt, id: id, files: files)
+      let result = try await create(
+        project: project.id, prompt: prompt, id: id, files: files, progress: progress)
       guard result.queued else { throw Failure("主机未确认任务，请在应用中检查会话。") }
       return result.chat
     }
@@ -477,6 +493,7 @@ final class Client: ObservableObject {
     session = nil
     loadingHistory = false
     data = Snapshot()
+    preferSharedRelay = false
     managingQueue = false
     replaying = false
     history = HistoryCache()
@@ -508,9 +525,10 @@ final class Client: ObservableObject {
       online = false
     }
   }
-  func select(_ chat: String, queue: Bool = false) {
+  func select(_ chat: String, queue: Bool = false, preferRelay: Bool = false) {
     if data.selected == chat && managingQueue == queue { return }
     managingQueue = queue
+    preferSharedRelay = preferRelay
     limit = history.select(chat, in: &data)
     replaying = !data.jobs.isEmpty
     loadingHistory = queue || (!chat.isEmpty && !replaying)
@@ -564,7 +582,9 @@ final class Client: ObservableObject {
     stream = Task {
       var finish = onRefresh
       defer { finish?() }
-      var next = online ? endpoint : nil
+      // The extension just established a working route. On a cellular
+      // handoff, avoid another LAN timeout before opening the same chat.
+      var next = online ? endpoint : (preferSharedRelay ? pair?.relay : nil)
       var triedAlternate = false
       var allowResume = !sharing
       while !Task.isCancelled, let pair, session === self.session {
@@ -626,6 +646,7 @@ final class Client: ObservableObject {
                 sessions = SessionLists(chats: snapshot.chats, history: completionHistory)
               }
             }
+            preferSharedRelay = false
             first = false
             history.update(snapshot, limit: limit, indexChanged: indexChanged)
             if !sharing && indexChanged && snapshot.syncIssue == nil {
@@ -657,6 +678,7 @@ final class Client: ObservableObject {
             allowResume = false
             continue
           }
+          preferSharedRelay = false
           online = false
           endpoint = nil
           if base == tunnel?.route {
@@ -681,16 +703,20 @@ final class Client: ObservableObject {
   @discardableResult
   func perform(
     _ op: String, project: String = "", chat: String = "", job: String = "", text: String = "",
-    id: String = "", queued: String = "", files: [DraftFile] = []
+    id: String = "", queued: String = "", files: [DraftFile] = [],
+    progress: ((FileProgress) -> Void)? = nil
   ) async throws -> String {
     let reply = try await post(
       [
         "op": op, "project": project, "chat": chat, "job": job, "text": text,
         "id": id.isEmpty ? UUID().uuidString : id, "queued": queued,
-      ], files: files)
+      ], files: files, progress: progress)
     return reply["id"] ?? ""
   }
-  func create(project: String, prompt: String, id: String, files: [DraftFile] = []) async throws
+  func create(
+    project: String, prompt: String, id: String, files: [DraftFile] = [],
+    progress: ((FileProgress) -> Void)? = nil
+  ) async throws
     -> (chat: String, queued: Bool)
   {
     // Older hosts require a title and ignore prompt. Keep it within 256 bytes.
@@ -699,7 +725,7 @@ final class Client: ObservableObject {
     let reply = try await post(
       [
         "op": "new", "project": project, "text": title, "prompt": prompt, "id": id,
-      ], files: files)
+      ], files: files, progress: progress)
     guard let chat = reply["id"], !chat.isEmpty else { throw Failure("未收到会话编号") }
     if let job = reply["job"], job != id { throw Failure("主机返回的任务编号不匹配") }
     return (chat, reply["job"] != nil)
@@ -762,7 +788,9 @@ final class Client: ObservableObject {
     }
   }
 
-  func retry(_ job: Job, fork: Bool) async throws -> String? {
+  func retry(_ job: Job, fork: Bool, progress: @escaping (FileProgress) -> Void) async throws
+    -> String?
+  {
     guard let key = job.retryID, let origin = session, data.selected == job.chat,
       !replaying, data.jobs.transcriptTurns.contains(job), !fork || job.retry == "fork"
     else { throw CancellationError() }
@@ -781,7 +809,7 @@ final class Client: ObservableObject {
         guard let file = ChatFile(job: job, attachment: attachment, index: index) else {
           throw Failure("无法找回原附件「\(attachment.name)」，消息未重发。")
         }
-        let original = try await download(file, preview: false)
+        let original = try await download(file, preview: false, progress: progress)
         return try await Task.detached {
           let data = try Data(contentsOf: original.url)
           guard data.count == attachment.size, data.count <= DraftFile.maximumSize else {
@@ -795,7 +823,8 @@ final class Client: ObservableObject {
     guard origin === session, data.selected == job.chat, online, !replaying,
       data.jobs.transcriptTurns.contains(job), !data.order.contains(key)
     else { throw CancellationError() }
-    try await perform("enqueue", chat: job.chat, text: job.prompt, id: key, files: files)
+    try await perform(
+      "enqueue", chat: job.chat, text: job.prompt, id: key, files: files, progress: progress)
     return nil
   }
 
@@ -852,7 +881,8 @@ final class Client: ObservableObject {
   }
 
   private func post(
-    _ fields: [String: String], files: [DraftFile], answers: [String: String]? = nil,
+    _ fields: [String: String], files: [DraftFile], progress: ((FileProgress) -> Void)? = nil,
+    answers: [String: String]? = nil,
     autoArchive: [String: Any]? = nil, position: Int? = nil, plan: [String: Any]? = nil
   ) async throws -> [String: String] {
     // Never retry a POST on a second path. The first may already have arrived.
@@ -876,13 +906,18 @@ final class Client: ObservableObject {
       r.httpBody = try JSONSerialization.data(withJSONObject: payload)
       (bytes, resp) = try await session.data(for: r)
     } else {
+      progress?(FileProgress("正在准备附件"))
       let boundary = "Mobile-" + UUID().uuidString
       r.setValue("multipart/form-data; boundary=" + boundary, forHTTPHeaderField: "Content-Type")
       let body = try await Task.detached {
         try DraftFile.body(fields, files: files, boundary: boundary)
       }.value
       guard session === self.session else { throw CancellationError() }
-      (bytes, resp) = try await session.upload(for: r, from: body)
+      try Task.checkCancellation()
+      let step = FileProgress("正在上传", .upload, total: body.count)
+      progress?(step)
+      (bytes, resp) = try await session.upload(
+        for: r, from: body, delegate: Pinned(pair.pin, progress: step))
     }
     guard session === self.session else { throw CancellationError() }
     if !files.isEmpty, (resp as? HTTPURLResponse)?.statusCode == 404 {
@@ -893,7 +928,10 @@ final class Client: ObservableObject {
     }
     return try JSONDecoder().decode([String: String].self, from: bytes)
   }
-  func receive(_ file: ChatFile, preview: Bool, reload: Bool = false) async throws -> ReceivedFile {
+  func receive(
+    _ file: ChatFile, preview: Bool, reload: Bool = false,
+    progress: @escaping (FileProgress) -> Void
+  ) async throws -> ReceivedFile {
     guard let pair, let origin = session, !sharing else { throw Failure("请先连接主机") }
     let key = ViewedFileCache.Key(
       host: pair.fileCacheID, chat: file.chat, job: file.job, ref: file.ref)
@@ -904,6 +942,7 @@ final class Client: ObservableObject {
     }
     try checkAccess()
     if !reload {
+      progress(FileProgress("正在读取文件"))
       let hit = await viewedFiles.read(key, preview: preview) { url, name, size in
         try ReceivedFile(
           source: url, name: name, length: Int64(size), preview: preview, cached: true)
@@ -911,7 +950,7 @@ final class Client: ObservableObject {
       try checkAccess()
       if let hit { return hit }
     }
-    let result = try await download(file, preview: preview)
+    let result = try await download(file, preview: preview, progress: progress)
     try checkAccess()
     if !preview {
       await viewedFiles.store(result.url, for: key)
@@ -922,9 +961,11 @@ final class Client: ObservableObject {
 
   // Inline diagrams are temporary, like thumbnails. Never evict a file the
   // user opened or serve an ordinary cached HTML attachment as a script.
-  func visualization(_ file: ChatFile) async throws -> String {
+  func visualization(_ file: ChatFile, progress: @escaping (FileProgress) -> Void) async throws
+    -> String
+  {
     guard file.isVisualization, !sharing, let origin = session else { throw Failure("请先连接主机") }
-    let received = try await download(file, preview: false)
+    let received = try await download(file, preview: false, progress: progress)
     let html = try await Task.detached {
       guard let size = try received.url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
         size <= 1024 * 1024, let text = try? String(contentsOf: received.url, encoding: .utf8),
@@ -937,7 +978,9 @@ final class Client: ObservableObject {
     return html
   }
 
-  private func download(_ file: ChatFile, preview: Bool) async throws -> ReceivedFile {
+  private func download(_ file: ChatFile, preview: Bool, progress: (FileProgress) -> Void)
+    async throws -> ReceivedFile
+  {
     guard online, let endpoint, let pair, let session,
       let address = endpoint.hasPrefix("wss://") ? tunnel?.local : endpoint,
       var parts = URLComponents(string: address + "/v1/file")
@@ -950,7 +993,11 @@ final class Client: ObservableObject {
     guard let url = parts.url else { throw Failure("文件链接无效") }
     var request = URLRequest(url: url, timeoutInterval: preview ? 30 : 180)
     request.setValue("Bearer " + pair.token, forHTTPHeaderField: "Authorization")
-    let (temp, response) = try await session.download(for: request)
+    try Task.checkCancellation()
+    let step = FileProgress(preview ? "正在加载缩略图" : "正在下载", .download)
+    progress(step)
+    let (temp, response) = try await session.download(
+      for: request, delegate: Pinned(pair.pin, progress: step))
     defer { try? FileManager.default.removeItem(at: temp) }
     guard session === self.session, !Task.isCancelled else { throw CancellationError() }
     guard let http = response as? HTTPURLResponse else { throw Failure("无法连接主机") }
@@ -974,6 +1021,7 @@ final class Client: ObservableObject {
     case 413: throw Failure(file.isVisualization ? "图表超过 1 MiB。" : "单个文件最多接收 128 MiB")
     default: throw Failure("主机无法提供此文件，请稍后重试")
     }
+    progress(FileProgress("正在打开文件"))
     let result = try await Task.detached {
       try ReceivedFile(
         source: temp, name: preview ? "preview" : http.suggestedFilename ?? file.name,

@@ -9,7 +9,8 @@ struct Conversation: View {
   @AppStorage(Appearance.assistantNameKey) private var assistantName = Mark.displayName
   @State private var draft = ""
   @State private var files: [DraftFile] = []
-  @State private var importing = false
+  @State private var reading: FileProgress?
+  @State private var transfer: FileProgress?
   @State private var requestID = UUID().uuidString
   @State private var lastSentID: String?
   @State private var sending = false
@@ -43,7 +44,7 @@ struct Conversation: View {
   }
   var onDesktop: Bool { chat.busy == true && !chat.running }
   var current: Bool { client.online && !client.replaying }
-  var canSubmit: Bool { current && !sending && !importing && !archiving && retrying == nil }
+  var canSubmit: Bool { current && !sending && reading == nil && !archiving && retrying == nil }
   var canArchive: Bool {
     canSubmit && !chat.active && chat.waiting == 0
   }
@@ -442,9 +443,12 @@ struct Conversation: View {
     guard canSubmit, !unavailable, chat.id == job.chat else { return }
     retrying = job.id
     Task {
-      defer { retrying = nil }
+      defer {
+        retrying = nil
+        transfer = nil
+      }
       do {
-        if let branch = try await client.retry(job, fork: fork) {
+        if let branch = try await client.retry(job, fork: fork, progress: { transfer = $0 }) {
           openBranch(branch)
         }
         following = true
@@ -501,7 +505,7 @@ struct Conversation: View {
         }.accessibilityIdentifier("waiting")
       }
       MessageComposer(
-        draft: $draft, files: $files, importing: $importing, requestID: $requestID,
+        draft: $draft, files: $files, reading: $reading, transfer: transfer, requestID: $requestID,
         focused: $focused, sending: sending, canSend: canSend, onDesktop: onDesktop,
         running: running, queued: !waiting.isEmpty, send: send
       )
@@ -517,11 +521,14 @@ struct Conversation: View {
     sending = true
     following = true
     Task {
-      defer { sending = false }
+      defer {
+        sending = false
+        transfer = nil
+      }
       do {
         try await client.perform(
           steer == nil ? "enqueue" : "steer", chat: chat.id, job: steer ?? "", text: text, id: key,
-          files: attachments)
+          files: attachments, progress: { transfer = $0 })
         draft = ""
         files.removeAll()
         // Reset the text field's editing buffer only after the host accepts the message.

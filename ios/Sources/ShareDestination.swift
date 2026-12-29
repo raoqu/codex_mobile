@@ -132,6 +132,8 @@ struct SharedChat: Codable, Equatable {
   private static let query = ShareMenu.query("shared-chat.v1")
   let pin: String
   let chat: String
+  // A hint only. The app resolves the address from its own paired host.
+  var viaRelay: Bool?
   var created = Date()
 
   func save() throws {

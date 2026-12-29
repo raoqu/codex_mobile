@@ -7,6 +7,7 @@ struct InlinePhoto: View {
   @EnvironmentObject private var client: Client
   @State private var image: UIImage?
   @State private var failed = false
+  @State private var progress = FileProgress("正在读取缩略图")
   @State private var viewing = false
 
   var body: some View {
@@ -26,7 +27,8 @@ struct InlinePhoto: View {
             if failed {
               Label("查看原图", systemImage: "photo").font(.caption).foregroundStyle(Color.iris)
             } else {
-              ProgressView()
+              FileProgress.Bar(step: progress, compact: true).padding(.horizontal, 12).frame(
+                maxWidth: 210)
             }
           }.frame(maxWidth: compact ? 88 : 480).frame(height: compact ? 88 : 180)
         }
@@ -40,7 +42,7 @@ struct InlinePhoto: View {
       guard image == nil else { return }
       failed = false
       do {
-        let result = try await client.receive(file, preview: true)
+        let result = try await client.receive(file, preview: true) { progress = $0 }
         let thumb = try await Task.detached { try result.thumbnail() }.value
         try Task.checkCancellation()
         image = thumb

@@ -12,7 +12,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.65、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.66、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.66（iOS 构建号 87）为导入、上传、下载和缩略图增加进度条，系统分享直接打开默认草稿。用 `./deploy.sh ios` 覆盖安装主应用与扩展，保留配对、默认项目和快捷功能，无需升级 Mac 主机或中继。回滚旧版会恢复先选入口的流程。`./dev.sh check` 验证单项和多项进度、未知长度以及上限。隔离模拟器用 testShareLink、testShareExtension、testHostSharing、testHostShareTemplates、testShareBatches、testMarkdownBatch、testMarkdownFile 和 testReceivedFiles 检查直接进入、切换、取消、发送、预览和缓存。慢速线路下另检查传输字节、百分比随进度增加，上传后等主机确认才打开会话。
 
 1.65（iOS 构建号 86）将多阶段模板直接列在项目内和新会话候选中，支持左滑修改、复制和删除。普通与多阶段任务各有独立的空闲定时设置。等队列空闲后在服务外运行 `./deploy.sh host`，用 `./deploy.sh ios` 覆盖安装手机端，无需升级中继。旧主机不提供定时普通任务。升级保留历史计划、旧定时设置和已有项目模板。回滚旧主机前先关闭定时普通任务并在服务外备份状态。旧客户端无法管理定时普通任务，回滚手机前也请先关闭。用 TestScheduledTask、TestReviewSchedule、template-check.swift 及隔离模拟器 WorkflowTests 验证。
 
