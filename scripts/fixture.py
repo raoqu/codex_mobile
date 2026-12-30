@@ -186,7 +186,9 @@ for line in sys.stdin:
             assert Path.cwd() == fixture_home().parent / "second" / "extra1"
             assert len(params["input"]) == 1
             finish()
-        elif params["input"][0].get("text", "").startswith(("Notebook share\n", "Notebook template\n")):
+        elif (params["input"][0].get("text", "").startswith(("Notebook share\n", "Notebook template\n"))
+              or (params["input"][0].get("text", "").startswith("请查看附件。\n")
+                  and len(params["input"]) == 2 and Path.cwd() == fixture_home().parent / "second")):
             notebook = fixture_home().parent / "second"
             text, photo = params["input"]
             expected = notebook / "extra1" if text["text"].startswith("Notebook template\n") else notebook
@@ -196,7 +198,8 @@ for line in sys.stdin:
             assert image.parents[2] == notebook / "attachments" and image.is_file()
             note = image.parents[1] / "1" / "说明.txt"
             assert str(note) in text["text"] and note.read_bytes() == b"Local test"
-            finish("Notebook received both files")
+            finish("Default received both files" if text["text"].startswith("请查看附件。")
+                   else "Notebook received both files")
         elif params["input"][0].get("text") in ("Retry setup", "Branch setup"):
             phase = "busy-fork" if params["input"][0]["text"] == "Branch setup" else "busy"
             (fixture_home() / f"writer-{thread}").write_text(phase)

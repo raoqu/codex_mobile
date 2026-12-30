@@ -7,18 +7,8 @@ struct SerialIndicator: View {
   }
 }
 
-// Only an explicit tap on a share template submits the initial draft.
 struct NewConversation: View {
-  struct Share {
-    let destination: ShareDestination
-    let links: [URL]
-    let files: [DraftFile]
-    let sendImmediately: Bool
-    let cancel: () -> Void
-  }
-
   let project: Project
-  let share: Share?
   let openPlan: ((String) -> Void)?
   let didCreate: (String) -> Void
   @EnvironmentObject private var client: Client
@@ -30,47 +20,38 @@ struct NewConversation: View {
   private var importing: Bool { reading != nil }
   @State private var sending = false
   @State private var templates: Bool
-  #if !SHARE_EXTENSION
-    @State private var staged: ReviewTemplate?
+  @State private var staged: ReviewTemplate?
 
-    private var canStartPlan: Bool {
-      openPlan != nil && files.isEmpty && !importing && !sending && client.data.reviews != nil
-    }
+  private var canStartPlan: Bool {
+    openPlan != nil && files.isEmpty && !importing && !sending && client.data.reviews != nil
+  }
 
-    private var templateScope: TemplateScope? {
-      guard let pin = client.pair?.pin else { return nil }
-      return TemplateScope(pin: pin, project: project.id, name: project.name)
-    }
-  #endif
-  @State private var sendOnOpen: Bool
+  private var templateScope: TemplateScope? {
+    guard let pin = client.pair?.pin else { return nil }
+    return TemplateScope(pin: pin, project: project.id, name: project.name)
+  }
   @State private var requestID = UUID().uuidString
   @State private var legacyDraft: String?
 
   init(
-    project: Project, share: Share? = nil, templates: Bool = false,
+    project: Project, templates: Bool = false,
     openPlan: ((String) -> Void)? = nil,
     didCreate: @escaping (String) -> Void
   ) {
     _templates = State(initialValue: templates)
     self.openPlan = openPlan
     self.project = project
-    self.share = share
     self.didCreate = didCreate
-    _files = State(initialValue: share?.files ?? [])
-    _sendOnOpen = State(
-      initialValue: share?.sendImmediately == true && share?.destination.template != nil)
-    let links = share?.links.map { $0.absoluteString + " " }.joined() ?? ""
-    _draft = State(initialValue: links + (share?.destination.template?.prompt ?? ""))
   }
 
   private var canSend: Bool {
     guard !sending, !importing, project.readOnly != true else { return false }
-    if share == nil && (!client.online || client.replaying) { return false }
+    if !client.online || client.replaying { return false }
     return !files.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   private var showSuggestions: Bool {
-    share == nil && draft.isEmpty && project.readOnly != true
+    draft.isEmpty && project.readOnly != true
   }
 
   private var introduction: some View {
@@ -80,17 +61,15 @@ struct NewConversation: View {
       if let host = client.pair?.label {
         Text("\(host) · \(project.displayGroup)").font(.subheadline).foregroundStyle(.secondary)
       }
-      #if !SHARE_EXTENSION
-        if showSuggestions, let templateScope {
-          TaskSuggestions(
-            library: .init(scope: templateScope), reviews: .init(scope: templateScope),
-            insert: insert, canStartPlan: canStartPlan
-          ) { template in
-            focused = false
-            staged = template
-          }
+      if showSuggestions, let templateScope {
+        TaskSuggestions(
+          library: .init(scope: templateScope), reviews: .init(scope: templateScope),
+          insert: insert, canStartPlan: canStartPlan
+        ) { template in
+          focused = false
+          staged = template
         }
-      #endif
+      }
     }.multilineTextAlignment(.center).padding()
   }
 
@@ -106,31 +85,22 @@ struct NewConversation: View {
         }
       }.frame(maxWidth: .infinity, maxHeight: .infinity)
       VStack(spacing: 8) {
-        if share == nil && !client.online {
+        if !client.online {
           Label("主机连接中，恢复后同步进度", systemImage: "wifi.exclamationmark")
             .font(.footnote).foregroundStyle(Color.warningText)
         }
-        if let issue = client.data.syncIssue, share == nil {
+        if let issue = client.data.syncIssue {
           Text(issue).font(.caption).foregroundStyle(Color.warningText)
         }
         if project.readOnly == true
-          || (share == nil && project.desktop == true && client.data.syncIssue != nil)
+          || (project.desktop == true && client.data.syncIssue != nil)
         {
           Label("当前项目仅供查看", systemImage: "eye").font(.footnote).foregroundStyle(.secondary)
         } else {
-          if let share, !share.files.isEmpty, files.isEmpty {
-            Button("恢复分享的附件", systemImage: "arrow.uturn.backward") { files = share.files }
-              .disabled(importing || sending)
-          }
-          if share != nil, let error = client.alert {
-            Label(error, systemImage: "exclamationmark.circle")
-              .font(.footnote).foregroundStyle(Color.errorText)
-          }
           MessageComposer(
             draft: $draft, files: $files, reading: $reading, transfer: transfer,
             requestID: $requestID,
-            focused: $focused, sending: sending, canSend: canSend, newChat: true,
-            sharing: share != nil, linkDraft: share?.links.isEmpty == false
+            focused: $focused, sending: sending, canSend: canSend, newChat: true
           ) { _ in send() }
         }
       }.padding(.horizontal, 14).padding(.vertical, 8).background(.bar)
@@ -139,91 +109,60 @@ struct NewConversation: View {
     .background(Color.canvas)
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
-      #if !SHARE_EXTENSION
-        if share == nil && project.readOnly != true {
-          ToolbarItem(placement: .topBarTrailing) {
-            Button("任务模板", systemImage: "doc.on.doc") {
-              focused = false
-              templates = true
-            }.disabled(sending)
-          }
-        }
-      #endif
-      if let share {
+      if project.readOnly != true {
         ToolbarItem(placement: .topBarTrailing) {
-          Button("取消", action: share.cancel).disabled(sending)
+          Button("任务模板", systemImage: "doc.on.doc") {
+            focused = false
+            templates = true
+          }.disabled(sending)
         }
       }
       ToolbarItem(placement: .principal) {
-        if share != nil {
-          ShareMark()
-        } else {
-          HStack(spacing: 5) {
-            Text("新会话").font(.headline)
-            if project.mode == "serial" { SerialIndicator() }
+        HStack(spacing: 5) {
+          Text("新会话").font(.headline)
+          if project.mode == "serial" { SerialIndicator() }
+        }
+      }
+    }
+    .navigationBarBackButtonHidden(sending)
+    .interactiveDismissDisabled(sending)
+    .onAppear { focused = !templates }
+    .sheet(item: $staged, onDismiss: { focused = true }) { template in
+      if let openPlan {
+        NavigationStack {
+          PlanStart(project: project.id, initial: template) { id in
+            staged = nil
+            openPlan(id)
+          }.toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("取消") { staged = nil } }
           }
         }
       }
     }
-    .navigationBarBackButtonHidden(sending || sendOnOpen)
-    .interactiveDismissDisabled(sending || sendOnOpen)
-    .onAppear {
-      // A shortcut uses the same composer as a manual send. Consume it once,
-      // before connecting, so a failed request stays editable without replay.
-      if sendOnOpen {
-        sendOnOpen = false
-        send()
-      } else if !sending {
-        focused = !templates
+    .sheet(isPresented: $templates) {
+      if let templateScope {
+        TaskTemplateList(
+          scope: templateScope, choose: insert,
+          openPlan: draft.isEmpty && canStartPlan ? openPlan : nil
+        ).onDisappear { focused = true }
       }
     }
-    #if !SHARE_EXTENSION
-      .sheet(item: $staged, onDismiss: { focused = true }) { template in
-        if let openPlan {
-          NavigationStack {
-            PlanStart(project: project.id, initial: template) { id in
-              staged = nil
-              openPlan(id)
-            }.toolbar {
-              ToolbarItem(placement: .cancellationAction) { Button("取消") { staged = nil } }
-            }
-          }
-        }
-      }
-      .sheet(isPresented: $templates) {
-        if let templateScope {
-          TaskTemplateList(
-            scope: templateScope, choose: insert,
-            openPlan: draft.isEmpty && canStartPlan ? openPlan : nil
-          ).onDisappear { focused = true }
-        }
-      }
-    #endif
   }
 
-  #if !SHARE_EXTENSION
-    private func insert(_ template: TaskTemplate) {
-      draft += (draft.isEmpty ? "" : "\n\n") + template.prompt
-      requestID = UUID().uuidString
-      focused = true
-    }
-  #endif
+  private func insert(_ template: TaskTemplate) {
+    draft += (draft.isEmpty ? "" : "\n\n") + template.prompt
+    requestID = UUID().uuidString
+    focused = true
+  }
 
   private func send() {
     guard canSend else { return }
     let text = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "请查看附件。" : draft
     let key = requestID
     sending = true
-    if share != nil { client.alert = nil }
     Task {
       defer { transfer = nil }
       do {
-        if let share {
-          let id = try await client.sendShare(
-            to: share.destination, prompt: text, id: key, files: files, progress: { transfer = $0 })
-          didCreate(id)
-          return
-        }
         if legacyDraft == nil {
           let result = try await client.create(
             project: project.id, prompt: text, id: key, files: files, progress: { transfer = $0 })

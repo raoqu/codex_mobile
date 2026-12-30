@@ -125,8 +125,7 @@ struct ShareMenu: Codable, Equatable {
   }
 }
 
-// The URL only wakes the app. Only the paired extension can supply a chat,
-// and this record can never issue a new message or contain the shared input.
+// Notification target and compatibility with already submitted shares from older versions.
 struct SharedChat: Codable, Equatable {
   static let url = URL(string: "cc.raoqu.codex-mobile://shared-chat")!
   private static let query = ShareMenu.query("shared-chat.v1")
@@ -135,10 +134,6 @@ struct SharedChat: Codable, Equatable {
   // A hint only. The app resolves the address from its own paired host.
   var viaRelay: Bool?
   var created = Date()
-
-  func save() throws {
-    try Vault.writeValue(JSONEncoder().encode(self), for: Self.query)
-  }
 
   static func take() throws -> Self? {
     guard let data = try Vault.readValue(query) else { return nil }

@@ -183,105 +183,109 @@ struct DraftFile: Identifiable {
   }
 }
 
-private struct ChosenPhoto: Transferable {
-  let file: DraftFile
-  static var transferRepresentation: some TransferRepresentation {
-    FileRepresentation(importedContentType: .image) { received in
-      guard let source = CGImageSourceCreateWithURL(received.file as CFURL, nil)
-      else { throw Failure("无法打开照片，请稍后重试") }
-      return ChosenPhoto(file: try DraftFile.photo(source, named: received.file.lastPathComponent))
+#if !SHARE_EXTENSION
+  private struct ChosenPhoto: Transferable {
+    let file: DraftFile
+    static var transferRepresentation: some TransferRepresentation {
+      FileRepresentation(importedContentType: .image) { received in
+        guard let source = CGImageSourceCreateWithURL(received.file as CFURL, nil)
+        else { throw Failure("无法打开照片，请稍后重试") }
+        return ChosenPhoto(
+          file: try DraftFile.photo(source, named: received.file.lastPathComponent))
+      }
     }
   }
-}
 
-struct AttachmentPicker: View {
-  @EnvironmentObject var client: Client
-  @Binding var files: [DraftFile]
-  @Binding var reading: FileProgress?
-  private var loading: Bool { reading != nil }
-  @State private var pickingPhotos = false
-  @State private var pickingFiles = false
-  @State private var photos: [PhotosPickerItem] = []
+  struct AttachmentPicker: View {
+    @EnvironmentObject var client: Client
+    @Binding var files: [DraftFile]
+    @Binding var reading: FileProgress?
+    private var loading: Bool { reading != nil }
+    @State private var pickingPhotos = false
+    @State private var pickingFiles = false
+    @State private var photos: [PhotosPickerItem] = []
 
-  var body: some View {
-    Menu {
-      Button {
-        pickingPhotos = true
+    var body: some View {
+      Menu {
+        Button {
+          pickingPhotos = true
+        } label: {
+          Label("添加照片", systemImage: "photo.on.rectangle")
+        }
+        Button {
+          pickingFiles = true
+        } label: {
+          Label("添加文件", systemImage: "folder")
+        }
       } label: {
-        Label("添加照片", systemImage: "photo.on.rectangle")
-      }
-      Button {
-        pickingFiles = true
-      } label: {
-        Label("添加文件", systemImage: "folder")
-      }
-    } label: {
-      Group {
-        if loading {
-          ProgressView().controlSize(.small)
-        } else {
-          Image(systemName: "plus").font(.title3.weight(.medium))
-        }
-      }.frame(width: 38, height: 38).contentShape(Circle())
-    }
-    .accessibilityLabel("添加附件")
-    .disabled(loading || files.count >= DraftFile.maximumCount)
-    .photosPicker(
-      isPresented: $pickingPhotos, selection: $photos,
-      maxSelectionCount: max(1, DraftFile.maximumCount - files.count), selectionBehavior: .ordered,
-      matching: .images
-    )
-    .onChange(of: photos) { _, items in
-      guard !items.isEmpty else { return }
-      photos = []
-      add(items) { item, progress in
-        let selected: ChosenPhoto? = try await withCheckedThrowingContinuation { continuation in
-          let source = item.loadTransferable(type: ChosenPhoto.self) {
-            continuation.resume(with: $0)
+        Group {
+          if loading {
+            ProgressView().controlSize(.small)
+          } else {
+            Image(systemName: "plus").font(.title3.weight(.medium))
           }
-          progress.addChild(source, withPendingUnitCount: 1)
+        }.frame(width: 38, height: 38).contentShape(Circle())
+      }
+      .accessibilityLabel("添加附件")
+      .disabled(loading || files.count >= DraftFile.maximumCount)
+      .photosPicker(
+        isPresented: $pickingPhotos, selection: $photos,
+        maxSelectionCount: max(1, DraftFile.maximumCount - files.count),
+        selectionBehavior: .ordered,
+        matching: .images
+      )
+      .onChange(of: photos) { _, items in
+        guard !items.isEmpty else { return }
+        photos = []
+        add(items) { item, progress in
+          let selected: ChosenPhoto? = try await withCheckedThrowingContinuation { continuation in
+            let source = item.loadTransferable(type: ChosenPhoto.self) {
+              continuation.resume(with: $0)
+            }
+            progress.addChild(source, withPendingUnitCount: 1)
+          }
+          guard let photo = selected else {
+            throw Failure("无法导入照片，请检查照片是否已下载")
+          }
+          return photo.file
         }
-        guard let photo = selected else {
-          throw Failure("无法导入照片，请检查照片是否已下载")
+      }
+      .fileImporter(
+        isPresented: $pickingFiles, allowedContentTypes: [.data], allowsMultipleSelection: true
+      ) { result in
+        switch result {
+        case .failure(let error): client.alert = error.localizedDescription
+        case .success(let urls):
+          add(urls) { url, progress in
+            try await Task.detached { try DraftFile.document(url, progress: progress) }.value
+          }
         }
-        return photo.file
       }
     }
-    .fileImporter(
-      isPresented: $pickingFiles, allowedContentTypes: [.data], allowsMultipleSelection: true
-    ) { result in
-      switch result {
-      case .failure(let error): client.alert = error.localizedDescription
-      case .success(let urls):
-        add(urls) { url, progress in
-          try await Task.detached { try DraftFile.document(url, progress: progress) }.value
-        }
-      }
-    }
-  }
 
-  private func add<T>(_ items: [T], load: @escaping (T, Progress) async throws -> DraftFile) {
-    guard files.count + items.count <= DraftFile.maximumCount else {
-      client.alert = "每条消息最多添加 8 个附件"
-      return
-    }
-    Task {
-      defer { reading = nil }
-      do {
-        for (index, item) in items.enumerated() {
-          let step = FileProgress("正在读取附件", .reading(index, items.count), total: 1)
-          reading = step
-          let file = try await load(item, step.units)
-          guard files.reduce(file.data.count, { $0 + $1.data.count }) <= DraftFile.maximumTotal
-          else {
-            throw Failure("已选附件合计超过 32 MB，请减少附件")
+    private func add<T>(_ items: [T], load: @escaping (T, Progress) async throws -> DraftFile) {
+      guard files.count + items.count <= DraftFile.maximumCount else {
+        client.alert = "每条消息最多添加 8 个附件"
+        return
+      }
+      Task {
+        defer { reading = nil }
+        do {
+          for (index, item) in items.enumerated() {
+            let step = FileProgress("正在读取附件", .reading(index, items.count), total: 1)
+            reading = step
+            let file = try await load(item, step.units)
+            guard files.reduce(file.data.count, { $0 + $1.data.count }) <= DraftFile.maximumTotal
+            else {
+              throw Failure("已选附件合计超过 32 MB，请减少附件")
+            }
+            files.append(file)
           }
-          files.append(file)
-        }
-      } catch { client.alert = error.localizedDescription }
+        } catch { client.alert = error.localizedDescription }
+      }
     }
   }
-}
+#endif
 
 // Decode only the size needed on screen, keeping full-resolution bytes local.
 struct DraftPhoto: View {

@@ -232,7 +232,7 @@ if not re.fullmatch(r"local\.cm[0-9a-f]{12}\.mobile", app):
     raise SystemExit("请沿用首次生成的 IOS_APP_ID")
 for name in ("CodexMobile.xcodeproj/project.pbxproj", "project.yml",
              "App.entitlements", "Share.entitlements", "Info.plist", "Share/Info.plist",
-             "Sources/Client.swift", "Sources/ShareDestination.swift"):
+             "Sources/Pair.swift", "Sources/ShareDestination.swift"):
     path = root / name
     text = path.read_text().replace("cc.raoqu.codex-mobile", app)
     text = text.replace("4KWT6HL672", '""').replace("bundleIdPrefix: cc.raoqu", "bundleIdPrefix: " + app.rsplit(".", 1)[0])
@@ -244,7 +244,7 @@ open "$PERSONAL/ios/CodexMobile.xcodeproj"
 
 1. 在 Xcode 选方案 `CodexMobile`。只验证模拟器时选已安装的 iPhone 模拟器，按 ⌘R，确认能打开配对页。模拟器启动不能证明真机已签名。[Apple 运行与调试指南](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices)
 2. 真机由机主在 Xcode → Settings → Accounts 登录自己的 Apple 账户。选中工程，在 `CodexMobile` 和 `Share` 两个目标的 Signing & Capabilities 中启用自动签名，选择同一个 Personal Team。运行 UI 测试时再为 `MobileUITests` 选相同团队。
-3. 检查分享扩展的 Bundle ID 为主标识加 `.Share`。两个目标的 `ShareAccessGroup` 和钥匙串共享组均应为 `$(AppIdentifierPrefix)主标识.sharing`。保留主程序首个私有组。免费账户支持 Keychain Sharing。[Apple 能力清单](https://developer.apple.com/help/account/reference/supported-capabilities-ios)
+3. 检查分享扩展的 Bundle ID 为主标识加 `.Share`。两个目标的 `ShareAccessGroup` 和钥匙串共享组均应为 `$(AppIdentifierPrefix)主标识.sharing`。保留主程序首个私有组。两个目标的 App Groups 和 ShareContainer 应均为 `group.主标识.sharing`，首次签发时由 Xcode 配置对应的个人共享容器。核对签名权限。[Apple 能力清单](https://developer.apple.com/help/account/reference/supported-capabilities-ios)
 4. 连接并解锁 iPhone，由机主确认信任和配对，按提示在「设置 → 隐私与安全性 → 开发者模式」启用并重启确认。[Apple 开发者模式](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)
 
 ### 4.2 由 AI 构建、安装并自动配对

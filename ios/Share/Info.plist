@@ -20,11 +20,6 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
-	<key>NSAppTransportSecurity</key>
-	<dict>
-		<key>NSAllowsLocalNetworking</key>
-		<true/>
-	</dict>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionAttributes</key>
@@ -50,9 +45,9 @@
 		<key>NSExtensionPrincipalClass</key>
 		<string>$(PRODUCT_MODULE_NAME).ShareViewController</string>
 	</dict>
-	<key>NSLocalNetworkUsageDescription</key>
-	<string>发送时连接你的 Codex 研发主机</string>
 	<key>ShareAccessGroup</key>
 	<string>$(AppIdentifierPrefix)cc.raoqu.codex-mobile.sharing</string>
+	<key>ShareContainer</key>
+	<string>group.cc.raoqu.codex-mobile.sharing</string>
 </dict>
 </plist>

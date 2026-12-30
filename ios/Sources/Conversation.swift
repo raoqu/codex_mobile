@@ -2,11 +2,39 @@ import SwiftUI
 
 struct Conversation: View {
   let initialChat: Chat
-  let openBranch: (String) -> Void
+  let incoming: IncomingShare?
+  let openChat: (String) -> Void
+  @Environment(\.scenePhase) private var phase
+
+  init(initialChat: Chat, incoming: IncomingShare? = nil, openChat: @escaping (String) -> Void) {
+    self.initialChat = initialChat
+    self.incoming = incoming
+    self.openChat = openChat
+    _draft = State(initialValue: incoming?.text ?? "")
+    _files = State(initialValue: incoming?.files ?? [])
+    _requestID = State(initialValue: (incoming?.id ?? UUID()).uuidString)
+  }
+
+  // Taps start in the transcript. Swiped drafts keep the normal composer
+  // (including its focus and transfer bar) through a manual send.
+  @State private var sendingAutomatically = false
+  @State private var accepted: String?
+
+  private var received: String? {
+    guard let accepted, client.data.selected == accepted, !client.loadingHistory else { return nil }
+    return accepted
+  }
+
+  private var showOutgoingShare: Bool { sendingAutomatically || incoming?.automatic == true }
+  private var promptText: String {
+    draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "请查看附件。" : draft
+  }
+
   var chat: Chat { client.data.chats.first { $0.id == initialChat.id } ?? initialChat }
   @EnvironmentObject var client: Client
   @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
   @AppStorage(Appearance.assistantNameKey) private var assistantName = Mark.displayName
+  @State private var openedShare = false
   @State private var draft = ""
   @State private var files: [DraftFile] = []
   @State private var reading: FileProgress?
@@ -29,10 +57,12 @@ struct Conversation: View {
   @State private var archiving = false
   @State private var following = true
   @FocusState private var focused: Bool
-  var jobs: [Job] { client.data.jobs.filter { $0.chat == chat.id } }
+  var jobs: [Job] { incoming != nil ? [] : client.data.jobs.filter { $0.chat == chat.id } }
   var running: Job? { jobs.first { $0.status == "running" } }
   var waiting: [Job] { jobs.filter(\.waiting) }
-  var project: Project? { client.data.projects.first { $0.id == chat.project } }
+  var project: Project? {
+    client.data.projects.first { $0.id == chat.project } ?? incoming?.destination.project
+  }
   var emptyDescription: String {
     if chat.desktop == true { return "主机会自动同步桌面端的新消息。" }
     if project?.desktop == true { return "发送首条消息后，会话将同步到 Mac 上的 Codex App。" }
@@ -44,7 +74,9 @@ struct Conversation: View {
   }
   var onDesktop: Bool { chat.busy == true && !chat.running }
   var current: Bool { client.online && !client.replaying }
-  var canSubmit: Bool { current && !sending && reading == nil && !archiving && retrying == nil }
+  var canSubmit: Bool {
+    (current || incoming != nil) && !sending && reading == nil && !archiving && retrying == nil
+  }
   var canArchive: Bool {
     canSubmit && !chat.active && chat.waiting == 0
   }
@@ -54,12 +86,12 @@ struct Conversation: View {
   }
   var body: some View {
     VStack(spacing: 0) {
-      if !client.online {
+      if !client.online && !showOutgoingShare {
         Label(
           jobs.isEmpty ? "主机连接中，恢复后同步进度" : "正在显示缓存，恢复连接后同步",
           systemImage: "wifi.exclamationmark"
         ).font(.footnote).foregroundStyle(Color.warningText).padding(.vertical, 6)
-      } else if client.replaying {
+      } else if client.replaying && !showOutgoingShare {
         Label("已显示缓存，正在同步", systemImage: "arrow.triangle.2.circlepath")
           .font(.footnote).foregroundStyle(.secondary).padding(.vertical, 6)
       }
@@ -70,7 +102,7 @@ struct Conversation: View {
       if archiving {
         ProgressView("正在归档…").font(.footnote).padding(.vertical, 6)
       }
-      if unavailable {
+      if unavailable && incoming == nil {
         Label("当前会话仅供查看", systemImage: "eye")
           .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding()
           .background(.bar)
@@ -79,11 +111,36 @@ struct Conversation: View {
       }
     }
     .background(Color.canvas).navigationBarTitleDisplayMode(.inline)
+    .navigationBarBackButtonHidden(
+      incoming != nil && accepted == nil && (sending || showOutgoingShare)
+    )
+    .onChange(of: received) { _, id in
+      if let id { openChat(id) }
+    }
+    .task(id: phase) {
+      guard let incoming, phase == .active, !openedShare else { return }
+      if incoming.consumeSend() {
+        sendingAutomatically = true
+        openedShare = true
+        send(steer: nil)
+      } else {
+        // When sharing from this app, the system sheet is still resigning
+        // first responder as the URL arrives. Focus only after it has closed.
+        try? await Task.sleep(for: .milliseconds(550))
+        guard !Task.isCancelled, !sending else { return }
+        openedShare = true
+        focused = true
+      }
+    }
     .toolbar {
       ToolbarItem(placement: .principal) {
         VStack(spacing: 1) {
           Text(chat.title).font(.headline).lineLimit(1)
           HStack(spacing: 5) {
+            if let incoming {
+              Text(incoming.destination.pair.label)
+              Text("·")
+            }
             Text(project?.name ?? "").lineLimit(1)
             if chat.mode == "serial" || (chat.mode == "inherit" && project?.mode == "serial") {
               SerialIndicator()
@@ -91,53 +148,55 @@ struct Conversation: View {
           }.font(.caption2).foregroundStyle(.secondary)
         }
       }
-      ToolbarItem(placement: .topBarTrailing) {
-        Menu {
-          if chat.desktop == true {
-            Label("已关联 Codex 桌面会话", systemImage: "desktopcomputer")
-          } else if project?.desktop == true {
-            Label(
-              chat.thread == nil ? "待首次发送" : "正在同步到桌面", systemImage: "arrow.triangle.2.circlepath"
-            )
-          }
-          Button {
-            confirmArchive = true
-          } label: {
-            Label("归档会话", systemImage: "archivebox")
-          }.disabled(!canArchive)
-          Section("同项目调度") {
-            ForEach(["inherit", "serial", "parallel"], id: \.self) { mode in
-              Button {
-                client.act("mode", chat: chat.id, text: mode)
-              } label: {
-                Label(modeName(mode), systemImage: mode == chat.mode ? "checkmark" : "")
-              }
-            }
-            Text("同一会话内始终逐条执行。并行会话请避免修改同一文件。")
-          }
-          Section("上下文 · 已压缩 \(chat.compactions) 次") {
-            if chat.window > 0 { Text("最近一轮约 \(chat.used) / \(chat.window) tokens") }
-            Button {
-              confirm = true
-            } label: {
-              Label("压缩上下文", systemImage: "arrow.down.right.and.arrow.up.left")
-            }.disabled(!current || chat.thread == nil || unavailable || onDesktop)
-          }
-          Section("已完成的任务") {
-            Toggle("显示完整过程", isOn: $history)
-          }
+      if incoming == nil {
+        ToolbarItem(placement: .topBarTrailing) {
           Menu {
-            Picker("外观", selection: $appearance) {
-              ForEach(Appearance.allCases, id: \.self) { option in
-                Label(option.title, systemImage: option.symbol).tag(option)
+            if chat.desktop == true {
+              Label("已关联 Codex 桌面会话", systemImage: "desktopcomputer")
+            } else if project?.desktop == true {
+              Label(
+                chat.thread == nil ? "待首次发送" : "正在同步到桌面", systemImage: "arrow.triangle.2.circlepath"
+              )
+            }
+            Button {
+              confirmArchive = true
+            } label: {
+              Label("归档会话", systemImage: "archivebox")
+            }.disabled(!canArchive)
+            Section("同项目调度") {
+              ForEach(["inherit", "serial", "parallel"], id: \.self) { mode in
+                Button {
+                  client.act("mode", chat: chat.id, text: mode)
+                } label: {
+                  Label(modeName(mode), systemImage: mode == chat.mode ? "checkmark" : "")
+                }
               }
-            }.pickerStyle(.inline)
+              Text("同一会话内始终逐条执行。并行会话请避免修改同一文件。")
+            }
+            Section("上下文 · 已压缩 \(chat.compactions) 次") {
+              if chat.window > 0 { Text("最近一轮约 \(chat.used) / \(chat.window) tokens") }
+              Button {
+                confirm = true
+              } label: {
+                Label("压缩上下文", systemImage: "arrow.down.right.and.arrow.up.left")
+              }.disabled(!current || chat.thread == nil || unavailable || onDesktop)
+            }
+            Section("已完成的任务") {
+              Toggle("显示完整过程", isOn: $history)
+            }
+            Menu {
+              Picker("外观", selection: $appearance) {
+                ForEach(Appearance.allCases, id: \.self) { option in
+                  Label(option.title, systemImage: option.symbol).tag(option)
+                }
+              }.pickerStyle(.inline)
+            } label: {
+              Label("外观", systemImage: appearance.symbol)
+            }
           } label: {
-            Label("外观", systemImage: appearance.symbol)
-          }
-        } label: {
-          Image(systemName: "ellipsis.circle")
-        }.accessibilityLabel("会话菜单")
+            Image(systemName: "ellipsis.circle")
+          }.accessibilityLabel("会话菜单")
+        }
       }
     }
     .alert("归档会话？", isPresented: $confirmArchive) {
@@ -327,15 +386,38 @@ struct Conversation: View {
     let prompt = unavailable || onDesktop ? nil : target.flatMap(ReplyPrompt.init)
     let messages = TranscriptScroll(following: $following) {
       VStack(alignment: .leading, spacing: 21) {
-        if client.loadingHistory {
+        if showOutgoingShare {
+          HStack {
+            Spacer(minLength: 30)
+            VStack(alignment: .leading, spacing: 8) {
+              if !files.isEmpty {
+                ScrollView(.horizontal) {
+                  HStack {
+                    ForEach(files) { file in
+                      DraftTile(file: file).frame(width: 100, height: 100)
+                    }
+                  }
+                }.scrollBounceBehavior(.basedOnSize)
+              }
+              Text(promptText).textSelection(.enabled)
+              FileProgress.Bar(step: transfer ?? FileProgress("正在连接 Mac"))
+            }
+            .padding(.horizontal, 15).padding(.vertical, 11)
+            .background(Color.prompt, in: .rect(cornerRadius: 18))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("outgoing-share")
+          }
+        } else if client.loadingHistory && incoming == nil {
           ProgressView("正在加载历史").font(.caption).frame(maxWidth: .infinity)
-        } else if client.canLoadMore {
+        } else if client.canLoadMore && incoming == nil {
           Button("载入更早的任务") {
             following = false
             client.more()
           }.disabled(!current).frame(maxWidth: .infinity)
         }
-        if jobs.isEmpty && client.data.selected == chat.id && !client.loadingHistory {
+        if incoming == nil && jobs.isEmpty && client.data.selected == chat.id
+          && !client.loadingHistory
+        {
           ContentUnavailableView {
             Label(
               chat.desktop == true ? "暂无可见历史" : "未发送的草稿",
@@ -411,7 +493,7 @@ struct Conversation: View {
       replaced: prompt?.replacesMessage == true ? prompt?.id : nil)
     if let branch = job.branch, client.data.chats.contains(where: { $0.id == branch }) {
       Button {
-        openBranch(branch)
+        openChat(branch)
       } label: {
         Label("查看分支", systemImage: "arrow.triangle.branch")
       }.buttonStyle(.bordered)
@@ -449,7 +531,7 @@ struct Conversation: View {
       }
       do {
         if let branch = try await client.retry(job, fork: fork, progress: { transfer = $0 }) {
-          openBranch(branch)
+          openChat(branch)
         }
         following = true
       } catch is CancellationError {
@@ -504,22 +586,51 @@ struct Conversation: View {
           }.font(.footnote).padding(.vertical, 6)
         }.accessibilityIdentifier("waiting")
       }
+      if let incoming, !showOutgoingShare, !incoming.files.isEmpty, files.isEmpty {
+        Button("恢复分享的附件", systemImage: "arrow.uturn.backward") { files = incoming.files }
+          .disabled(reading != nil)
+      }
       MessageComposer(
-        draft: $draft, files: $files, reading: $reading, transfer: transfer, requestID: $requestID,
-        focused: $focused, sending: sending, canSend: canSend, onDesktop: onDesktop,
+        draft: showOutgoingShare ? .constant("") : $draft,
+        files: showOutgoingShare ? .constant([]) : $files,
+        reading: $reading, transfer: showOutgoingShare ? nil : transfer, requestID: $requestID,
+        focused: $focused, sending: sending, canSend: canSend && !showOutgoingShare,
+        newChat: incoming != nil, sharing: incoming != nil,
+        linkDraft: incoming?.hasLinks == true && !showOutgoingShare, onDesktop: onDesktop,
         running: running, queued: !waiting.isEmpty, send: send
       )
-      .id(lastSentID)
-      .disabled(sending)
+      // Restoring the original files after a failed tap is not a user edit.
+      // Recreate the editor so its change handlers keep the same request ID.
+      .id(showOutgoingShare ? incoming?.id.uuidString : lastSentID)
+      .disabled(sending || showOutgoingShare)
     }.padding(.horizontal, 14).padding(.vertical, 8).background(.bar)
   }
   func send(steer: String?) {
     guard canSend else { return }
-    let text = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "请查看附件。" : draft
+    let text = promptText
     let attachments = files
     let key = requestID
     sending = true
     following = true
+    if let incoming {
+      Task {
+        do {
+          let id = try await client.sendShare(
+            incoming, prompt: text, id: key, files: attachments, progress: { transfer = $0 })
+          // Keep the local message visible until the first chat snapshot is
+          // ready, including when the POST wins the race with the catalog.
+          accepted = id
+          transfer = FileProgress("已发送，正在同步")
+          client.select(id)
+        } catch {
+          sending = false
+          sendingAutomatically = false
+          transfer = nil
+          if !(error is CancellationError) { client.alert = error.localizedDescription }
+        }
+      }
+      return
+    }
     Task {
       defer {
         sending = false

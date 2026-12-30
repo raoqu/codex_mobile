@@ -33,6 +33,7 @@ import SwiftUI
       .onChange(of: reception.enabled) { _, _ in client.backgroundSettingsChanged() }
       .task(id: phase) {
         if phase == .active {
+          Task.detached(priority: .utility) { IncomingShare.cleanExpired() }
           reception.check()
           reception.reportIfRequested()
           await CompletionAlerts.shared.refresh()
@@ -59,6 +60,7 @@ enum Destination: Hashable {
   case plans(String)
   case plan(String)
   case draft(String, templates: Bool = false)
+  case incoming(IncomingShare)
   case chat(String)
 
   var selected: String {
@@ -74,6 +76,7 @@ private struct WorkspaceSelection {
   var swipedTo: String?
   var toast: String?
   var sharedChat: SharedChat?
+  var incoming: IncomingShare?
 }
 
 private struct Workspaces: View {
@@ -86,7 +89,11 @@ private struct Workspaces: View {
   var body: some View {
     Workspace(host: host, selection: $selection).id(host.pin)
       .onOpenURL { url in
-        if url == SharedChat.url { receiveShare() }
+        if let id = IncomingShare.identifier(url) {
+          Task { await receiveDraft(id) }
+        } else if url == SharedChat.url {
+          receiveShare()
+        }
       }
       .onChange(of: phase, initial: true) { _, phase in
         if phase == .active { receiveShare() }
@@ -126,6 +133,28 @@ private struct Workspaces: View {
     if target.pin != client.pair?.pin { try client.activate(target) }
     client.select(receipt.chat, preferRelay: receipt.viaRelay == true)
     selection.sharedChat = receipt
+  }
+
+  @MainActor private func receiveDraft(_ id: UUID) async {
+    do {
+      guard
+        let input = try await Task.detached(
+          priority: .userInitiated,
+          operation: {
+            try IncomingShare.take(id)
+          }
+        ).value
+      else { return }
+      guard
+        let target = client.hosts.first(where: {
+          $0.fileCacheID == input.destination.pair.fileCacheID
+        })
+      else { throw Failure("分享主机已更改，请重新分享。") }
+      if target.pin != client.pair?.pin { try client.activate(target) }
+      selection.incoming = input
+    } catch {
+      client.alert = "无法接收分享。\(error.localizedDescription)"
+    }
   }
 
   private func receiveShare() {
@@ -270,6 +299,14 @@ private struct WorkspaceTabs: View {
           } else {
             ContentUnavailableView("项目已移出列表", systemImage: "folder")
           }
+        case .incoming(let input):
+          Conversation(initialChat: .draft(input.destination.project.id), incoming: input) { id in
+            guard path.last == destination else { return }
+            collapsed.remove(input.destination.project.id)
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { path = Array(path.dropLast()) + [.chat(id)] }
+          }.id(input.id)
         case .chat(let id):
           if let c = client.data.chats.first(where: { $0.id == id }) {
             Conversation(initialChat: c) { branch in
@@ -286,6 +323,18 @@ private struct WorkspaceTabs: View {
             ProgressView("正在载入会话")
           }
         }
+      }
+      .onChange(of: selection.incoming, initial: true) { _, input in
+        guard let input, input.destination.pair.pin == hostPin, client.pair?.pin == hostPin else {
+          return
+        }
+        selection.incoming = nil
+        settings = false
+        grouping = nil
+        searching = false
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { path.append(.incoming(input)) }
       }
       // Only the receiving host's stack can consume this receipt. Subscribe
       // to the new chat immediately, even before the first catalog arrives.
@@ -309,7 +358,7 @@ private struct WorkspaceTabs: View {
           if let chat = client.data.chats.first(where: { $0.id == id }) {
             client.openedProject(chat.project)
           }
-        case .queue, .plan, .plans, .templates, nil: break
+        case .incoming, .queue, .plan, .plans, .templates, nil: break
         }
         client.select(ids.last?.selected ?? "", queue: ids.last == .queue)
       }

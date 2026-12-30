@@ -9,7 +9,19 @@ final class ShareViewController: UIViewController {
     let items = context.inputItems.compactMap { $0 as? NSExtensionItem }
     let providers = items.flatMap { $0.attachments ?? [] }
     let host = UIHostingController(
-      rootView: ShareEntry(providers: providers) { [weak self] in self?.finish($0) })
+      rootView: ShareEntry(
+        providers: providers,
+        open: { [weak self] url in
+          guard let scene = self?.view.window?.windowScene else { return false }
+          return await scene.open(url, options: nil)
+        }
+      ) { accepted in
+        if accepted {
+          context.completeRequest(returningItems: nil)
+        } else {
+          context.cancelRequest(withError: CocoaError(.userCancelled))
+        }
+      })
     addChild(host)
     host.view.frame = view.bounds
     host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -17,34 +29,6 @@ final class ShareViewController: UIViewController {
     host.didMove(toParent: self)
   }
 
-  private func finish(_ chat: SharedChat?) {
-    guard let context = extensionContext else { return }
-    guard let chat else {
-      context.cancelRequest(withError: CocoaError(.userCancelled))
-      return
-    }
-    // The server already accepted the message. A failed handoff must never
-    // return to a send button or retry the request.
-    do {
-      try chat.save()
-    } catch {
-      let alert = UIAlertController(
-        title: "已发送", message: "无法自动打开会话，请在「二狗子」中查看。", preferredStyle: .alert)
-      alert.addAction(
-        UIAlertAction(title: "好", style: .default) { _ in
-          context.completeRequest(returningItems: nil)
-        })
-      present(alert, animated: true)
-      return
-    }
-    guard let scene = view.window?.windowScene else {
-      context.completeRequest(returningItems: nil)
-      return
-    }
-    scene.open(SharedChat.url, options: nil) { _ in
-      context.completeRequest(returningItems: nil)
-    }
-  }
 }
 
 private struct ShareContent {
@@ -155,76 +139,46 @@ extension DraftFile {
   }
 }
 
-// The preview and draft refer to the same batch. Providers are read once.
-private struct ShareChoice: Hashable {
-  let id: String
-  let sendImmediately: Bool
-}
-
-private struct ShareDraft: View {
-  let destination: ShareDestination
-  let content: ShareContent
-  let sendImmediately: Bool
-  let finish: (SharedChat?) -> Void
-  @StateObject private var client: Client
-
-  init(
-    _ destination: ShareDestination, content: ShareContent, sendImmediately: Bool,
-    finish: @escaping (SharedChat?) -> Void
-  ) {
-    self.destination = destination
-    self.content = content
-    self.sendImmediately = sendImmediately
-    self.finish = finish
-    _client = StateObject(wrappedValue: Client(sharing: destination.pair))
-  }
-
-  var body: some View {
-    NewConversation(
-      project: destination.project,
-      share: .init(
-        destination: destination, links: content.links, files: content.files,
-        sendImmediately: sendImmediately,
-        cancel: { finish(nil) })
-    ) { id in finish(SharedChat(pin: destination.pair.pin, chat: id, viaRelay: client.viaRelay)) }
-    .environmentObject(client)
-  }
-}
-
 private struct ShareEntry: View {
   let providers: [NSItemProvider]
-  let finish: (SharedChat?) -> Void
-  @State private var choice: ShareChoice?
+  let open: (URL) async -> Bool
+  let finish: (Bool) -> Void
+  @State private var handingOff = false
+  @State private var handoffError: String?
   @State private var loading = FileProgress("正在读取分享内容")
   @State private var destinations = [ShareDestination]()
   @State private var content = ShareContent()
   @State private var error: String?
 
   var body: some View {
-    NavigationStack {
-      preview
-        .navigationDestination(item: $choice) { action in
-          if let target = destinations.first(where: { $0.id == action.id }) {
-            ShareDraft(
-              target, content: content, sendImmediately: action.sendImmediately, finish: finish)
+    NavigationStack { preview }
+      .disabled(handingOff)
+      .interactiveDismissDisabled(handingOff)
+      .alert(
+        "未能打开会话",
+        isPresented: Binding(
+          get: { handoffError != nil }, set: { if !$0 { handoffError = nil } }
+        )
+      ) {
+        Button("好") { handoffError = nil }
+      } message: {
+        Text(handoffError ?? "")
+      }
+      .tint(.iris)
+      .task {
+        guard destinations.isEmpty, error == nil else { return }
+        do {
+          let targets = try ShareDestination.readAll()
+          guard !targets.isEmpty else {
+            throw Failure("请先在「二狗子」中连接主机，并在「设置」中确认默认项目。")
           }
-        }
-    }
-    .tint(.iris)
-    .task {
-      guard destinations.isEmpty, error == nil else { return }
-      do {
-        let targets = try ShareDestination.readAll()
-        guard !targets.isEmpty else {
-          throw Failure("请先在「二狗子」中连接主机，并在「设置」中确认默认项目。")
-        }
-        let batch = try await ShareContent.load(providers) { loading = $0 }
-        try Task.checkCancellation()
-        content = batch
-        destinations = targets
-      } catch is CancellationError {
-      } catch { self.error = error.localizedDescription }
-    }
+          let batch = try await ShareContent.load(providers) { loading = $0 }
+          try Task.checkCancellation()
+          content = batch
+          destinations = targets
+        } catch is CancellationError {
+        } catch { self.error = error.localizedDescription }
+      }
   }
 
   private var preview: some View {
@@ -269,7 +223,7 @@ private struct ShareEntry: View {
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItem(placement: .principal) { ShareMark() }
-      ToolbarItem(placement: .cancellationAction) { Button("关闭") { finish(nil) } }
+      ToolbarItem(placement: .cancellationAction) { Button("关闭") { finish(false) } }
     }
   }
 
@@ -278,8 +232,25 @@ private struct ShareEntry: View {
       Divider()
       ForEach(destinations) { destination in
         ShareRow(destination: destination) { sendImmediately in
-          guard choice == nil else { return }
-          choice = ShareChoice(id: destination.id, sendImmediately: sendImmediately)
+          guard !handingOff else { return }
+          handingOff = true
+          Task {
+            do {
+              let url = try await Task.detached { [content] in
+                try IncomingShare.stage(
+                  destination, links: content.links, files: content.files,
+                  automatic: sendImmediately)
+              }.value
+              guard await open(url) else {
+                IncomingShare.discard(url)
+                throw Failure("系统未能打开「二狗子」，请重试。")
+              }
+              finish(true)
+            } catch {
+              handoffError = error.localizedDescription
+              handingOff = false
+            }
+          }
         }
         Divider().padding(.leading, 50)
       }
@@ -294,31 +265,22 @@ private struct ShareRow: View {
   private var isTemplate: Bool { destination.template != nil }
 
   var body: some View {
-    if isTemplate {
-      label
-        .offset(x: offset)
-        .background(alignment: offset > 0 ? .leading : .trailing) {
-          if offset != 0 {
-            Image(systemName: "pencil").foregroundStyle(Color.iris).padding(.horizontal, 14)
-          }
+    label
+      .offset(x: offset)
+      .background(alignment: offset > 0 ? .leading : .trailing) {
+        if offset != 0 {
+          Image(systemName: "pencil").foregroundStyle(Color.iris).padding(.horizontal, 14)
         }
-        .clipped()
-        .simultaneousGesture(templateGesture)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(destination.title)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityHint("轻点发送，左右滑动可先编辑")
-        .accessibilityAction { choose(true) }
-        .accessibilityAction(named: "编辑后发送") { choose(false) }
-    } else {
-      Button {
-        choose(false)
-      } label: {
-        label
       }
-      .buttonStyle(.plain).accessibilityLabel(destination.title)
-      .accessibilityValue(destination.pair.label)
-    }
+      .clipped()
+      .simultaneousGesture(shareGesture)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(destination.title)
+      .accessibilityValue(isTemplate ? "" : destination.pair.label)
+      .accessibilityAddTraits(.isButton)
+      .accessibilityHint("轻点打开应用并发送，左右滑动可先编辑")
+      .accessibilityAction { choose(true) }
+      .accessibilityAction(named: "编辑后发送") { choose(false) }
   }
 
   private var label: some View {
@@ -341,7 +303,7 @@ private struct ShareRow: View {
 
   // A drag owns the whole touch, even when it ends back at the starting point.
   // Let the surrounding scroll view handle vertical movement.
-  private var templateGesture: some Gesture {
+  private var shareGesture: some Gesture {
     DragGesture(minimumDistance: 10, coordinateSpace: .global)
       .updating($offset) { value, shift, _ in
         let delta = value.translation

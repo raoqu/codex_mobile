@@ -12,7 +12,13 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.69、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.70、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.70（iOS 构建号 92）将分享发送移至主应用的会话页。轻点「创建会话」或快捷功能自动发送，左右滑动只填入草稿。用 `./deploy.sh ios` 覆盖安装主应用和分享扩展，无需更新主机或中继。回滚到 1.69 会恢复扩展内发送，旧版无法接收尚未打开的批次。
+
+主应用和 Share 均需 App Groups 的 `group.cc.raoqu.codex-mobile.sharing` 容器。首次签发时用相同团队在 Xcode 中启用并同步两个目标的开发描述文件，保留现有钥匙串组和证书。检查两份签名和描述文件中的 `com.apple.security.application-groups` 包含同一组。个人工程按 INIT.md 使用个人标识对应的独立容器。
+
+隔离模拟器中执行 Flow 的 testShareDefaultTap、testHostShareTemplates、testHostSharing、testShareLink、testShareExtension、testShareBatches、testMarkdownBatch 和 testMarkdownFile。检查两类入口的轻点和横滑、跨主机选择、附件顺序和取消。用慢速隔离主机确认主应用气泡中的上传进度和回执，主应用退出后从外部测试应用分享，核对冷启动、草稿和一次性接收。
 
 1.69（iOS 构建号 91）恢复系统分享先预览、再选「创建会话」或快捷功能的流程。直发和手动发送都在新会话里显示连接与上传进度。用 `./deploy.sh ios` 覆盖安装主应用和分享扩展，保留配对、默认项目、快捷功能及缓存设置，无需升级 Mac 或中继。回滚至 1.68 会重新直达默认草稿。
 

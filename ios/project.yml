@@ -8,8 +8,8 @@ settings:
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: 4KWT6HL672
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: "1.69"
-    CURRENT_PROJECT_VERSION: 91
+    MARKETING_VERSION: "1.70"
+    CURRENT_PROJECT_VERSION: 92
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     TARGETED_DEVICE_FAMILY: "1,2"
 targets:
@@ -23,6 +23,7 @@ targets:
     entitlements:
       path: App.entitlements
       properties:
+        com.apple.security.application-groups: [group.cc.raoqu.codex-mobile.sharing]
         keychain-access-groups:
           - "$(AppIdentifierPrefix)cc.raoqu.codex-mobile"
           - "$(AppIdentifierPrefix)cc.raoqu.codex-mobile.sharing"
@@ -34,6 +35,7 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: "$(PRODUCT_BUNDLE_IDENTIFIER).shared-chat"
             CFBundleURLSchemes: ["$(PRODUCT_BUNDLE_IDENTIFIER)"]
+        ShareContainer: group.cc.raoqu.codex-mobile.sharing
         ShareAccessGroup: "$(AppIdentifierPrefix)cc.raoqu.codex-mobile.sharing"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
@@ -61,32 +63,29 @@ targets:
       - Sources/Appearance.swift
       - Sources/Attachments.swift
       - Sources/ChatFile.swift
-      - Sources/Client.swift
+      - Sources/Pair.swift
+      - Sources/IncomingShare.swift
       - Sources/FileProgress.swift
       - Sources/History.swift
       - Sources/InlineSyntax.swift
       - Sources/MarkdownPreview.swift
       - Sources/MessageMarkdown.swift
-      - Sources/NewConversation.swift
       - Sources/ShareDestination.swift
-      - Sources/Tunnel.swift
-      - Sources/ReceivedFile.swift
       - Sources/ViewedFileCache.swift
     entitlements:
       path: Share.entitlements
       properties:
+        com.apple.security.application-groups: [group.cc.raoqu.codex-mobile.sharing]
         keychain-access-groups:
           - "$(AppIdentifierPrefix)cc.raoqu.codex-mobile.sharing"
     info:
       path: Share/Info.plist
       properties:
+        ShareContainer: group.cc.raoqu.codex-mobile.sharing
         ShareAccessGroup: "$(AppIdentifierPrefix)cc.raoqu.codex-mobile.sharing"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleDisplayName: 二狗子
-        NSLocalNetworkUsageDescription: 发送时连接你的 Codex 研发主机
-        NSAppTransportSecurity:
-          NSAllowsLocalNetworking: true
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).ShareViewController"

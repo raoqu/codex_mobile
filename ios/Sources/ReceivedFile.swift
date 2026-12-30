@@ -197,6 +197,9 @@ struct FileViewer: View {
             }
         }
       }
+      .onOpenURL { url in
+        if IncomingShare.identifier(url) != nil { dismiss() }
+      }
       .navigationTitle(received?.url.lastPathComponent ?? file.name)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
