@@ -10,6 +10,7 @@
 	<array>
 		<string>$(AppIdentifierPrefix)cc.raoqu.codex-mobile</string>
 		<string>$(AppIdentifierPrefix)cc.raoqu.codex-mobile.sharing</string>
+		<string>$(AppIdentifierPrefix)cc.raoqu.codex-mobile.control-hosts</string>
 	</array>
 </dict>
 </plist>

@@ -8,8 +8,8 @@ if [[ "${1:-}" = check ]]; then
   for f in *.sh scripts/*.sh server/standalone/*.sh macos/*.command; do bash -n "$f"; done
   go vet ./...
   go test -count=1 -timeout 75s -race ./...
-  xcrun swift-format lint -s ios/Sources/*.swift ios/Share/*.swift ios/UITests/*.swift scripts/*.swift macos/*.swift
-  cat ios/Sources/History.swift ios/Sources/CompletionTracker.swift ios/Sources/GroupOrder.swift ios/Sources/ReplyPrompt.swift scripts/history-check.swift | xcrun swift -
+  xcrun swift-format lint -s ios/Sources/*.swift ios/Share/*.swift ios/Controls/*.swift ios/UITests/*.swift scripts/*.swift macos/*.swift
+  cat ios/Sources/ControlHost.swift ios/Sources/History.swift ios/Sources/CompletionTracker.swift ios/Sources/GroupOrder.swift ios/Sources/ReplyPrompt.swift scripts/history-check.swift | xcrun swift -
   cat ios/Sources/{History,TemplateLibrary,ReviewPresets}.swift scripts/template-check.swift | xcrun swift -
   cat ios/Sources/{History,InlineSyntax,MessageMarkdown,ViewedFileCache,ChatFile,CachePlan}.swift scripts/cache-plan-check.swift | xcrun swift -
   cat ios/Sources/{ViewedFileCache,FileProgress}.swift scripts/file-cache-check.swift | xcrun swift -

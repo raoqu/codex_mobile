@@ -14,6 +14,7 @@ if [[ "$1" == --install-personal ]]; then
   # Only hand credentials to the exact personal build that was just installed.
   req="anchor apple generic and certificate leaf[subject.OU] = \"$IOS_TEAM_ID\""
   codesign --verify --strict -R="identifier \"$app.Share\" and $req" "$2/PlugIns/Share.appex"
+  codesign --verify --strict -R="identifier \"$app.Controls\" and $req" "$2/PlugIns/Controls.appex"
   codesign --verify --strict -R="identifier \"$app\" and $req" "$2"
   xcrun devicectl device install app --timeout 90 --device "$IOS_DEVICE_ID" "$2"
   shift 2

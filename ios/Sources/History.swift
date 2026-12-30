@@ -36,6 +36,13 @@ struct ArchiveStatus: Codable, Equatable {
   }
 }
 extension Snapshot {
+  // Disabling the share extension does not disable a control for this Mac.
+  func controlProject(preference: String?, recent: String?) -> Project? {
+    let project = shareProject(preference: preference == "" ? nil : preference, recent: recent)
+    if project?.desktop == true && syncIssue != nil { return nil }
+    return project
+  }
+
   // An empty preference opts out. A missing or read-only destination must
   // never silently redirect a share to another project.
   func shareProject(preference: String?, recent: String?) -> Project? {

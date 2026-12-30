@@ -12,7 +12,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.70、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.71、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.71（iOS 构建号 93）增加控制中心「AI 新会话」。使用 `./deploy.sh ios` 覆盖安装，保留配对和分享设置，无需升级 Mac 或中继。安装后打开一次「二狗子」同步主机。iOS 18 及以上可在控制中心多次添加该控件，点编辑中的按钮选主机，放宽显示名称。回滚到 1.70 将失去该入口。
+
+`./dev.sh check` 检查同名主机、顺序、改名、移除、编号复用和项目选择。用独立模拟器和 `./dev.sh ui` 的两台测试主机，验证两个按钮各自绑定 Studio、Notebook，切换后编号不变，冷启动、前台和后台均打开对应的新会话。检查返回不创建任务、切换确认可取消、移除配对后旧按钮无法跳转。勿使用真实主机测试发送。
 
 1.70（iOS 构建号 92）将分享发送移至主应用的会话页。轻点「创建会话」或快捷功能自动发送，左右滑动只填入草稿。用 `./deploy.sh ios` 覆盖安装主应用和分享扩展，无需更新主机或中继。回滚到 1.69 会恢复扩展内发送，旧版无法接收尚未打开的批次。
 
@@ -248,7 +252,7 @@
 
 1.10 的空白会话入口、首条消息与会话一起保存、桌面短标题和项目移除同步需升级 Go 主机及 iOS，沿用已有配对和中继。新版手机连接旧主机时仍可在首次发送时分两次创建和入队，标题使用首条消息。旧手机连接新主机仍只创建标题草稿。
 
-Apple Development 团队 4KWT6HL672，叶证书 SHA-1 为 F819C0842C0FAC385565783C2CE60FB902D8F241。主机标识 cc.raoqu.codex-mobile.host，iOS 标识 cc.raoqu.codex-mobile，内嵌扩展 PlugIns/Share.appex 标识 cc.raoqu.codex-mobile.Share。两者使用同团队的钥匙串访问组 `$(AppIdentifierPrefix)cc.raoqu.codex-mobile.sharing`，主应用保留原私有组作为第一组。扩展和主应用分别验签。主机和模拟器包通过 scripts/sign.sh 使用钥匙串固定签名，真机包由 Xcode 开发签名后校验同一证书。
+Apple Development 团队 4KWT6HL672，叶证书 SHA-1 为 F819C0842C0FAC385565783C2CE60FB902D8F241。主机标识 cc.raoqu.codex-mobile.host，iOS 标识 cc.raoqu.codex-mobile，内嵌扩展 PlugIns/Share.appex 标识 cc.raoqu.codex-mobile.Share。两者使用同团队的钥匙串访问组 `$(AppIdentifierPrefix)cc.raoqu.codex-mobile.sharing`，主应用保留原私有组作为第一组。控制中心扩展 PlugIns/Controls.appex 标识 cc.raoqu.codex-mobile.Controls，只与主应用共享 `$(AppIdentifierPrefix)cc.raoqu.codex-mobile.control-hosts` 钥匙串组。两个扩展和主应用分别验签。主机和模拟器包通过 scripts/sign.sh 使用钥匙串固定签名，真机包由 Xcode 开发签名后校验同一证书。
 
 Mac 主机升级前，用 `scripts/host.req` 验证新旧文件的证书和标识，再核对两者的 `TeamIdentifier`、`Identifier` 和 `designated =>`（DR）是否一致。首次安装只核对新文件与上述配置。验签失败或身份变化时停止发布。更换证书或启动路径须先说明重新授权风险并取得用户明确同意。签名身份稳定也无法保证所有权限都能延续。
 
@@ -326,7 +330,7 @@ open "$D/pair.png"
 
 为机主已登记的 iPhone 发布时，先按上节检查直装。`./deploy.sh ios` 仅负责直装。因网络不可达而无法直装时，由执行发布的 Codex 按下列步骤开通安装页。若安装后失联，先核对已装版本，避免重复更新。
 
-1. 核对工作区干净、`dist/COMMIT` 与 HEAD 一致，按「构建与身份」验证签名清单和文件。解包 `dist/iphoneos/CodexMobile.ipa`，用 `scripts/sign.sh device` 验证其中的主应用与分享扩展。用 `security cms -D -i` 分别检查两个 `embedded.mobileprovision` 的团队、有效期和 `ProvisionedDevices`，确认都包含目标 UDID。任一检查失败都停止发布，保留原应用。
+1. 核对工作区干净、`dist/COMMIT` 与 HEAD 一致，按「构建与身份」验证签名清单和文件。解包 `dist/iphoneos/CodexMobile.ipa`，用 `scripts/sign.sh device` 验证其中的主应用、分享和控制中心扩展。用 `security cms -D -i` 分别检查三个 `embedded.mobileprovision` 的团队、有效期和 `ProvisionedDevices`，确认都包含目标 UDID。任一检查失败都停止发布，保留原应用。
 2. 按[公网中继](#公网中继)选择 SSH 目标，严格校验主机密钥。从 Mac 的 `pair.json` 读取 `relay` 的 WSS 域名，核实服务器的项目归属、Caddy 专用站点及受信任的 HTTPS 证书。先检查直连和中继健康。目标缺失或不匹配时停止，禁止改用第三方托管、公开下载目录或临时证书。
 3. 在服务器 `/run` 的 tmpfs 中建本次专用目录，权限 0700。为安装页、清单、图标和原签名 IPA 分别生成不可猜测的随机文件名。页面的「安装更新」链接使用 `itms-services://?action=download-manifest&url=<编码后的清单 HTTPS 地址>`。清单使用 XML plist，按包内 Info.plist 填写应用标识、构建号和名称，所有资源使用 HTTPS。清单返回 `text/xml`，IPA 返回 `application/octet-stream`。
 4. 用服务器端 `systemd-run` 定时在两小时后删除本次文件及临时路由，核实定时器已激活及到期时间。仅在项目域名下通过 Caddy 本机管理接口添加带唯一 ID 的临时静态路由，根目录只含上述分发文件，严禁上传配对文件、令牌或私钥。只允许 GET 和 HEAD，禁用目录浏览、缓存、索引及链接日志。核对其他路由未变，不改永久站点配置或重启中继。启用和撤回时共用 Caddy 的长连接可能短暂重连。

@@ -30,6 +30,12 @@ import SwiftUI
         _ in
         client.backgroundSettingsChanged()
       }
+      .onChange(of: phase == .active ? client.hosts : nil, initial: true) { _, hosts in
+        guard let hosts else { return }
+        do { try SessionControlLaunch.shared.sync(hosts) } catch {
+          client.alert = "无法更新控制中心主机。\(error.localizedDescription)"
+        }
+      }
       .onChange(of: reception.enabled) { _, _ in client.backgroundSettingsChanged() }
       .task(id: phase) {
         if phase == .active {
@@ -59,6 +65,7 @@ enum Destination: Hashable {
   case templates(String)
   case plans(String)
   case plan(String)
+  case control(UUID)
   case draft(String, templates: Bool = false)
   case incoming(IncomingShare)
   case chat(String)
@@ -279,6 +286,13 @@ private struct WorkspaceTabs: View {
             if path.last == destination { path.append(target) }
           }
         case .plan(let id): PlanDetail(id: id)
+        case .control:
+          ControlDraftStart(hostPin: hostPin, order: order) { project in
+            guard path.last == destination, client.pair?.pin == hostPin else { return }
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { path = Array(path.dropLast()) + [.draft(project)] }
+          }
         case .draft(let project, let templates):
           if let target = client.data.projects.first(where: { $0.id == project }) {
             NewConversation(
@@ -358,7 +372,7 @@ private struct WorkspaceTabs: View {
           if let chat = client.data.chats.first(where: { $0.id == id }) {
             client.openedProject(chat.project)
           }
-        case .incoming, .queue, .plan, .plans, .templates, nil: break
+        case .incoming, .control, .queue, .plan, .plans, .templates, nil: break
         }
         client.select(ids.last?.selected ?? "", queue: ids.last == .queue)
       }
@@ -390,6 +404,16 @@ private struct WorkspaceTabs: View {
         }
       }
     }
+    .modifier(
+      SessionControlRouting(hostPin: hostPin, confirmSwitch: !path.isEmpty) {
+        settings = false
+        grouping = nil
+        searching = false
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { path.append(.control(UUID())) }
+      }
+    )
     #if DEBUG && targetEnvironment(simulator)
       .overlay { if path.isEmpty { ShareFixtures() } }
     #endif

@@ -213,6 +213,26 @@ func testWeeklyQuota() throws {
 try testWeeklyQuota()
 print("周额度、重置倒计时与目录复用检查通过")
 
+func testControlHosts() throws {
+  let first = ControlHost.updating([], with: [("one", "Mac"), ("two", "Mac")])
+  precondition(first.map(\.title) == ["1 · Mac", "2 · Mac"])
+  precondition(first[0].symbol != first[1].symbol)
+  let data = try JSONEncoder().encode(first)
+  let saved = try JSONDecoder().decode([ControlHost].self, from: data)
+  let changed = ControlHost.updating(saved, with: [("two", "Notebook"), ("one", "Mac")])
+  precondition(changed.map(\.id) == first.map(\.id))
+  precondition(changed.map(\.title) == ["1 · Mac", "2 · Notebook"])
+  let replaced = ControlHost.updating(changed, with: [("two", "Notebook"), ("three", nil)])
+  precondition(replaced[1] == changed[1] && replaced[0].number == 1)
+  let stale = ControlHost.resolve(first[0].id, in: replaced)
+  precondition(stale.number < 0 && stale.id != ControlHost.choose.id)
+  precondition(ControlHost.resolve(first[1].id, in: replaced) == changed[1])
+  precondition(ControlHost.updating(replaced, with: []).isEmpty)
+}
+
+try testControlHosts()
+print("控制中心同名主机、顺序、改名、移除和替换检查通过")
+
 func testShareProject() {
   func project(_ id: String, readOnly: Bool = false) -> Project {
     Project(
@@ -227,7 +247,13 @@ func testShareProject() {
     precondition(data.shareProject(preference: id, recent: "a") == nil)
     precondition(data.shareProject(preference: nil, recent: id) == nil)
   }
+  precondition(data.controlProject(preference: nil, recent: nil)?.id == "a")
+  precondition(data.controlProject(preference: "", recent: "b")?.id == "b")
+  precondition(data.controlProject(preference: "a", recent: "b")?.id == "a")
+  precondition(data.controlProject(preference: "removed", recent: "a") == nil)
+  precondition(data.controlProject(preference: nil, recent: "r") == nil)
   data.syncIssue = "offline"
+  precondition(data.controlProject(preference: "a", recent: nil) == nil)
   precondition(data.shareProject(preference: nil, recent: nil) == nil)
 }
 

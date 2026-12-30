@@ -8,8 +8,8 @@ settings:
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: 4KWT6HL672
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: "1.70"
-    CURRENT_PROJECT_VERSION: 92
+    MARKETING_VERSION: "1.71"
+    CURRENT_PROJECT_VERSION: 93
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     TARGETED_DEVICE_FAMILY: "1,2"
 targets:
@@ -18,6 +18,8 @@ targets:
     platform: iOS
     sources: [Sources]
     dependencies:
+      - target: Controls
+        embed: true
       - target: Share
         embed: true
     entitlements:
@@ -27,6 +29,7 @@ targets:
         keychain-access-groups:
           - "$(AppIdentifierPrefix)cc.raoqu.codex-mobile"
           - "$(AppIdentifierPrefix)cc.raoqu.codex-mobile.sharing"
+          - "$(AppIdentifierPrefix)cc.raoqu.codex-mobile.control-hosts"
     info:
       path: Info.plist
       properties:
@@ -36,6 +39,7 @@ targets:
           - CFBundleURLName: "$(PRODUCT_BUNDLE_IDENTIFIER).shared-chat"
             CFBundleURLSchemes: ["$(PRODUCT_BUNDLE_IDENTIFIER)"]
         ShareContainer: group.cc.raoqu.codex-mobile.sharing
+        ControlAccessGroup: "$(AppIdentifierPrefix)cc.raoqu.codex-mobile.control-hosts"
         ShareAccessGroup: "$(AppIdentifierPrefix)cc.raoqu.codex-mobile.sharing"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
@@ -54,6 +58,33 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  Controls:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - Controls
+      - Sources/ControlHost.swift
+      - Sources/SessionControl.swift
+    entitlements:
+      path: Controls.entitlements
+      properties:
+        keychain-access-groups:
+          - "$(AppIdentifierPrefix)cc.raoqu.codex-mobile.control-hosts"
+    info:
+      path: Controls/Info.plist
+      properties:
+        ControlAccessGroup: "$(AppIdentifierPrefix)cc.raoqu.codex-mobile.control-hosts"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleDisplayName: 二狗子
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cc.raoqu.codex-mobile.Controls
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
   Share:
     type: app-extension
     platform: iOS

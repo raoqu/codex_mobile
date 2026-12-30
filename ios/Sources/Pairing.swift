@@ -5,6 +5,7 @@ struct Pairing: View {
   @EnvironmentObject var client: Client
   @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
   @Environment(\.dismiss) var dismiss
+  @ObservedObject private var controls = SessionControlLaunch.shared
   @State private var raw = ""
   @State private var scanning = false
   @State private var problem: String?
@@ -26,7 +27,10 @@ struct Pairing: View {
                       update { try client.activate(host) }
                     } label: {
                       HStack(spacing: 12) {
-                        Image(systemName: "desktopcomputer").foregroundStyle(Color.iris)
+                        let id = ControlHost.identifier(host.pin)
+                        let symbol = controls.hosts.first { $0.id == id }?.symbol
+                        Image(systemName: symbol ?? "desktopcomputer").foregroundStyle(Color.iris)
+                          .font(.title3)
                         VStack(alignment: .leading, spacing: 5) {
                           Text(host.label).font(.headline).lineLimit(1)
                           Text(host.url).font(.caption.monospaced()).foregroundStyle(.secondary)
@@ -64,6 +68,10 @@ struct Pairing: View {
                   .font(.footnote).foregroundStyle(.secondary)
               }
               Text("切换主机后，原主机的任务会继续运行。").font(.footnote).foregroundStyle(.secondary)
+              if #available(iOS 18, *) {
+                Label("在控制中心添加「AI 新会话」，点按编辑中的按钮选择主机。每台可单独添加，编号与这里一致。", systemImage: "plus.bubble")
+                  .font(.footnote).foregroundStyle(.secondary)
+              }
             }
           }
           AppearancePicker(appearance: $appearance)
