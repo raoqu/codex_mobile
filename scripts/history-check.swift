@@ -656,3 +656,84 @@ func testCompletionNotifications() throws {
 
 try testCompletionNotifications()
 print("完成通知首次同步、历史导入、跨会话、取消排队、重连去重与同秒新轮次检查通过")
+
+func testMergedNotifications() throws {
+  func chat(
+    _ id: String, _ turn: String? = nil, title: String = "任务 标题", running: Bool = false,
+    waiting: Int = 0, busy: Bool = false
+  ) -> Chat {
+    Chat(
+      id: id, project: "test", title: title, mode: "parallel", last: "",
+      thread: nil, desktop: busy, readOnly: nil, busy: busy, pinned: nil,
+      completion: turn.map { Completion(id: $0, at: 101) },
+      running: running, waiting: waiting, compactions: 0, used: 0, window: 0)
+  }
+  func job(_ id: String, status: String = "completed", at: Int64 = 101) -> Job {
+    Job(
+      id: id, chat: "a", prompt: "private", status: status, compact: false, created: 95,
+      finished: at, turn: id, error: nil, writerRetries: nil, attachments: nil)
+  }
+  let legacy = #"{"turns":{"a":{"id":"old","at":100}},"since":98}"#
+  var tracker = try JSONDecoder().decode(CompletionTracker.self, from: Data(legacy.utf8))
+  let a = chat("a", "last", title: "  单条\n  " + String(repeating: "🐶", count: 35))
+  let b = chat("b", "last")
+  tracker.update([chat("a", running: true, waiting: 3), chat("b", waiting: 1)])
+  tracker.update([a, chat("b", waiting: 1)])
+  precondition(tracker.next(merge: true).isEmpty)
+  precondition(tracker.next(merge: false).map(\.chat) == ["a"])
+  let data = try JSONEncoder().encode(tracker)
+  precondition(!String(decoding: data, as: UTF8.self).contains("单条"))
+  tracker = try JSONDecoder().decode(CompletionTracker.self, from: data)
+  tracker.update([a, chat("b", busy: true)])
+  precondition(tracker.next(merge: true).isEmpty)
+  tracker.update([a, b])
+  let windows = tracker.next(merge: true)
+  precondition(windows.map(\.chat) == ["a", "b"])
+  let jobs = [
+    job("older"), job("old"), job("first", at: 100), job("cancel", status: "canceled"),
+    job("bad", status: "failed"), job("steer", status: "steered"), job("last"),
+  ]
+  precondition(!windows[0].needsOlder(jobs) && windows[0].needsOlder([job("last")]))
+  let successes = windows[0].successes(in: jobs)
+  precondition(successes.map(\.id) == ["first", "last"])
+  let results = ["a": successes, "b": windows[1].results]
+  let notice = CompletionNotice(pin: "pin", results: results, chats: [a, b])!
+  precondition(notice.title == "已完成 3 个任务")
+  precondition(notice.route.target == .queue(["a", "b"]))
+  precondition(CompletionRoute(notice.route.info) == notice.route)
+  precondition(CompletionRoute(["host": "pin", "queue": []]) == nil)
+  precondition(CompletionRoute(["chat": "x"]) == nil)
+  let single = CompletionNotice(pin: "pin", results: ["a": windows[0].results], chats: [a])!
+  precondition(single.title == "单条 " + String(repeating: "🐶", count: 29) + "……")
+  precondition(single.route.target == .chat("a"))
+  precondition(CompletionRoute(["host": "pin", "chat": "a"]) == single.route)
+  precondition(CompletionRoute(single.route.info) == single.route)
+  precondition(CompletionNotice(pin: "pin", results: [:], chats: [a]) == nil)
+  // No acknowledgement during an interrupted handoff. Rebuild the same request after launch.
+  tracker = try JSONDecoder().decode(CompletionTracker.self, from: JSONEncoder().encode(tracker))
+  tracker.update([b, a])
+  precondition(windows == tracker.next(merge: true))
+  tracker.acknowledge(windows, results: results)
+  tracker.update([a, b])
+  precondition(tracker.next(merge: true).isEmpty)
+  tracker.update([chat("a", running: true), b])
+  tracker.update([chat("a"), b])
+  let failed = tracker.next(merge: true)
+  let earlier = failed[0].successes(in: jobs + [job("also"), job("end", status: "failed")])
+  precondition(earlier.map(\.id) == ["also"])
+  tracker.acknowledge(failed, results: ["a": earlier])
+  tracker.update([chat("a", "also"), b])
+  precondition(tracker.next(merge: false).isEmpty)
+  tracker.update([chat("a", "next"), b])
+  let sending = tracker.next(merge: true)
+  tracker.update([chat("a", "during"), b])
+  tracker.acknowledge(sending, results: ["a": sending[0].results])
+  let remaining = tracker.next(merge: true)
+  precondition(remaining[0].previous == "next" && remaining[0].results.map(\.id) == ["during"])
+  tracker.update([chat("a", "during"), chat("b", running: true)])
+  tracker.update([b])
+  precondition(tracker.next(merge: true).isEmpty)
+}
+
+try testMergedNotifications()
+print("通知升级恢复、跨队列等待、同会话多任务计数、末项失败、标题截断及点击目标检查通过")

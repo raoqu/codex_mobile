@@ -276,6 +276,7 @@ struct Job: Codable, Identifiable, Equatable {
   let id, chat, prompt, status: String
   let compact: Bool
   let created: Double
+  var finished: Int64?
   let turn, error: String?
   var summary: String?
   var waitingForFolder: String?

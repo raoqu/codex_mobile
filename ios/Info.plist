@@ -4,7 +4,6 @@
 <dict>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
-		<string>$(PRODUCT_BUNDLE_IDENTIFIER).results.receive</string>
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).results.refresh</string>
 	</array>
 	<key>CFBundleDevelopmentRegion</key>
@@ -49,7 +48,6 @@
 	<string>group.cc.raoqu.codex-mobile.sharing</string>
 	<key>UIBackgroundModes</key>
 	<array>
-		<string>processing</string>
 		<string>fetch</string>
 	</array>
 </dict>

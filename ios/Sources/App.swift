@@ -61,7 +61,7 @@ import SwiftUI
 }
 
 enum Destination: Hashable {
-  case queue
+  case queue([String])
   case templates(String)
   case plans(String)
   case plan(String)
@@ -69,6 +69,11 @@ enum Destination: Hashable {
   case draft(String, templates: Bool = false)
   case incoming(IncomingShare)
   case chat(String)
+
+  var managesQueue: Bool {
+    if case .queue = self { return true }
+    return false
+  }
 
   var selected: String {
     if case .chat(let id) = self { return id }
@@ -82,7 +87,7 @@ private struct WorkspaceSelection {
   var tab = 0
   var swipedTo: String?
   var toast: String?
-  var sharedChat: SharedChat?
+  var receipt: CompletionRoute?
   var incoming: IncomingShare?
 }
 
@@ -105,6 +110,7 @@ private struct Workspaces: View {
       .onChange(of: phase, initial: true) { _, phase in
         if phase == .active { receiveShare() }
       }
+      .onChange(of: alerts.merge) { _, _ in client.deliverNotifications() }
       .onChange(of: alerts.destination, initial: true) { _, receipt in
         guard let receipt else { return }
         alerts.destination = nil
@@ -135,11 +141,16 @@ private struct Workspaces: View {
       }
   }
 
-  private func open(_ receipt: SharedChat) throws {
-    guard let target = client.hosts.first(where: { $0.pin == receipt.pin }) else { return }
+  private func open(_ receipt: CompletionRoute, viaRelay: Bool = false) throws {
+    guard let target = client.hosts.first(where: { $0.pin == receipt.pin }) else {
+      throw Failure("对应的主机已移除。")
+    }
     if target.pin != client.pair?.pin { try client.activate(target) }
-    client.select(receipt.chat, preferRelay: receipt.viaRelay == true)
-    selection.sharedChat = receipt
+    switch receipt.target {
+    case .chat(let id): client.select(id, preferRelay: viaRelay)
+    case .queue: client.select("", queue: true)
+    }
+    selection.receipt = receipt
   }
 
   @MainActor private func receiveDraft(_ id: UUID) async {
@@ -166,7 +177,11 @@ private struct Workspaces: View {
 
   private func receiveShare() {
     do {
-      if let receipt = try SharedChat.take() { try open(receipt) }
+      if let receipt = try SharedChat.take() {
+        try open(
+          CompletionRoute(pin: receipt.pin, target: .chat(receipt.chat)),
+          viaRelay: receipt.viaRelay == true)
+      }
     } catch {
       client.alert = "无法打开已分享的会话。\(error.localizedDescription)"
     }
@@ -250,7 +265,7 @@ private struct WorkspaceTabs: View {
       TabView(selection: $selection.tab) {
         projects.tag(0)
         Sessions(order: order, saveOrder: saveOrder, openChat: openChat, newChat: newChat) {
-          if path.isEmpty { path = [.queue] }
+          if path.isEmpty { path = [.queue([])] }
         }.tag(1)
         WorkspaceSettings(order: order) { settings = true }.tag(2)
       }
@@ -272,7 +287,7 @@ private struct WorkspaceTabs: View {
       .onChange(of: selection.tab) { _, _ in searching = false }
       .navigationDestination(for: Destination.self) { destination in
         switch destination {
-        case .queue: QueueManager()
+        case .queue(let completed): QueueManager(completed: completed)
         case .templates(let id):
           if let pin = client.pair?.pin,
             let project = client.data.projects.first(where: { $0.id == id })
@@ -327,16 +342,21 @@ private struct WorkspaceTabs: View {
       }
       // Only the receiving host's stack can consume this receipt. Subscribe
       // to the new chat immediately, even before the first catalog arrives.
-      .onChange(of: selection.sharedChat, initial: true) { _, receipt in
+      .onChange(of: selection.receipt, initial: true) { _, receipt in
         guard let receipt, receipt.pin == hostPin, receipt.pin == client.pair?.pin else { return }
-        selection.sharedChat = nil
+        selection.receipt = nil
         settings = false
         grouping = nil
         searching = false
         var transaction = Transaction()
         transaction.disablesAnimations = true
-        if path.last != .chat(receipt.chat) {
-          withTransaction(transaction) { path.append(.chat(receipt.chat)) }
+        let destination: Destination
+        switch receipt.target {
+        case .chat(let id): destination = .chat(id)
+        case .queue(let ids): destination = .queue(ids)
+        }
+        if path.last != destination {
+          withTransaction(transaction) { path.append(destination) }
         }
       }
       .onChange(of: path) { _, ids in
@@ -349,7 +369,7 @@ private struct WorkspaceTabs: View {
           }
         case .incoming, .control, .queue, .plan, .plans, .templates, nil: break
         }
-        client.select(ids.last?.selected ?? "", queue: ids.last == .queue)
+        client.select(ids.last?.selected ?? "", queue: ids.last?.managesQueue == true)
       }
       .onChange(of: client.data.chats.map(\.id)) { previous, current in
         guard case .chat(let id) = path.last else { return }

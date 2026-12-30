@@ -25,13 +25,13 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
   ) {
     let info = response.notification.request.content.userInfo
     guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-      let pin = info["host"] as? String, let chat = info["chat"] as? String, !chat.isEmpty
+      let route = CompletionRoute(info)
     else {
       completionHandler()
       return
     }
     Task { @MainActor in
-      CompletionAlerts.shared.destination = SharedChat(pin: pin, chat: chat)
+      CompletionAlerts.shared.destination = route
       completionHandler()
     }
   }
@@ -41,7 +41,11 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
 final class CompletionAlerts: ObservableObject {
   static let shared = CompletionAlerts()
   private let center = UNUserNotificationCenter.current()
-  @Published var destination: SharedChat?
+  @Published var destination: CompletionRoute?
+  private static let mergeKey = "mergeQueueNotifications"
+  @Published var merge = UserDefaults.standard.object(forKey: mergeKey) as? Bool ?? true {
+    didSet { UserDefaults.standard.set(merge, forKey: Self.mergeKey) }
+  }
   @Published private(set) var status: UNAuthorizationStatus = .notDetermined
   @Published private(set) var banners = false
   @Published private(set) var requesting = false
@@ -73,30 +77,37 @@ final class CompletionAlerts: ObservableObject {
     await refresh()
   }
 
-  // Never put project names, prompts, or results on the lock screen.
-  func send(_ chat: Chat? = nil, pin: String = "") async {
-    await refresh()
-    guard allowed else { return }
+  @discardableResult
+  func send(_ notice: CompletionNotice? = nil) async -> Bool {
     let content = UNMutableNotificationContent()
     content.sound = .default
     let identifier: String
-    if let chat, let done = chat.completion {
-      let key = [pin, chat.id, done.id].joined(separator: "\n")
-      identifier = "result." + Data(SHA256.hash(data: Data(key.utf8))).base64EncodedString()
-      content.title = "任务已完成"
-      content.body = "轻点查看会话结果。"
-      content.userInfo = ["host": pin, "chat": chat.id]
+    if let notice {
+      identifier = "result." + Data(SHA256.hash(data: Data(notice.key.utf8))).base64EncodedString()
+      content.title = notice.title
+      content.body = notice.body
+      content.userInfo = notice.route.info
+      // An upgrade can interrupt the app between center.add and saving
+      // the receipt. Don't present the same alert again on reconnect.
+      if await center.deliveredNotifications().contains(where: {
+        $0.request.identifier == identifier
+      }) {
+        return true
+      }
     } else {
       identifier = "test"
       content.title = "测试通知"
       content.body = "已开启任务完成提醒。"
     }
+    guard !Task.isCancelled else { return false }
     do {
       try await center.add(
         UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
       failure = nil
+      return true
     } catch {
       failure = "发送通知失败。\(error.localizedDescription)"
+      return false
     }
   }
 }
@@ -124,20 +135,28 @@ struct CompletionAlertSettings: View {
           if alerts.allowed {
             Button("发送测试通知") { Task { await alerts.send() } }
           }
-        } footer: {
-          Text("当前主机的会话完成最后一条任务时提醒，轻点通知可查看结果。通知不显示任务内容。")
         }
-        Section("后台接收") {
-          if #available(iOS 26.0, *) {
-            Text("从本机发送任务后，系统可允许应用在锁屏或切换应用时继续接收结果。停止接收不会停止 Mac 上的任务。")
-          }
-          Text("断网或系统暂停应用时，通知可能延迟到下次连接。可在系统设置中检查锁定屏幕、横幅和声音。")
+        Section {
+          Toggle("队列全部结束后合并通知", isOn: $alerts.merge)
+            .accessibilityIdentifier("merge-queue-notifications")
+        } footer: {
+          Text(
+            alerts.merge
+              ? "等当前主机的运行和排队任务都结束后提醒一次。多项成功时显示完成数量，轻点查看队列。只有一项成功时显示会话标题，轻点打开会话。"
+              : "每个会话的最后一项任务成功后单独提醒。通知显示会话标题，轻点打开会话。")
+        }
+        Section("通知与后台接收") {
+          Text("锁屏预览可能显示会话标题。可在系统通知设置中调整预览、横幅和声音。")
+          Text("系统暂停后台接收、断网或更新应用时，Mac 会继续执行。恢复连接后补发提醒。")
         }.font(.subheadline).foregroundStyle(.secondary)
         if let failure = alerts.failure { Text(failure).foregroundStyle(Color.errorText) }
       }
       .navigationTitle("任务完成通知").navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+      }
+      .onChange(of: alerts.destination) { _, route in
+        if route != nil { dismiss() }
       }
       .task { await alerts.refresh() }
     }

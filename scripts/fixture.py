@@ -288,6 +288,9 @@ for line in sys.stdin:
 |---|---|---|---|---|
 | 原文 | | 中间 | | 最后一格 |"""
             threading.Timer(6, lambda: finish(report + extra)).start()
+        elif params["input"][0].get("text") in ("Queue reminder one", "Queue reminder two"):
+            event("item/agentMessage/delta", itemId="intro", delta="Streaming")
+            threading.Timer(13 if params["input"][0]["text"].endswith("one") else 22, finish).start()
         elif params["input"][0].get("text") == "Silent example":
             root = fixture_home().parent
             output = root.with_name(root.name + "-output")

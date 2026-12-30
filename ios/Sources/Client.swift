@@ -76,6 +76,7 @@ final class Client: ObservableObject {
   private var foreground = true
   #if !SHARE_EXTENSION
     private var notifications = CompletionTracker()
+    private var delivery: Task<Void, Never>?
     private let reception = ResultReception()
     private var visits = ChatVisits()
     private var cachePlan: CachePlan?
@@ -429,7 +430,8 @@ final class Client: ObservableObject {
   private func connect() {
     #if !SHARE_EXTENSION
       cancelCache()
-      reception.finish(success: false)
+      cancelDelivery()
+      reception.finish()
     #endif
     stream?.cancel()
     tunnel?.stop()
@@ -500,7 +502,8 @@ final class Client: ObservableObject {
       } else {
         if pair != nil { BackgroundReception.shared.schedule() }
         if !BackgroundReception.shared.available { cancelCache() }
-        reception.background(data.chats) { [weak self] in
+        reception.background { [weak self] in
+          self?.cancelDelivery()
           self?.cancelCache()
           self?.stream?.cancel()
           self?.online = false
@@ -508,24 +511,16 @@ final class Client: ObservableObject {
       }
     }
 
-    private func submitted(_ chat: String) {
-      guard !sharing, let pin = pair?.pin else { return }
-      Task {
-        let alerts = CompletionAlerts.shared
-        if !alerts.allowed { await alerts.refresh() }
-        // On a physical phone, ask in context after the first accepted send.
-        // Simulator runs opt in explicitly through Settings.
-        #if !targetEnvironment(simulator)
-          if alerts.status == .notDetermined && foreground {
-            await alerts.request()
-            // The result may already have arrived during the system prompt.
-            guard data.chats.contains(where: { $0.id == chat && ($0.active || $0.waiting > 0) })
-            else { return }
-          }
-        #endif
-        guard pair?.pin == pin, foreground else { return }
-        reception.sent(chat: chat)
-      }
+    private func submitted() {
+      guard !sharing else { return }
+      reception.submitted()
+      #if !targetEnvironment(simulator)
+        Task {
+          let alerts = CompletionAlerts.shared
+          if !alerts.allowed { await alerts.refresh() }
+          if alerts.status == .notDetermined && foreground { await alerts.request() }
+        }
+      #endif
     }
   #endif
   func select(_ chat: String, queue: Bool = false, preferRelay: Bool = false) {
@@ -689,13 +684,17 @@ final class Client: ObservableObject {
             #if !SHARE_EXTENSION
               if !sharing, catalogChanged, snapshot.syncIssue == nil {
                 let previous = notifications
-                let results = notifications.update(snapshot.chats)
+                notifications.update(snapshot.chats)
                 if notifications != previous { notifications.save(pair.pin) }
                 cacheCatalog(pair, force: initial)
-                reception.update(snapshot.chats, results: results, pin: pair.pin)
+                deliverNotifications()
+                reception.update(snapshot.chats)
                 try Task.checkCancellation()
               } else if !sharing, snapshot.syncIssue != nil {
                 cancelCache()
+              } else if !sharing {
+                // Retry a pending handoff after a transient page/notification error.
+                deliverNotifications()
               }
             #endif
             if refreshProject && foreground { syncShareProject() }
@@ -748,8 +747,7 @@ final class Client: ObservableObject {
         "id": id.isEmpty ? UUID().uuidString : id, "queued": queued,
       ], files: files, progress: progress)
     #if !SHARE_EXTENSION
-      if op == "enqueue" || op == "compact" { submitted(chat) }
-      if op == "retry" || op == "forkRetry", let id = reply["id"] { submitted(id) }
+      if ["enqueue", "compact", "retry", "forkRetry"].contains(op) { submitted() }
     #endif
     return reply["id"] ?? ""
   }
@@ -769,7 +767,7 @@ final class Client: ObservableObject {
     guard let chat = reply["id"], !chat.isEmpty else { throw Failure("未收到会话编号") }
     if let job = reply["job"], job != id { throw Failure("主机返回的任务编号不匹配") }
     #if !SHARE_EXTENSION
-      if reply["job"] != nil { submitted(chat) }
+      if reply["job"] != nil { submitted() }
     #endif
     return (chat, reply["job"] != nil)
   }
@@ -1088,12 +1086,95 @@ final class Client: ObservableObject {
 
 #if !SHARE_EXTENSION
   extension Client {
+    private func cancelDelivery() {
+      delivery?.cancel()
+      delivery = nil
+      reception.delivering = false
+    }
+
+    // Serialize handoff across rapid catalog updates. A canceled handoff
+    // keeps the persisted windows for the next healthy sync of this host.
+    func deliverNotifications() {
+      let alerts = CompletionAlerts.shared
+      guard delivery == nil, !sharing, online, data.syncIssue == nil, let pair, let session,
+        !notifications.next(merge: alerts.merge).isEmpty
+      else { return }
+      reception.delivering = true
+      delivery = Task {
+        defer {
+          if !Task.isCancelled {
+            delivery = nil
+            reception.delivering = false
+            reception.settle()
+          }
+        }
+        await alerts.refresh()
+        while !Task.isCancelled, session === self.session, online, data.syncIssue == nil {
+          let merge = alerts.merge
+          let windows = notifications.next(merge: merge)
+          guard !windows.isEmpty else { return }
+          var results: [String: [Completion]] = [:]
+          if alerts.allowed {
+            for window in windows {
+              if merge {
+                guard let jobs = await notificationJobs(window, pair: pair, session: session) else {
+                  return
+                }
+                results[window.chat] = window.successes(in: jobs)
+              } else if let last = window.results.last {
+                results[window.chat] = [last]
+              }
+            }
+            // New work may have arrived while counting earlier queue items.
+            guard !Task.isCancelled, session === self.session, online, data.syncIssue == nil else {
+              return
+            }
+            if merge != alerts.merge || windows != notifications.next(merge: merge) { continue }
+            if let notice = CompletionNotice(pin: pair.pin, results: results, chats: data.chats),
+              !(await alerts.send(notice))
+            {
+              return
+            }
+          }
+          guard !Task.isCancelled, session === self.session else { return }
+          notifications.acknowledge(windows, results: results)
+          notifications.save(pair.pin)
+        }
+      }
+    }
+
+    // Count actual successful turns, not queue length (which can also
+    // decrease on cancellation or steering). A page read never marks read.
+    private func notificationJobs(
+      _ window: CompletionWindow, pair: Pair, session: URLSession
+    ) async -> [Job]? {
+      let id = window.chat
+      var depth = 20
+      if let page = history.page(id), let last = window.results.last,
+        data.chats.first(where: { $0.id == id })?.completion?.id == last.id,
+        page.jobs.last.map({ $0.turn ?? $0.id }) == last.id,
+        page.jobs.last?.status == "completed"
+      {
+        if !page.older || !window.needsOlder(page.jobs) || page.limit >= 500 { return page.jobs }
+        depth = min(500, page.limit * 2)
+      }
+      while !Task.isCancelled, session === self.session, online, data.syncIssue == nil {
+        guard let page = await readPage(id, depth: depth, session: session, pair: pair),
+          let chat = page.chats.first(where: { $0.id == id }), !chat.active, chat.waiting == 0,
+          chat == data.chats.first(where: { $0.id == id })
+        else { return nil }
+        if !page.older || !window.needsOlder(page.jobs) || depth >= 500 { return page.jobs }
+        depth = min(500, depth * 2)
+      }
+      return nil
+    }
+
     func backgroundSettingsChanged() {
       let settings = BackgroundReception.shared
       settings.check()
       if !settings.enabled || (!foreground && !settings.available) {
         cancelCache()
-        if !CompletionAlerts.shared.allowed { reception.finish(success: false) }
+        if !CompletionAlerts.shared.allowed { reception.finish() }
       } else if foreground && online, let pair, data.syncIssue == nil {
         cacheCatalog(pair, force: true)
       }
@@ -1128,10 +1209,13 @@ final class Client: ObservableObject {
       }
       await withTaskCancellationHandler {
         await refresh()
-        while !Task.isCancelled && !foreground, let worker = cacheTask { await worker.value }
+        while !Task.isCancelled && !foreground, let worker = delivery ?? cacheTask {
+          await worker.value
+        }
       } onCancel: {
         Task { @MainActor in
           if self.refreshingInBackground && !self.foreground {
+            self.cancelDelivery()
             self.stream?.cancel()
             self.cancelCache()
           }
@@ -1209,10 +1293,24 @@ final class Client: ObservableObject {
       {
         return stored.jobs
       }
+      let depth = stored?.limit ?? 20
+      guard
+        let frame = await readPage(id, depth: depth, session: session, pair: pair, stored: stored),
+        data.selected != id,
+        let current = data.chats.first(where: { $0.id == id }),
+        current.completion?.id == target.turn,
+        frame.chats.first(where: { $0.id == id }) == current
+      else { return nil }
+      history.receive(frame, limit: depth, protecting: Set(visits.ids + [data.selected]))
+      return frame.jobs
+    }
+
+    private func readPage(
+      _ id: String, depth: Int, session: URLSession, pair: Pair, stored: HistoryCache.Page? = nil
+    ) async -> Snapshot? {
       guard let endpoint, let base = endpoint.hasPrefix("wss://") ? tunnel?.local : endpoint,
         var parts = URLComponents(string: base + "/v1/stream")
       else { return nil }
-      let depth = stored?.limit ?? 20
       parts.queryItems = [
         URLQueryItem(name: "chat", value: id), URLQueryItem(name: "limit", value: String(depth)),
         URLQueryItem(name: "delta", value: "1"), URLQueryItem(name: "resume", value: "1"),
@@ -1229,13 +1327,9 @@ final class Client: ObservableObject {
         request.setValue(baseFrame.resumeTokens, forHTTPHeaderField: "X-Codex-Jobs")
       }
       guard let frame = try? await Self.firstPage(session, request, baseFrame),
-        !Task.isCancelled, session === self.session, data.selected != id, data.syncIssue == nil,
-        let current = data.chats.first(where: { $0.id == id }),
-        current.completion?.id == target.turn,
-        frame.chats.first(where: { $0.id == id }) == current
+        !Task.isCancelled, session === self.session, data.syncIssue == nil
       else { return nil }
-      history.receive(frame, limit: depth, protecting: Set(visits.ids + [data.selected]))
-      return frame.jobs
+      return frame
     }
 
     private nonisolated static func firstPage(

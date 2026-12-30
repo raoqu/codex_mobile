@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct QueueManager: View {
+  let completed: [String]
   @EnvironmentObject private var client: Client
   @State private var editing: QueueEdit?
   @State private var deleting = false
@@ -19,7 +20,7 @@ struct QueueManager: View {
           .font(.footnote).foregroundStyle(Color.warningText).padding()
       }
       if let version = snapshot.queueVersion {
-        if snapshot.jobs.isEmpty {
+        if snapshot.jobs.isEmpty && completed.isEmpty {
           ContentUnavailableView("队列已清空", systemImage: "checkmark.circle")
         } else {
           list(snapshot, version: version)
@@ -51,44 +52,64 @@ struct QueueManager: View {
     let chats = Dictionary(uniqueKeysWithValues: snapshot.chats.map { ($0.id, $0) })
     let projects = Dictionary(uniqueKeysWithValues: snapshot.projects.map { ($0.id, $0) })
     return List {
-      Section {
-        ForEach(rows) { job in
-          if let chat = chats[job.chat], let project = projects[chat.project] {
-            QueueRow(job: job, chat: chat, project: project)
-              .listRowBackground(Color.paper)
-              .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
-              .moveDisabled(!ready || rows.count < 2 || job.status != "queued")
-              .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                if ready, job.status == "queued", let token = snapshot.versions?[job.id] {
-                  Button("删除", systemImage: "trash") {
-                    cancel(job, version: token)
-                  }.tint(.red).accessibilityHint("取消这条排队任务")
-                  if !job.compact && job.goal != true && chat.readOnly != true
-                    && project.readOnly != true
-                  {
-                    Button("修改", systemImage: "pencil") {
-                      editing = QueueEdit(job: job, version: token, title: chat.title)
-                    }.tint(.indigo)
-                  }
+      if !completed.isEmpty {
+        let finished = completed.compactMap { chats[$0] }
+        Section("本次完成") {
+          ForEach(finished) { chat in
+            NavigationLink(value: Destination.chat(chat.id)) {
+              VStack(alignment: .leading, spacing: 4) {
+                Text(chat.title).font(.body).lineLimit(2)
+                if let project = projects[chat.project] {
+                  Text(project.name).font(.caption).foregroundStyle(.secondary)
                 }
               }
+            }.listRowBackground(Color.paper)
+          }
+          if finished.count < completed.count {
+            Text("部分会话已移出列表").foregroundStyle(.secondary)
           }
         }
-        .onMove { offsets, destination in
-          reorder(rows, from: offsets, to: destination, version: version)
-        }
-      } header: {
-        HStack {
-          Text("共 \(rows.count) 条").font(.subheadline.weight(.medium))
-          Spacer()
-          if move != nil || deleting {
-            ProgressView().controlSize(.small)
-          } else {
-            Text(rows.count > 1 ? "长按拖动排序 · 左滑管理" : "左滑管理").font(.caption)
+      }
+      if !rows.isEmpty {
+        Section {
+          ForEach(rows) { job in
+            if let chat = chats[job.chat], let project = projects[chat.project] {
+              QueueRow(job: job, chat: chat, project: project)
+                .listRowBackground(Color.paper)
+                .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+                .moveDisabled(!ready || rows.count < 2 || job.status != "queued")
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                  if ready, job.status == "queued", let token = snapshot.versions?[job.id] {
+                    Button("删除", systemImage: "trash") {
+                      cancel(job, version: token)
+                    }.tint(.red).accessibilityHint("取消这条排队任务")
+                    if !job.compact && job.goal != true && chat.readOnly != true
+                      && project.readOnly != true
+                    {
+                      Button("修改", systemImage: "pencil") {
+                        editing = QueueEdit(job: job, version: token, title: chat.title)
+                      }.tint(.indigo)
+                    }
+                  }
+                }
+            }
           }
-        }.textCase(nil).listRowInsets(EdgeInsets())
-      } footer: {
-        Text("同一会话始终串行，不同项目互不等待。同一项目中，并行会话可以同时执行，独占任务会等待其他会话结束并阻止后续任务插队。")
+          .onMove { offsets, destination in
+            reorder(rows, from: offsets, to: destination, version: version)
+          }
+        } header: {
+          HStack {
+            Text("共 \(rows.count) 条").font(.subheadline.weight(.medium))
+            Spacer()
+            if move != nil || deleting {
+              ProgressView().controlSize(.small)
+            } else {
+              Text(rows.count > 1 ? "长按拖动排序 · 左滑管理" : "左滑管理").font(.caption)
+            }
+          }.textCase(nil).listRowInsets(EdgeInsets())
+        } footer: {
+          Text("同一会话始终串行，不同项目互不等待。同一项目中，并行会话可以同时执行，独占任务会等待其他会话结束并阻止后续任务插队。")
+        }
       }
     }
     .listStyle(.insetGrouped).contentMargins(.top, 12, for: .scrollContent)

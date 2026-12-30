@@ -1754,7 +1754,7 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
-  func testTaskCompletionNotification() throws {
+  private func notificationSettings(merge: Bool) -> (XCUIApplication, XCUIApplication) {
     continueAfterFailure = false
     let app = XCUIApplication()
     let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -1775,7 +1775,20 @@ final class Flow: XCTestCase {
     }
     let test = app.buttons["发送测试通知"]
     XCTAssertTrue(test.wait(for: \.isHittable, toEqual: true, timeout: 5))
-    test.tap()
+    let toggle = app.switches["merge-queue-notifications"].firstMatch
+    XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+    let value = merge ? "1" : "0"
+    if toggle.value as? String != value {
+      toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+    }
+    XCTAssertEqual(toggle.value as? String, value)
+    return (app, system)
+  }
+
+  @MainActor
+  func testTaskCompletionNotification() throws {
+    let (app, system) = notificationSettings(merge: false)
+    app.buttons["发送测试通知"].tap()
     func banner(_ label: String) -> XCUIElement {
       system.descendants(matching: .any).matching(
         NSPredicate(format: "label CONTAINS %@", label)
@@ -1797,13 +1810,66 @@ final class Flow: XCTestCase {
     app.navigationBars.buttons.firstMatch.tap()
     XCTAssertTrue(app.buttons["项目"].waitForExistence(timeout: 5))
     XCUIDevice.shared.press(.home)
-    let result = banner("任务已完成")
+    let result = banner("Notification example")
     XCTAssertTrue(result.waitForExistence(timeout: 40))
+    XCTAssertTrue(banner("任务已完成").exists)
     capture("notification-task")
     result.tap()
     XCTAssertTrue(app.staticTexts["Fixture complete"].waitForExistence(timeout: 10))
     XCTAssertTrue(app.staticTexts["Notification example"].firstMatch.exists)
     archiveExample(app)
+  }
+
+  @MainActor
+  func testMergedCompletionNotification() async throws {
+    let (app, system) = notificationSettings(merge: true)
+    app.buttons["完成"].tap()
+    app.buttons["项目"].tap()
+    let hosts = app.buttons["连接设置"]
+    XCTAssertTrue(hosts.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    hosts.tap()
+    app.buttons["连接 Notebook"].tap()
+    XCTAssertTrue(app.buttons["sample 项目菜单"].waitForExistence(timeout: 8))
+    // Studio deliberately has two permanently active desktop conversations.
+    // Notebook must drain independently and survive a process replacement.
+    let first = "Queue reminder one"
+    let second = "Queue reminder two"
+    for prompt in [first, second] {
+      let create = app.buttons["新建会话"].firstMatch
+      XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      create.tap()
+      sendFirstMessage(app, prompt)
+      app.navigationBars.buttons.firstMatch.tap()
+    }
+    let single = system.descendants(matching: .any).matching(
+      NSPredicate(format: "label CONTAINS %@", first)
+    ).firstMatch
+    XCTAssertFalse(single.waitForExistence(timeout: 12))
+    app.terminate()
+    try await Task.sleep(for: .seconds(13))
+    app.launch()
+    let summary = system.descendants(matching: .any).matching(
+      NSPredicate(format: "label CONTAINS %@", "已完成 2 个任务")
+    ).firstMatch
+    XCTAssertTrue(summary.waitForExistence(timeout: 12))
+    capture("notification-summary")
+    summary.tap()
+    XCTAssertTrue(app.navigationBars["排队任务"].waitForExistence(timeout: 8))
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", first)).firstMatch
+    XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    XCTAssertTrue(
+      app.buttons.matching(NSPredicate(format: "label CONTAINS %@", second)).firstMatch.exists)
+    capture("notification-queue")
+    row.tap()
+    XCTAssertTrue(app.staticTexts["Fixture complete"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts[first].firstMatch.exists)
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(app.navigationBars["排队任务"].waitForExistence(timeout: 5))
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(hosts.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    hosts.tap()
+    app.buttons["连接 Studio"].tap()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
   }
 
   @MainActor

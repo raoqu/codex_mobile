@@ -12,7 +12,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.72.2、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.73、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.73（iOS 构建号 97）更新任务完成通知。使用 `./deploy.sh ios` 覆盖安装，沿用配对、Mac 主机和中继。升级后打开一次应用，连接原主机核对任务。旧版正在显示的系统后台进度可能在安装时中断，新版不再创建这项进度。系统暂停接收或安装中断后，等下次成功连接补报。回滚到 1.72.2 会恢复原来的后台进度和逐会话提醒，旧版无法读取新版尚未发出的汇总。
+
+「设置」→「任务完成通知」默认开启「队列全部结束后合并通知」。核对锁屏标题预览、单项点击打开会话、多项显示成功任务数且打开队列内的「本次完成」。`./dev.sh check` 覆盖旧版记录迁移、同会话多项成功、失败与取消、打断恢复、点击目标和去重。隔离模拟器运行 `SIMULATOR_ID=<模拟器UDID> ./dev.sh ui -only-testing:MobileUITests/Flow/testTaskCompletionNotification -only-testing:MobileUITests/Flow/testMergedCompletionNotification`，分别检查后台单项通知、合并开关、队列未清空时不提醒、应用退出后重连补报和两个点击入口。系统是否唤醒应用及真实覆盖安装期间的提醒需在 iPhone 另行核对。
 
 1.72.2（iOS 构建号 96）让控制中心新会话在项目核对前即可输入和添加附件。用 `./deploy.sh ios` 覆盖更新，沿用现有配对、控件、Mac 主机和中继。无需重新添加按钮。回滚到 1.72.1 后，跨主机新建会重新等待目录。
 
