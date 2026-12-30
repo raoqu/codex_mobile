@@ -11,6 +11,7 @@ if [[ "${1:-}" = check ]]; then
   xcrun swift-format lint -s ios/Sources/*.swift ios/Share/*.swift ios/UITests/*.swift scripts/*.swift macos/*.swift
   cat ios/Sources/History.swift ios/Sources/CompletionTracker.swift ios/Sources/GroupOrder.swift ios/Sources/ReplyPrompt.swift scripts/history-check.swift | xcrun swift -
   cat ios/Sources/{History,TemplateLibrary,ReviewPresets}.swift scripts/template-check.swift | xcrun swift -
+  cat ios/Sources/{History,InlineSyntax,MessageMarkdown,ViewedFileCache,ChatFile,CachePlan}.swift scripts/cache-plan-check.swift | xcrun swift -
   cat ios/Sources/{ViewedFileCache,FileProgress}.swift scripts/file-cache-check.swift | xcrun swift -
   cat ios/Sources/InlineSyntax.swift ios/Sources/MessageMarkdown.swift scripts/markdown-check.swift | xcrun swift -
   scripts/check-menu.sh
@@ -40,7 +41,8 @@ scripts/sign.sh host .local/codex-mobile-host
 if [[ ! -e "$MOBILE_HOME/state.json" ]]; then
   project="$PWD"
   if [[ "${1:-}" = ui ]]; then
-    project="$MOBILE_HOME/project"
+    # File delivery correctly rejects everything inside the host's private state.
+    project="$MOBILE_HOME-output/project"
     mkdir -p "$project"
   fi
   .local/codex-mobile-host add "$group" codex-mobile "$project"

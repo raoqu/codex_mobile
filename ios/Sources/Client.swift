@@ -181,6 +181,12 @@ final class Client: ObservableObject {
   #if !SHARE_EXTENSION
     private var notifications = CompletionTracker()
     private let reception = ResultReception()
+    private var visits = ChatVisits()
+    private var cachePlan: CachePlan?
+    private var cacheVisible = Set<String>()
+    private var cacheTask: Task<Void, Never>?
+    private var refreshingInBackground = false
+    private var retryProtectedData = false
   #endif
   private var preferSharedRelay = false
   private var discovering = Set<String>()
@@ -330,6 +336,10 @@ final class Client: ObservableObject {
 
   init() {
     sharing = false
+    #if !SHARE_EXTENSION
+      foreground = UIApplication.shared.applicationState != .background
+      BackgroundReception.shared.reportIfRequested()
+    #endif
     do {
       let saved = try Vault.read()
       hosts = saved
@@ -352,7 +362,15 @@ final class Client: ObservableObject {
           return
         }
       #endif
-    } catch { alert = error.localizedDescription }
+    } catch {
+      #if !SHARE_EXTENSION
+        if !foreground {
+          retryProtectedData = true
+          return
+        }
+      #endif
+      alert = error.localizedDescription
+    }
     connect()
     if ProcessInfo.processInfo.arguments.contains("--verify-relays") {
       Task { await verifyRelays() }
@@ -422,6 +440,11 @@ final class Client: ObservableObject {
     let changed = list.first != pair
     try updateShareMenu { $0.sync(list) }
     try Vault.replace(list)
+    #if !SHARE_EXTENSION
+      for old in hosts where !list.contains(where: { $0.fileCacheID == old.fileCacheID }) {
+        UserDefaults.standard.removeObject(forKey: ChatVisits.key(old.fileCacheID))
+      }
+    #endif
     for host in hosts where !list.contains(where: { $0.pin == host.pin }) {
       UserDefaults.standard.removeObject(forKey: host.groupFilterKey)
       UserDefaults.standard.removeObject(forKey: host.favoritesKey)
@@ -443,7 +466,7 @@ final class Client: ObservableObject {
   // Update only the route of an existing pair. Keep its credentials,
   // selection, any open conversation and the other hosts intact.
   private func learnRoute(_ raw: String, for p: Pair) {
-    guard !sharing else { return }
+    guard foreground, !sharing else { return }
     let route = raw.isEmpty ? nil : raw
     guard
       let index = hosts.firstIndex(where: {
@@ -491,6 +514,7 @@ final class Client: ObservableObject {
   }
   private func connect() {
     #if !SHARE_EXTENSION
+      cancelCache()
       reception.finish(success: false)
     #endif
     stream?.cancel()
@@ -521,22 +545,49 @@ final class Client: ObservableObject {
     completionHistory = CompletionHistory.load(p.pin)
     #if !SHARE_EXTENSION
       notifications = CompletionTracker.load(p.pin)
+      visits = ChatVisits(
+        saved: UserDefaults.standard.stringArray(forKey: ChatVisits.key(p.fileCacheID)) ?? [])
     #endif
     sharePreference = UserDefaults.standard.string(forKey: ShareDestination.preference(for: p.pin))
+    guard foreground else { return }
     discoverRoutes()
     discoverShareProjects()
     watch()
   }
   #if !SHARE_EXTENSION
+    // A system refresh can launch us before the keychain is accessible.
+    // Keep the original when-unlocked protection and retry after unlock.
+    private func restoreIfNeeded() {
+      guard retryProtectedData else { return }
+      do {
+        let saved = try Vault.read()
+        shareTemplates = try ShareMenu.read().templates
+        hosts = saved
+        retryProtectedData = false
+        pruneFiles()
+        connect()
+      } catch {
+        if foreground { alert = error.localizedDescription }
+      }
+    }
+
     func visible(_ value: Bool) {
       foreground = value
+      BackgroundReception.shared.check()
       if value {
         reception.foreground()
+        if retryProtectedData {
+          restoreIfNeeded()
+          return
+        }
         discoverRoutes()
         discoverShareProjects()
         watch()
       } else {
+        if pair != nil { BackgroundReception.shared.schedule() }
+        if !BackgroundReception.shared.available { cancelCache() }
         reception.background(data.chats) { [weak self] in
+          self?.cancelCache()
           self?.stream?.cancel()
           self?.online = false
         }
@@ -565,6 +616,12 @@ final class Client: ObservableObject {
   #endif
   func select(_ chat: String, queue: Bool = false, preferRelay: Bool = false) {
     if data.selected == chat && managingQueue == queue { return }
+    #if !SHARE_EXTENSION
+      if !sharing, !queue, !chat.isEmpty, let pair {
+        visits.open(chat)
+        UserDefaults.standard.set(visits.ids, forKey: ChatVisits.key(pair.fileCacheID))
+      }
+    #endif
     managingQueue = queue
     preferSharedRelay = preferRelay
     limit = history.select(chat, in: &data)
@@ -580,6 +637,10 @@ final class Client: ObservableObject {
   }
 
   func discardHistory() {
+    #if !SHARE_EXTENSION
+      cancelCache()
+      reception.settle()
+    #endif
     history = HistoryCache()
   }
   func more() {
@@ -612,7 +673,7 @@ final class Client: ObservableObject {
     stream?.cancel()
     var canReceive = foreground
     #if !SHARE_EXTENSION
-      canReceive = canReceive || reception.receiving
+      canReceive = canReceive || reception.receiving || refreshingInBackground
     #endif
     guard let session, canReceive else {
       onRefresh?()
@@ -679,15 +740,7 @@ final class Client: ObservableObject {
               snapshot.older = data.older
             }
             let catalogChanged = first || indexChanged || data.syncIssue != snapshot.syncIssue
-            #if !SHARE_EXTENSION
-              if !sharing, catalogChanged, snapshot.syncIssue == nil {
-                let previous = notifications
-                let results = notifications.update(snapshot.chats)
-                if notifications != previous { notifications.save(pair.pin) }
-                reception.update(snapshot.chats, results: results, pin: pair.pin)
-                try Task.checkCancellation()
-              }
-            #endif
+            let initial = first
             if !sharing && foreground && catalogChanged {
               let previous = completionHistory
               if !stale { completionHistory.update(snapshot, indexChanged: first || indexChanged) }
@@ -698,11 +751,8 @@ final class Client: ObservableObject {
             }
             preferSharedRelay = false
             first = false
-            history.update(snapshot, limit: limit, indexChanged: indexChanged)
-            if !sharing && indexChanged && snapshot.syncIssue == nil {
-              let visible = Set(snapshot.chats.map(\.id))
-              Task { await viewedFiles.retainChats(visible, on: pair.fileCacheID) }
-            }
+            history.update(
+              snapshot, limit: limit, indexChanged: indexChanged && snapshot.syncIssue == nil)
             if replaying != stale { replaying = stale }
             if loadingHistory { loadingHistory = false }
             let refreshProject =
@@ -715,7 +765,19 @@ final class Client: ObservableObject {
               issue = nil
             }
             if data != snapshot { data = snapshot }
-            if refreshProject { syncShareProject() }
+            #if !SHARE_EXTENSION
+              if !sharing, catalogChanged, snapshot.syncIssue == nil {
+                let previous = notifications
+                let results = notifications.update(snapshot.chats)
+                if notifications != previous { notifications.save(pair.pin) }
+                cacheCatalog(pair, force: initial)
+                reception.update(snapshot.chats, results: results, pin: pair.pin)
+                try Task.checkCancellation()
+              } else if !sharing, snapshot.syncIssue != nil {
+                cancelCache()
+              }
+            #endif
+            if refreshProject && foreground { syncShareProject() }
             finish?()
             finish = nil
             if sharing { return }
@@ -723,6 +785,9 @@ final class Client: ObservableObject {
           throw Failure("主机断开，正在重连")
         } catch {
           if Task.isCancelled || session !== self.session { return }
+          #if !SHARE_EXTENSION
+            if !sharing { cancelCache() }
+          #endif
           if allowResume && (error is HistoryError || error is DecodingError) {
             // Keep the last complete view while requesting a full legacy frame.
             allowResume = false
@@ -990,8 +1055,7 @@ final class Client: ObservableObject {
     progress: @escaping (FileProgress) -> Void
   ) async throws -> ReceivedFile {
     guard let pair, let origin = session, !sharing else { throw Failure("请先连接主机") }
-    let key = ViewedFileCache.Key(
-      host: pair.fileCacheID, chat: file.chat, job: file.job, ref: file.ref)
+    let key = file.cacheKey(host: pair.fileCacheID)
     func checkAccess() throws {
       guard !Task.isCancelled, origin === session,
         data.chats.contains(where: { $0.id == file.chat })
@@ -1100,3 +1164,178 @@ final class Client: ObservableObject {
     }
   }
 }
+
+#if !SHARE_EXTENSION
+  extension Client {
+    func backgroundSettingsChanged() {
+      let settings = BackgroundReception.shared
+      settings.check()
+      if !settings.enabled || (!foreground && !settings.available) {
+        cancelCache()
+        if !CompletionAlerts.shared.allowed { reception.finish(success: false) }
+      } else if foreground && online, let pair, data.syncIssue == nil {
+        cacheCatalog(pair, force: true)
+      }
+    }
+
+    private func cancelCache() {
+      cacheTask?.cancel()
+      cacheTask = nil
+      cachePlan = nil
+      reception.caching = false
+    }
+
+    // The system can grant a short refresh long after the live connection
+    // stopped. Reuse its authenticated first frame without recording a visit.
+    func refreshInBackground() async {
+      let settings = BackgroundReception.shared
+      settings.check()
+      guard !foreground, settings.available, pair != nil || retryProtectedData else { return }
+      settings.schedule()
+      restoreIfNeeded()
+      guard !retryProtectedData, pair != nil, !reception.receiving, !refreshingInBackground else {
+        return
+      }
+      refreshingInBackground = true
+      defer {
+        refreshingInBackground = false
+        if !foreground && !reception.receiving {
+          stream?.cancel()
+          cancelCache()
+          online = false
+        }
+      }
+      await withTaskCancellationHandler {
+        await refresh()
+        while !Task.isCancelled && !foreground, let worker = cacheTask { await worker.value }
+      } onCancel: {
+        Task { @MainActor in
+          if self.refreshingInBackground && !self.foreground {
+            self.stream?.cancel()
+            self.cancelCache()
+          }
+        }
+      }
+    }
+
+    private func cacheCatalog(_ pair: Pair, force: Bool) {
+      guard !sharing, let session, data.syncIssue == nil else { return }
+      let host = pair.fileCacheID
+      let visible = Set(data.chats.map(\.id))
+      let previous = visits
+      visits.retain(visible)
+      if previous != visits { UserDefaults.standard.set(visits.ids, forKey: ChatVisits.key(host)) }
+      let plan = CachePlan(chats: data.chats, visits: visits)
+      let changed = cachePlan != plan
+      let prune = changed || cacheVisible != visible
+      if prune { cacheVisible = visible }
+      guard BackgroundReception.shared.enabled,
+        foreground || BackgroundReception.shared.available,
+        changed || (force && cacheTask == nil)
+      else {
+        if prune { Task { await viewedFiles.retainChats(visible, on: host, scope: plan.files) } }
+        return
+      }
+      cacheTask?.cancel()
+      cachePlan = plan
+      reception.caching = true
+      cacheTask = Task(priority: .utility) {
+        defer {
+          if !Task.isCancelled {
+            cacheTask = nil
+            reception.caching = false
+            reception.settle()
+          }
+        }
+        guard !Task.isCancelled, session === self.session else { return }
+        await viewedFiles.retainChats(visible, on: host, scope: plan.files)
+        // Finish reading message pages before transferring large originals.
+        // A single worker bounds connection and disk pressure on the relay.
+        var assets: [CacheAsset] = []
+        for target in plan.pages {
+          guard !Task.isCancelled, session === self.session, online else { return }
+          guard let jobs = await cacheMessages(target, session: session, pair: pair),
+            plan.files.images.contains(target.chat)
+          else { continue }
+          let pdfs = plan.files.pdfs.contains(target.chat)
+          assets += await CacheAsset.scan(jobs, pdfs: pdfs)
+        }
+        for asset in assets {
+          guard !Task.isCancelled, session === self.session, online else { return }
+          let file = asset.file
+          let key = file.cacheKey(host: host)
+          guard !(await viewedFiles.contains(key, as: asset.kind)), !Task.isCancelled,
+            let original = try? await download(file, preview: false, progress: { _ in }),
+            session === self.session, data.chats.contains(where: { $0.id == file.chat }),
+            original.matches(asset.kind)
+          else { continue }
+          await viewedFiles.store(original.url, for: key, as: asset.kind)
+        }
+      }
+    }
+
+    private func cacheMessages(_ target: CachePlan.Page, session: URLSession, pair: Pair) async
+      -> [Job]?
+    {
+      let id = target.chat
+      if data.selected == id { return !replaying && !loadingHistory ? data.jobs : nil }
+      let stored = history.page(id)
+      if !target.active, target.waiting == 0, let turn = target.turn, let stored,
+        stored.jobs.last(where: { $0.status == "completed" }).map({ $0.turn ?? $0.id }) == turn,
+        !stored.jobs.contains(where: {
+          $0.status == "running" || $0.status == "desktop" || $0.waiting
+        })
+      {
+        return stored.jobs
+      }
+      guard let endpoint, let base = endpoint.hasPrefix("wss://") ? tunnel?.local : endpoint,
+        var parts = URLComponents(string: base + "/v1/stream")
+      else { return nil }
+      let depth = stored?.limit ?? 20
+      parts.queryItems = [
+        URLQueryItem(name: "chat", value: id), URLQueryItem(name: "limit", value: String(depth)),
+        URLQueryItem(name: "delta", value: "1"), URLQueryItem(name: "resume", value: "1"),
+      ]
+      guard let url = parts.url else { return nil }
+      var request = URLRequest(url: url, timeoutInterval: 15)
+      request.setValue("Bearer " + pair.token, forHTTPHeaderField: "Authorization")
+      request.setValue(data.indexVersion, forHTTPHeaderField: "X-Codex-Index")
+      var baseFrame = Snapshot(chats: data.chats, selected: id, indexVersion: data.indexVersion)
+      if let stored {
+        baseFrame.jobs = stored.jobs
+        baseFrame.order = stored.jobs.map(\.id)
+        baseFrame.versions = stored.versions
+        request.setValue(baseFrame.resumeTokens, forHTTPHeaderField: "X-Codex-Jobs")
+      }
+      guard let frame = try? await Self.firstPage(session, request, baseFrame),
+        !Task.isCancelled, session === self.session, data.selected != id, data.syncIssue == nil,
+        let current = data.chats.first(where: { $0.id == id }),
+        current.completion?.id == target.turn,
+        frame.chats.first(where: { $0.id == id }) == current
+      else { return nil }
+      history.receive(frame, limit: depth, protecting: Set(visits.ids + [data.selected]))
+      return frame.jobs
+    }
+
+    private nonisolated static func firstPage(
+      _ session: URLSession, _ request: URLRequest, _ base: Snapshot
+    ) async throws -> Snapshot {
+      try Task.checkCancellation()
+      let (bytes, response) = try await session.bytes(for: request)
+      defer { bytes.task.cancel() }
+      guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+        throw HistoryError.invalidDelta
+      }
+      for try await line in bytes.lines where line.hasPrefix("data: ") {
+        try Task.checkCancellation()
+        var frame = try JSONDecoder().decode(Snapshot.self, from: Data(line.dropFirst(6).utf8))
+        guard frame.queueVersion == nil, frame.syncIssue == nil else {
+          throw HistoryError.invalidDelta
+        }
+        try frame.merge(with: base, first: true, resumed: true)
+        return frame
+      }
+      throw HistoryError.invalidDelta
+    }
+  }
+#endif

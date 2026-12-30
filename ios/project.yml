@@ -8,8 +8,8 @@ settings:
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: 4KWT6HL672
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: "1.67.1"
-    CURRENT_PROJECT_VERSION: 89
+    MARKETING_VERSION: "1.68"
+    CURRENT_PROJECT_VERSION: 90
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     TARGETED_DEVICE_FAMILY: "1,2"
 targets:
@@ -29,15 +29,15 @@ targets:
     info:
       path: Info.plist
       properties:
-        BGTaskSchedulerPermittedIdentifiers: ["$(PRODUCT_BUNDLE_IDENTIFIER).results.receive"]
-        UIBackgroundModes: [processing]
+        BGTaskSchedulerPermittedIdentifiers: ["$(PRODUCT_BUNDLE_IDENTIFIER).results.receive", "$(PRODUCT_BUNDLE_IDENTIFIER).results.refresh"]
+        UIBackgroundModes: [processing, fetch]
         CFBundleURLTypes:
           - CFBundleURLName: "$(PRODUCT_BUNDLE_IDENTIFIER).shared-chat"
             CFBundleURLSchemes: ["$(PRODUCT_BUNDLE_IDENTIFIER)"]
         ShareAccessGroup: "$(AppIdentifierPrefix)cc.raoqu.codex-mobile.sharing"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
-        NSPhotoLibraryAddUsageDescription: 将你选中的会话图片保存到相册
+        NSPhotoLibraryAddUsageDescription: 将你选中的会话图片和视频保存到相册
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
     settings:
@@ -60,6 +60,7 @@ targets:
       - Sources/Shared.xcassets
       - Sources/Appearance.swift
       - Sources/Attachments.swift
+      - Sources/ChatFile.swift
       - Sources/Client.swift
       - Sources/FileProgress.swift
       - Sources/History.swift

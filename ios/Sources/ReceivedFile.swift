@@ -1,69 +1,14 @@
-import CryptoKit
 import ImageIO
 import Photos
 import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct ChatFile: Identifiable, Equatable {
-  let chat, job, ref, name: String
-  let hasCitation: Bool
-  var id: String { ref }
-  var type: UTType { UTType(filenameExtension: (name as NSString).pathExtension) ?? .data }
-  var symbol: String { Self.symbol(for: name) }
-  static func symbol(for name: String) -> String {
-    let type = UTType(filenameExtension: (name as NSString).pathExtension) ?? .data
-    if type.conforms(to: .image) { return "photo" }
-    if type.conforms(to: .pdf) { return "doc.richtext" }
-    if type.conforms(to: .archive) { return "doc.zipper" }
-    if type.conforms(to: .movie) { return "film" }
-    if type.conforms(to: .audio) { return "waveform" }
-    if type.conforms(to: .spreadsheet) { return "tablecells" }
-    if type.conforms(to: .presentation) { return "rectangle.on.rectangle" }
-    return "doc.text"
-  }
-
-  init?(job: Job, attachment: Attachment, index: Int) {
-    guard let key = attachment.ref ?? attachment.batch.map({ "\($0)-\(index)" }) else { return nil }
-    self.job = job.id
-    chat = job.chat
-    ref = key
-    name = attachment.name
-    hasCitation = false
-  }
-
-  init?(job: Job, url: URL) {
-    let scheme = url.scheme?.lowercased()
-    guard scheme == nil || scheme == "file" || scheme == "sandbox",
-      (url.host ?? "").isEmpty || (scheme == "file" && url.host == "localhost"),
-      !url.path.isEmpty
-    else { return nil }
-    self.job = job.id
-    chat = job.chat
-    let path = url.path(percentEncoded: false)
-    hasCitation = url.fragment == "codex-file-citation"
-    ref = SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined()
-    name = url.lastPathComponent.replacingOccurrences(
-      of: #":[0-9]+(:[0-9]+)?$"#, with: "", options: .regularExpression)
-  }
-
-  init(job: Job, visualization: Visualization) {
-    self.job = job.id
-    chat = job.chat
-    let digest = SHA256.hash(data: Data(visualization.path.utf8))
-    ref = "visualize-" + digest.map { String(format: "%02x", $0) }.joined()
-    name = (visualization.path as NSString).lastPathComponent
-    hasCitation = false
-  }
-
-  var isVisualization: Bool { ref.hasPrefix("visualize-") }
-}
-
 // The system viewers need a real file with its original extension. Keep each
 // download in a separate temporary directory, including same-name attachments.
 final class ReceivedFile {
   let url: URL
-  let isPhoto: Bool
+  let photoResource: PHAssetResourceType?
   let text: String?
   let cached: Bool
 
@@ -89,14 +34,16 @@ final class ReceivedFile {
       try? manager.removeItem(at: folder)
       throw error
     }
-    if !preview, let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+    let type = UTType(filenameExtension: url.pathExtension)
+    if !preview, type?.conforms(to: .movie) == true {
+      photoResource = .video
+    } else if !preview, let source = CGImageSourceCreateWithURL(url as CFURL, nil),
       let kind = CGImageSourceGetType(source) as String?, UTType(kind)?.conforms(to: .image) == true
     {
-      isPhoto = true
+      photoResource = .photo
     } else {
-      isPhoto = false
+      photoResource = nil
     }
-    let type = UTType(filenameExtension: url.pathExtension)
     if !preview && size <= MarkdownDocument.previewLimit
       && (type?.conforms(to: .plainText) == true || type?.conforms(to: .sourceCode) == true
         || MarkdownDocument.supports(name)
@@ -110,6 +57,14 @@ final class ReceivedFile {
 
   deinit { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
 
+  func matches(_ media: ViewedFileCache.Media) -> Bool {
+    if media == .image { return photoResource == .photo }
+    guard url.pathExtension.lowercased() == "pdf", let file = try? FileHandle(forReadingFrom: url)
+    else { return false }
+    defer { try? file.close() }
+    return (try? file.read(upToCount: 5)) == Data("%PDF-".utf8)
+  }
+
   func thumbnail() throws -> UIImage {
     guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
       throw Failure("无法读取缩略图")
@@ -118,12 +73,18 @@ final class ReceivedFile {
   }
 
   func addToPhotos() async throws {
+    guard let photoResource else { throw Failure("此文件不支持保存到相册。") }
     let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
     guard status == .authorized || status == .limited else {
-      throw Failure("请在系统设置中允许「二狗子」添加照片，或选择「存储到文件」。")
+      throw Failure("请在系统设置中允许「二狗子」添加照片和视频，或选择「存储到文件」。")
     }
-    try await PHPhotoLibrary.shared().performChanges {
-      PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: self.url, options: nil)
+    do {
+      try await PHPhotoLibrary.shared().performChanges {
+        PHAssetCreationRequest.forAsset().addResource(
+          with: photoResource, fileURL: self.url, options: nil)
+      }
+    } catch {
+      throw Failure("无法存入相册。请检查文件格式和剩余空间，或选择「存储到文件」。\n\(error.localizedDescription)")
     }
   }
 }
@@ -177,7 +138,7 @@ struct FileViewer: View {
             preview(received).frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
             HStack(spacing: 20) {
-              if received.isPhoto {
+              if received.photoResource != nil {
                 Button {
                   save(received)
                 } label: {

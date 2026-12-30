@@ -1,11 +1,20 @@
 import Foundation
 
-// One ordered index for the app's paired hosts. Only the viewer promotes
-// entries. Scrolling through a transcript can reuse an original without
-// displacing the files the user actually opened.
+// All originals use one index. Automatic media follows conversation windows.
+// Other explicitly opened documents have their own small LRU.
 actor ViewedFileCache {
-  struct Key: Codable, Equatable {
+  struct Key: Codable, Hashable {
     let host, chat, job, ref: String
+  }
+
+  enum Media: String, Codable { case image, pdf }
+
+  struct Scope: Equatable {
+    let images, pdfs: Set<String>
+
+    func contains(_ chat: String, _ media: Media) -> Bool {
+      (media == .pdf ? pdfs : images).contains(chat)
+    }
   }
 
   private struct Entry: Codable, Equatable {
@@ -13,10 +22,12 @@ actor ViewedFileCache {
     let id: UUID
     let name: String
     let size: Int
+    var media: Media?
   }
 
   private let directory: URL
-  private let capacity = 10
+  private let manualCapacity = 10
+  private var scopes = [String: Scope]()
   private let manager = FileManager.default
   private var entries: [Entry] = []
   private var loaded = false
@@ -43,7 +54,7 @@ actor ViewedFileCache {
     if let bytes = try? Data(contentsOf: index),
       let saved = try? JSONDecoder().decode([Entry].self, from: bytes)
     {
-      entries = Array(saved.filter(valid).suffix(capacity))
+      entries = limited(saved.filter(valid))
     }
     // A purge or interrupted write can leave a partial cache. Never use
     // the original filename or any host-supplied path as an on-disk key.
@@ -54,9 +65,19 @@ actor ViewedFileCache {
     }
   }
 
+  private func limited(_ candidates: [Entry]) -> [Entry] {
+    var manual = 0
+    return candidates.reversed().filter { entry in
+      if entry.media != nil { return true }
+      manual += 1
+      return manual <= manualCapacity
+    }.reversed()
+  }
+
   private func update(_ next: [Entry]) {
     guard next != entries else { return }
-    let removed = entries.filter { !next.contains($0) }
+    let retained = Set(next.map(\.id))
+    let removed = entries.filter { !retained.contains($0.id) }
     entries = next
     do {
       try JSONEncoder().encode(entries).write(to: index, options: .atomic)
@@ -82,15 +103,34 @@ actor ViewedFileCache {
     }
     guard let result = try? materialize(location(entry), entry.name, entry.size), !Task.isCancelled
     else { return nil }
-    if !preview && i != entries.count - 1 {
+    if !preview && entry.media == nil && i != entries.count - 1 {
       update(entries.filter { $0.key != key } + [entry])
     }
     return result
   }
 
-  func store(_ source: URL, for key: Key) {
+  func contains(_ key: Key, as media: Media) -> Bool {
+    load()
+    guard let i = entries.firstIndex(where: { $0.key == key }), valid(entries[i]) else {
+      return false
+    }
+    // Promote a previously opened original without another download.
+    if entries[i].media == nil, scopes[key.host]?.contains(key.chat, media) == true {
+      var next = entries
+      next[i].media = media
+      update(next)
+    }
+    return true
+  }
+
+  func store(_ source: URL, for key: Key, as media: Media? = nil) {
     load()
     guard !Task.isCancelled else { return }
+    if let media {
+      guard scopes[key.host]?.contains(key.chat, media) == true,
+        !contains(key, as: media)
+      else { return }
+    }
     let id = UUID()
     let target = directory.appending(component: id.uuidString)
     do {
@@ -102,9 +142,11 @@ actor ViewedFileCache {
       guard info.isRegularFile == true, let size = info.fileSize else {
         throw CocoaError(.fileReadCorruptFile)
       }
-      let entry = Entry(key: key, id: id, name: source.lastPathComponent, size: size)
-      let other = entries.filter { $0.key != key && valid($0) }
-      update(Array((other + [entry]).suffix(capacity)))
+      let prior = entries.first { $0.key == key }
+      let entry = Entry(
+        key: key, id: id, name: source.lastPathComponent, size: size,
+        media: media ?? prior?.media)
+      update(limited(entries.filter { $0.key != key } + [entry]))
     } catch {
       try? manager.removeItem(at: target)
     }
@@ -112,11 +154,19 @@ actor ViewedFileCache {
 
   func retainHosts(_ hosts: Set<String>) {
     load()
+    scopes = scopes.filter { hosts.contains($0.key) }
     update(entries.filter { hosts.contains($0.key.host) })
   }
 
-  func retainChats(_ chats: Set<String>, on host: String) {
+  func retainChats(_ chats: Set<String>, on host: String, scope: Scope? = nil) {
     load()
-    update(entries.filter { $0.key.host != host || chats.contains($0.key.chat) })
+    if let scope { scopes[host] = scope }
+    update(
+      entries.filter { entry in
+        guard entry.key.host == host else { return true }
+        guard chats.contains(entry.key.chat) else { return false }
+        guard let media = entry.media, let scope else { return true }
+        return scope.contains(entry.key.chat, media)
+      })
   }
 }

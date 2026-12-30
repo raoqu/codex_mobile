@@ -16,9 +16,17 @@ final class ResultReception {
   private var stop: (() -> Void)?
   private var deliveries = 0
 
+  var caching = false
+
+  func settle() {
+    if deliveries == 0 && remaining.isEmpty && !caching { finish(success: true) }
+  }
+
   var receiving: Bool { stop != nil }
 
   func sent(chat: String) {
+    // Continued processing presents system progress. Silent-only reception
+    // uses the background handoff and scheduled refresh below.
     guard !chat.isEmpty, CompletionAlerts.shared.allowed,
       UIApplication.shared.applicationState == .active,
       remaining.insert(chat).inserted
@@ -96,15 +104,15 @@ final class ResultReception {
       Task {
         for result in results { await CompletionAlerts.shared.send(result, pin: pin) }
         deliveries -= 1
-        if deliveries == 0 && remaining.isEmpty { finish(success: true) }
+        settle()
       }
-    } else if deliveries == 0 && remaining.isEmpty {
-      finish(success: true)
+    } else {
+      settle()
     }
   }
 
   func background(_ chats: [Chat], onStop: @escaping () -> Void) {
-    guard CompletionAlerts.shared.allowed else {
+    guard BackgroundReception.shared.available || CompletionAlerts.shared.allowed else {
       finish(success: false)
       onStop()
       return
@@ -113,7 +121,7 @@ final class ResultReception {
       remaining = Set(chats.lazy.filter { $0.active || $0.waiting > 0 }.map(\.id))
       total = remaining.count
     }
-    guard !remaining.isEmpty || deliveries > 0 else {
+    guard !remaining.isEmpty || deliveries > 0 || caching else {
       onStop()
       return
     }

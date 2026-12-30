@@ -600,6 +600,30 @@ struct HistoryCache {
   }
   private var pages: [Page] = []
 
+  func page(_ chat: String) -> Page? { pages.first { $0.chat == chat } }
+
+  // A refresh is not a user visit. Keep a deeper page, and don't demote
+  // the selected conversation or the ten explicitly opened conversations.
+  mutating func receive(_ snapshot: Snapshot, limit: Int, protecting: Set<String>) {
+    let id = snapshot.selected
+    guard !id.isEmpty, snapshot.syncIssue == nil, snapshot.queueVersion == nil,
+      snapshot.chats.contains(where: { $0.id == id }),
+      !snapshot.jobs.isEmpty, snapshot.jobs.allSatisfy({ $0.chat == id })
+    else { return }
+    let page = Page(
+      chat: id, jobs: snapshot.jobs, older: snapshot.older, limit: limit,
+      versions: snapshot.versions)
+    if let i = pages.firstIndex(where: { $0.chat == id }) {
+      if pages[i].limit <= limit { pages[i] = page }
+      return
+    }
+    if pages.count >= 30 {
+      guard let i = pages.firstIndex(where: { !protecting.contains($0.chat) }) else { return }
+      pages.remove(at: i)
+    }
+    pages.append(page)
+  }
+
   mutating func select(_ chat: String, in data: inout Snapshot) -> Int {
     var page: Page?
     if let index = pages.firstIndex(where: { $0.chat == chat }) {

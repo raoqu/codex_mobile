@@ -5,6 +5,7 @@
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).results.receive</string>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).results.refresh</string>
 	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
@@ -39,12 +40,13 @@
 		<true/>
 	</dict>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>将你选中的会话图片保存到相册</string>
+	<string>将你选中的会话图片和视频保存到相册</string>
 	<key>ShareAccessGroup</key>
 	<string>$(AppIdentifierPrefix)cc.raoqu.codex-mobile.sharing</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>processing</string>
+		<string>fetch</string>
 	</array>
 </dict>
 </plist>

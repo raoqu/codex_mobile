@@ -285,6 +285,16 @@ for line in sys.stdin:
 |---|---|---|---|---|
 | 原文 | | 中间 | | 最后一格 |"""
             threading.Timer(6, lambda: finish(report + extra)).start()
+        elif params["input"][0].get("text") == "Silent example":
+            root = fixture_home().parent
+            output = root.with_name(root.name + "-output")
+            assert Path.cwd() == output / "project"
+            Path("silent.png").write_bytes((output / "参考图.PNG").read_bytes())
+            Path("silent.pdf").write_bytes((output / "output/pdf/课程-中文译本.pdf").read_bytes())
+            Path("silent.txt").write_text("Explicit download only")
+            event("item/agentMessage/delta", itemId="intro", delta="Streaming")
+            answer = "Silent result\n\n![插图](silent.png)\n\n[静默报告](silent.pdf) · [普通文件](silent.txt)"
+            threading.Timer(12, finish, args=(answer,)).start()
         elif params["input"][0].get("text") == "Long transcript":
             report = "\n\n".join(f"**记录 {i}** 本地测试会话，验证长回复中的文字和排版。" for i in range(80))
             event("item/agentMessage/delta", itemId="intro", delta=report)

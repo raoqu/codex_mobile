@@ -3,6 +3,7 @@ import SwiftUI
 @main struct MobileApp: App {
   @UIApplicationDelegateAdaptor(NotificationDelegate.self) private var notificationDelegate
   @StateObject private var client = Client()
+  @ObservedObject private var reception = BackgroundReception.shared
   @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
   @Environment(\.scenePhase) var phase
 
@@ -19,8 +20,23 @@ import SwiftUI
         client.discardHistory()
       }
       .onChange(of: phase) { _, p in if p != .inactive { client.visible(p == .active) } }
+      .onReceive(
+        NotificationCenter.default.publisher(
+          for: UIApplication.backgroundRefreshStatusDidChangeNotification)
+      ) { _ in
+        client.backgroundSettingsChanged()
+      }
+      .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) {
+        _ in
+        client.backgroundSettingsChanged()
+      }
+      .onChange(of: reception.enabled) { _, _ in client.backgroundSettingsChanged() }
       .task(id: phase) {
-        if phase == .active { await CompletionAlerts.shared.refresh() }
+        if phase == .active {
+          reception.check()
+          reception.reportIfRequested()
+          await CompletionAlerts.shared.refresh()
+        }
       }
       .alert(
         "操作未完成",
@@ -30,6 +46,9 @@ import SwiftUI
       } message: {
         Text(client.alert ?? "")
       }
+    }
+    .backgroundTask(.appRefresh(BackgroundReception.identifier)) {
+      await client.refreshInBackground()
     }
   }
 }

@@ -273,6 +273,98 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testBackgroundCache() async throws {
+    #if !targetEnvironment(simulator)
+      throw XCTSkip("只在隔离模拟器验证后台接收")
+    #endif
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 12))
+    app.buttons["新建会话"].firstMatch.tap()
+    sendFirstMessage(app, "Silent example")
+    app.navigationBars.buttons.firstMatch.tap()
+    let sessions = app.buttons["会话"]
+    XCTAssertTrue(sessions.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    sessions.tap()
+    XCTAssertTrue(sessions.wait(for: \.isSelected, toEqual: true, timeout: 5))
+    XCTAssertFalse(app.buttons["全部已读"].exists)
+    XCUIDevice.shared.press(.home)
+    // The fixture publishes its result twelve seconds after submission.
+    try await Task.sleep(for: .seconds(18))
+    app.activate()
+    XCTAssertTrue(sessions.wait(for: \.isSelected, toEqual: true, timeout: 5))
+    let result = app.buttons.matching(
+      NSPredicate(format: "identifier BEGINSWITH 'completed-' AND value == '未读'")
+    ).firstMatch
+    XCTAssertTrue(result.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    result.tap()
+    XCTAssertTrue(app.staticTexts["Silent result"].waitForExistence(timeout: 6))
+    for title in ["静默报告", "查看 silent.png"] {
+      let link = app.buttons[title].firstMatch
+      XCTAssertTrue(link.wait(for: \.isHittable, toEqual: true, timeout: 6), title)
+      link.tap()
+      XCTAssertTrue(app.buttons["从 Mac 重新下载"].firstMatch.waitForExistence(timeout: 6), title)
+      app.buttons["完成"].tap()
+    }
+    archiveExample(app, returningTo: "会话")
+  }
+
+  @MainActor
+  func testSilentCacheAndVideo() throws {
+    #if !targetEnvironment(simulator)
+      throw XCTSkip("仅使用隔离的模拟器相册")
+    #endif
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments += ["--verify-background"]
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 12))
+    app.buttons["设置"].tap()
+    let settings = app.buttons["后台接收与缓存"]
+    XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    settings.tap()
+    let toggle = app.switches["静默接收并缓存"].firstMatch
+    XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+    XCTAssertEqual(toggle.value as? String, "1")
+    XCTAssertTrue(app.staticTexts["系统后台刷新"].firstMatch.exists)
+    capture("background-settings")
+    app.buttons["完成"].tap()
+    app.buttons["项目"].tap()
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Desktop conversation"))
+      .firstMatch
+    XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    row.tap()
+    let refresh = app.buttons["从 Mac 重新下载"].firstMatch
+    for title in ["报告", "下载高清成品", "查看 参考图.PNG"] {
+      let link = app.buttons[title].firstMatch
+      if title == "查看 参考图.PNG", !link.isHittable {
+        app.scrollViews.firstMatch.swipeDown()
+      }
+      XCTAssertTrue(link.wait(for: \.isHittable, toEqual: true, timeout: 6), title)
+      link.tap()
+      XCTAssertTrue(refresh.waitForExistence(timeout: 6), title)
+      app.buttons["完成"].tap()
+    }
+    let video = app.buttons["视频"].firstMatch
+    XCTAssertTrue(video.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    video.tap()
+    let save = app.buttons["保存到相册"].firstMatch
+    XCTAssertTrue(save.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    XCTAssertTrue(app.buttons["存储到文件"].firstMatch.exists)
+    capture("received-video")
+    save.tap()
+    let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    let allow = system.alerts.firstMatch.buttons.matching(
+      NSPredicate(format: "label BEGINSWITH 'Allow' OR label BEGINSWITH '允许'")
+    ).firstMatch
+    if allow.waitForExistence(timeout: 4) { allow.tap() }
+    XCTAssertTrue(app.buttons["已保存"].firstMatch.waitForExistence(timeout: 12))
+    capture("saved-video")
+    app.buttons["完成"].tap()
+  }
+
+  @MainActor
   func testReceivedFiles() throws {
     #if !targetEnvironment(simulator)
       throw XCTSkip("仅使用隔离的模拟器相册和文件目录")
@@ -1711,13 +1803,13 @@ final class Flow: XCTestCase {
   // The suite shares a fixture catalog. Leave the project's three visible
   // slots free for subsequent navigation and queue tests.
   @MainActor
-  private func archiveExample(_ app: XCUIApplication) {
+  private func archiveExample(_ app: XCUIApplication, returningTo button: String = "项目组筛选") {
     app.buttons["会话菜单"].tap()
     let archive = app.buttons["归档会话"].firstMatch
     XCTAssertTrue(archive.wait(for: \.isEnabled, toEqual: true, timeout: 6))
     archive.tap()
     app.alerts.firstMatch.buttons["归档"].tap()
-    XCTAssertTrue(app.buttons["项目组筛选"].wait(for: \.isHittable, toEqual: true, timeout: 8))
+    XCTAssertTrue(app.buttons[button].wait(for: \.isHittable, toEqual: true, timeout: 8))
   }
 
   @MainActor

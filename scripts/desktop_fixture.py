@@ -1,4 +1,5 @@
 """Create a synthetic sidebar and a completed thread for XCUITest only."""
+import base64
 import json
 import os
 from pathlib import Path
@@ -62,9 +63,34 @@ plan.write_text("""# 产品迭代计划
 
 按影响范围整理问题，确认下一版的修复顺序。
 """, encoding="utf-8")
-# A type marker suffices for the file transfer test, no video codec required.
+# A half-second silent H.264 color swatch for the simulator's Photos import.
 movie = project / "短片.mp4"
-movie.write_bytes(b"\x00\x00\x00\x14ftypisom\x00\x00\x02\x00isom")
+movie.write_bytes(base64.b64decode("""
+AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAANhbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAAfQAAQAA
+AQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAgAAAox0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAAfQAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAA
+AAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAGAAAABAAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAH0AAAQAAABAAAAAAIE
+bWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAKABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRl
+b0hhbmRsZXIAAAABr21pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAA
+AQAAAW9zdGJsAAAAv3N0c2QAAAAAAAAAAQAAAK9hdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAGAAQABIAAAASAAAAAAA
+AAABFUxhdmM2Mi4xMS4xMDAgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAANWF2Y0MBZAAK/+EAGGdkAAqs2UYmwEQAAAMABAAA
+AwBAPEiWWAEABmjr48siwP34+AAAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAAAwcAAAAAAAAAAYc3R0cwAAAAAAAAAB
+AAAABAAACAAAAAAUc3RzcwAAAAAAAAABAAAAAQAAAChjdHRzAAAAAAAAAAMAAAABAAAQAAAAAAEAACAAAAAAAgAACAAAAAAc
+c3RzYwAAAAAAAAABAAAAAQAAAAQAAAABAAAAJHN0c3oAAAAAAAAAAAAAAAQAAALgAAAADwAAAAwAAAAMAAAAFHN0Y28AAAAA
+AAAAAQAAA5EAAABhdWR0YQAAAFltZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAAAAAAAAAAACxpbHN0AAAA
+JKl0b28AAAAcZGF0YQAAAAEAAAAATGF2ZjYyLjMuMTAwAAAACGZyZWUAAAMPbWRhdAAAAq0GBf//qdxF6b3m2Ui3lizYINkj
+7u94MjY0IC0gY29yZSAxNjUgcjMyMjIgYjM1NjA1YSAtIEguMjY0L01QRUctNCBBVkMgY29kZWMgLSBDb3B5bGVmdCAyMDAz
+LTIwMjUgLSBodHRwOi8vd3d3LnZpZGVvbGFuLm9yZy94MjY0Lmh0bWwgLSBvcHRpb25zOiBjYWJhYz0xIHJlZj0zIGRlYmxv
+Y2s9MTowOjAgYW5hbHlzZT0weDM6MHgxMTMgbWU9aGV4IHN1Ym1lPTcgcHN5PTEgcHN5X3JkPTEuMDA6MC4wMCBtaXhlZF9y
+ZWY9MSBtZV9yYW5nZT0xNiBjaHJvbWFfbWU9MSB0cmVsbGlzPTEgOHg4ZGN0PTEgY3FtPTAgZGVhZHpvbmU9MjEsMTEgZmFz
+dF9wc2tpcD0xIGNocm9tYV9xcF9vZmZzZXQ9LTIgdGhyZWFkcz0yIGxvb2thaGVhZF90aHJlYWRzPTEgc2xpY2VkX3RocmVh
+ZHM9MCBucj0wIGRlY2ltYXRlPTEgaW50ZXJsYWNlZD0wIGJsdXJheV9jb21wYXQ9MCBjb25zdHJhaW5lZF9pbnRyYT0wIGJm
+cmFtZXM9MyBiX3B5cmFtaWQ9MiBiX2FkYXB0PTEgYl9iaWFzPTAgZGlyZWN0PTEgd2VpZ2h0Yj0xIG9wZW5fZ29wPTAgd2Vp
+Z2h0cD0yIGtleWludD0yNTAga2V5aW50X21pbj04IHNjZW5lY3V0PTQwIGludHJhX3JlZnJlc2g9MCByY19sb29rYWhlYWQ9
+NDAgcmM9Y3JmIG1idHJlZT0xIGNyZj0yMy4wIHFjb21wPTAuNjAgcXBtaW49MCBxcG1heD02OSBxcHN0ZXA9NCBpcF9yYXRp
+bz0xLjQwIGFxPTE6MS4wMACAAAAAK2WIhAAQ//7mwPmWT6cd/WIbxPQLSLlJeKTDK3bcYp/IpTtD7z4LQOuNc60AAAALQZoj
+bEO//qmWWkAAAAAIQZ5BeId/AjcAAAAIAZ5iakO/AjY=
+"""))
 bundle = project / "dist/iphoneos/Example.app"
 bundle.mkdir(parents=True)
 with zipfile.ZipFile(bundle.with_suffix(".ipa"), "w") as package:
@@ -111,7 +137,7 @@ with sqlite3.connect(home / "thread_history_1.sqlite") as db:
                            "## My request:\nEarlier question"}]}
     answer = {"phase": "final_answer", "text":
               f"Earlier answer\n\n[下载高清成品](< {picture.as_uri()} >) · "
-              f"[查看编辑提示词](编辑%20提示词{home.parent.suffix}.txt) · [视频](短片.mp4)\n"
+              f"[查看编辑提示词](编辑%20提示词{home.parent.suffix}.txt) · [视频](短片.mp4) · [报告](output/pdf/课程-中文译本.pdf)\n"
               f"[真机安装包]({bundle}) · [查看计划]({plan.name})\n\n![示例](.local/share/成品 图.png)"}
     for key, item in [("u", prompt), ("a", answer)]:
         db.execute("UPDATE thread_items SET item_json=? WHERE item_id=?", (json.dumps(item), key))
