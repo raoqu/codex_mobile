@@ -326,8 +326,9 @@ private struct SharePreview: View {
   private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
   var body: some View {
     if files.count == 1, let file = files.first, file.thumbnail != nil {
-      DraftPhoto(file: file).frame(maxWidth: .infinity, maxHeight: 340)
-        .accessibilityLabel(file.displayName).accessibilityIdentifier("share-single")
+      DraftPreviewButton(file: file) {
+        DraftPhoto(file: file).frame(maxWidth: .infinity, maxHeight: 340)
+      }.accessibilityIdentifier("share-single")
     } else if files.allSatisfy({ $0.thumbnail == nil }) {
       VStack(spacing: 0) {
         ForEach(files) { file in

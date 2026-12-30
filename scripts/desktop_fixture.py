@@ -126,7 +126,11 @@ with sqlite3.connect(home / "thread_history_1.sqlite") as db:
         ('desktop-test','t1','a',5,'agentMessage','{"text":"Earlier answer","phase":"final_answer"}');
     """)
     reference = project / "参考图.PNG"
-    reference.write_bytes(picture.read_bytes())
+    # Keep the small original for native-pixel checks and pad two scrollable images.
+    wide = project / f"横图{home.parent.suffix}.png"
+    for path, height, width in [(wide, 960, 1920), (reference, 3840, 960)]:
+        subprocess.run(["sips", "-p", str(height), str(width), "--padColor", "268780",
+                        picture, "--out", path], check=True)
     prompt = {"content": [{"type": "localImage", "path": str(picture)},
                           {"type": "localImage", "path": str(reference)},
                           {"type": "text", "text":
@@ -138,7 +142,7 @@ with sqlite3.connect(home / "thread_history_1.sqlite") as db:
     answer = {"phase": "final_answer", "text":
               f"Earlier answer\n\n[下载高清成品](< {picture.as_uri()} >) · "
               f"[查看编辑提示词](编辑%20提示词{home.parent.suffix}.txt) · [视频](短片.mp4) · [报告](output/pdf/课程-中文译本.pdf)\n"
-              f"[真机安装包]({bundle}) · [查看计划]({plan.name})\n\n![示例](.local/share/成品 图.png)"}
+              f"[真机安装包]({bundle}) · [查看计划]({plan.name}) · [横图]({wide.name})\n\n![示例](.local/share/成品 图.png)"}
     for key, item in [("u", prompt), ("a", answer)]:
         db.execute("UPDATE thread_items SET item_json=? WHERE item_id=?", (json.dumps(item), key))
     for thread, title in active.items():

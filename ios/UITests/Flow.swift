@@ -304,8 +304,10 @@ final class Flow: XCTestCase {
       let link = app.buttons[title].firstMatch
       XCTAssertTrue(link.wait(for: \.isHittable, toEqual: true, timeout: 6), title)
       link.tap()
+      let image = title == "查看 silent.png"
+      if image { photoMenu(app) }
       XCTAssertTrue(app.buttons["从 Mac 重新下载"].firstMatch.waitForExistence(timeout: 6), title)
-      app.buttons["完成"].tap()
+      app.buttons[image ? "关闭预览" : "完成"].tap()
     }
     archiveExample(app, returningTo: "会话")
   }
@@ -338,13 +340,14 @@ final class Flow: XCTestCase {
     let refresh = app.buttons["从 Mac 重新下载"].firstMatch
     for title in ["报告", "下载高清成品", "查看 参考图.PNG"] {
       let link = app.buttons[title].firstMatch
-      if title == "查看 参考图.PNG", !link.isHittable {
+      if title == "查看 参考图.PNG" {
         app.scrollViews.firstMatch.swipeDown()
       }
       XCTAssertTrue(link.wait(for: \.isHittable, toEqual: true, timeout: 6), title)
       link.tap()
+      if title != "报告" { photoMenu(app) }
       XCTAssertTrue(refresh.waitForExistence(timeout: 6), title)
-      app.buttons["完成"].tap()
+      app.buttons[title == "报告" ? "完成" : "关闭预览"].tap()
     }
     let video = app.buttons["视频"].firstMatch
     XCTAssertTrue(video.wait(for: \.isHittable, toEqual: true, timeout: 6))
@@ -362,6 +365,147 @@ final class Flow: XCTestCase {
     XCTAssertTrue(app.buttons["已保存"].firstMatch.waitForExistence(timeout: 12))
     capture("saved-video")
     app.buttons["完成"].tap()
+  }
+
+  @MainActor
+  private func photoMenu(_ app: XCUIApplication) {
+    let menu = app.buttons["图片操作"].firstMatch
+    XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    menu.tap()
+    XCTAssertTrue(app.buttons["保存到相册"].firstMatch.waitForExistence(timeout: 5))
+  }
+
+  @MainActor
+  func testPhotoPreview() throws {
+    #if !targetEnvironment(simulator)
+      throw XCTSkip("仅使用隔离模拟器中的图片")
+    #endif
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Desktop conversation'"))
+      .firstMatch
+    XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    row.tap()
+    let photo = app.images["preview-image"].firstMatch
+    let screen = app.frame
+    let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    func openPhoto(_ label: String) {
+      let link = app.buttons[label].firstMatch
+      if label == "查看 参考图.PNG" { app.scrollViews.firstMatch.swipeDown() }
+      XCTAssertTrue(link.wait(for: \.isHittable, toEqual: true, timeout: 5), label)
+      link.tap()
+      XCTAssertTrue(photo.waitForExistence(timeout: 8))
+      XCTAssertTrue(app.navigationBars.allElementsBoundByIndex.allSatisfy { !$0.isHittable })
+    }
+
+    openPhoto("横图")
+    capture("photo-width")
+    XCTAssertEqual(photo.frame.width, screen.width, accuracy: 1)
+    XCTAssertEqual(photo.frame.height, screen.width / 2, accuracy: 1)
+    XCTAssertEqual(photo.frame.midY, screen.midY, accuracy: 1)
+    center.doubleTap()
+    capture("photo-height")
+    XCTAssertEqual(photo.frame.height, screen.height, accuracy: 1)
+    XCTAssertEqual(photo.frame.midX, screen.midX, accuracy: 2)
+    center.press(
+      forDuration: 0.08, thenDragTo: center.withOffset(CGVector(dx: -145, dy: 0)),
+      withVelocity: .default, thenHoldForDuration: 0.25)
+    capture("photo-pan")
+    XCTAssertLessThan(photo.frame.midX, screen.midX - 10)
+    center.doubleTap()
+    XCTAssertEqual(photo.frame.width, screen.width, accuracy: 1)
+    photo.pinch(withScale: 2, velocity: 2)
+    XCTAssertGreaterThan(photo.frame.width, screen.width * 1.2)
+    center.doubleTap()
+    XCTAssertEqual(photo.frame.width, screen.width, accuracy: 1)
+    center.press(forDuration: 0.7)
+    XCTAssertTrue(app.buttons["保存到相册"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["分享"].firstMatch.isHittable)
+    XCTAssertTrue(app.buttons["存储到文件"].firstMatch.isHittable)
+    capture("photo-actions")
+    app.buttons["关闭预览"].firstMatch.tap()
+    XCTAssertTrue(photo.waitForNonExistence(timeout: 5))
+
+    openPhoto("下载高清成品")
+    capture("photo-native")
+    let scale = XCUIScreen.main.screenshot().image.scale
+    XCTAssertEqual(photo.frame.width, 256 / scale, accuracy: 1)
+    XCTAssertEqual(photo.frame.midX, screen.midX, accuracy: 1)
+    XCTAssertEqual(photo.frame.midY, screen.midY, accuracy: 1)
+    center.doubleTap()
+    XCTAssertEqual(photo.frame.height, screen.height, accuracy: 1)
+    center.doubleTap()
+    XCTAssertEqual(photo.frame.width, 256 / scale, accuracy: 1)
+    center.tap()
+    XCTAssertTrue(photo.waitForNonExistence(timeout: 5))
+
+    openPhoto("查看 参考图.PNG")
+    capture("photo-long")
+    XCTAssertEqual(photo.frame.minY, 0, accuracy: 1)
+    XCTAssertEqual(photo.frame.width, screen.width, accuracy: 1)
+    center.doubleTap()
+    XCTAssertEqual(photo.frame.height, screen.height, accuracy: 1)
+    XCTAssertEqual(photo.frame.width, screen.height / 4, accuracy: 1)
+    center.doubleTap()
+    XCTAssertEqual(photo.frame.width, screen.width, accuracy: 1)
+    app.swipeUp()
+    XCTAssertLessThan(photo.frame.minY, -10)
+    // One flick may cover less than the remaining content on a tall screen.
+    for _ in 0..<4 {
+      if photo.frame.minY >= -1 { break }
+      app.swipeDown()
+      XCTAssertTrue(photo.exists)
+    }
+    XCTAssertEqual(photo.frame.minY, 0, accuracy: 1)
+    center.press(
+      forDuration: 0.08, thenDragTo: center.withOffset(CGVector(dx: 0, dy: 55)),
+      withVelocity: .slow, thenHoldForDuration: 0.3)
+    XCTAssertEqual(photo.frame.minY, 0, accuracy: 1)
+    app.swipeDown(velocity: .fast)
+    XCTAssertTrue(photo.waitForNonExistence(timeout: 5))
+  }
+
+  @MainActor
+  func testPhotoExportAndShare() throws {
+    #if !targetEnvironment(simulator)
+      throw XCTSkip("仅在隔离模拟器中打开导出和分享面板")
+    #endif
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Desktop conversation'"))
+      .firstMatch
+    XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    row.tap()
+    let wide = app.buttons["横图"].firstMatch
+    XCTAssertTrue(wide.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    wide.tap()
+    photoMenu(app)
+    app.buttons["存储到文件"].firstMatch.tap()
+    let save = app.buttons.matching(
+      NSPredicate(format: "label == 'Save' OR label == '存储' OR label == '保存'")
+    ).firstMatch
+    XCTAssertTrue(save.waitForExistence(timeout: 10))
+    capture("photo-files")
+    let local = app.otherElements.matching(
+      NSPredicate(format: "identifier CONTAINS 'com.apple.FileProvider.LocalStorage'")
+    ).firstMatch
+    if local.exists {
+      save.tap()
+    } else {
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03)).press(
+        forDuration: 0.1,
+        thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
+    }
+    XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+    if app.buttons["图片操作"].firstMatch.isHittable { photoMenu(app) }
+    let share = app.buttons["分享"].firstMatch
+    XCTAssertTrue(share.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    share.tap()
+    let target = app.cells.matching(NSPredicate(format: "label == '二狗子'")).firstMatch
+    XCTAssertTrue(target.wait(for: \.isHittable, toEqual: true, timeout: 20))
+    capture("photo-share")
   }
 
   @MainActor
@@ -390,6 +534,7 @@ final class Flow: XCTestCase {
     capture("received-ipa")
     app.buttons["完成"].firstMatch.tap()
     photos.element(boundBy: 1).tap()
+    photoMenu(app)
     let save = app.buttons["保存到相册"].firstMatch
     XCTAssertTrue(save.waitForExistence(timeout: 8))
     save.tap()
@@ -404,7 +549,7 @@ final class Flow: XCTestCase {
     }
     XCTAssertTrue(app.buttons["已保存"].firstMatch.waitForExistence(timeout: 8))
     capture("received-photo")
-    app.buttons["完成"].firstMatch.tap()
+    app.buttons["关闭预览"].firstMatch.tap()
     let textLink = app.buttons["查看编辑提示词"].firstMatch
     XCTAssertTrue(textLink.wait(for: \.isHittable, toEqual: true, timeout: 5))
     textLink.tap()
@@ -431,6 +576,7 @@ final class Flow: XCTestCase {
     let imageLink = app.buttons["下载高清成品"].firstMatch
     XCTAssertTrue(imageLink.wait(for: \.isHittable, toEqual: true, timeout: 5))
     imageLink.tap()
+    photoMenu(app)
     XCTAssertTrue(save.waitForExistence(timeout: 8))
 
     // Reopening a document or image after a cold launch uses the original,
@@ -443,6 +589,7 @@ final class Flow: XCTestCase {
     for link in [imageLink, package, textLink] {
       XCTAssertTrue(link.wait(for: \.isHittable, toEqual: true, timeout: 6))
       link.tap()
+      if link == imageLink { photoMenu(app) }
       XCTAssertTrue(refresh.waitForExistence(timeout: 6))
       if link == imageLink {
         XCTAssertTrue(save.exists)
@@ -454,7 +601,7 @@ final class Flow: XCTestCase {
         XCTAssertTrue(refresh.waitForNonExistence(timeout: 6))
         XCTAssertTrue(app.staticTexts["Offline file contents"].waitForExistence(timeout: 8))
       }
-      app.buttons["完成"].firstMatch.tap()
+      app.buttons[link == imageLink ? "关闭预览" : "完成"].firstMatch.tap()
     }
   }
 
@@ -2763,6 +2910,13 @@ final class Flow: XCTestCase {
       XCTAssertEqual(grid.count, 2)
       let mixed = label == "混合样例"
       capture(mixed ? "share-mixed" : "share-grid")
+      let image = app.images["preview-image"].firstMatch
+      if !mixed {
+        grid.firstMatch.tap()
+        XCTAssertTrue(image.waitForExistence(timeout: 8))
+        image.tap()
+        XCTAssertTrue(image.waitForNonExistence(timeout: 5))
+      }
       create.swipeLeft()
       let remove = app.buttons.matching(identifier: "remove-attachment")
       XCTAssertTrue(remove.firstMatch.waitForExistence(timeout: 5))
@@ -2771,6 +2925,15 @@ final class Flow: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH '预览 '")).count, mixed ? 1 : 2)
       if mixed { XCTAssertTrue(remove.element(boundBy: 1).label.contains("说明.txt")) }
       capture(mixed ? "share-mixed-draft" : "share-grid-draft")
+      if !mixed {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH '预览 '")).firstMatch.tap()
+        XCTAssertTrue(image.waitForExistence(timeout: 8))
+        photoMenu(app)
+        XCTAssertFalse(app.buttons["从 Mac 重新下载"].exists)
+        app.buttons["关闭预览"].firstMatch.tap()
+        XCTAssertTrue(image.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(remove.count, 2)
+      }
       app.navigationBars.buttons.firstMatch.tap()
       XCTAssertTrue(create.waitForNonExistence(timeout: 8))
       app.terminate()

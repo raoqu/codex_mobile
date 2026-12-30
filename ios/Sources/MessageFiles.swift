@@ -37,7 +37,7 @@ struct InlinePhoto: View {
     .buttonStyle(.plain)
     .accessibilityLabel("查看 " + file.name)
     .accessibilityValue(image != nil ? "缩略图已加载" : (failed ? "缩略图不可用" : "正在加载"))
-    .sheet(isPresented: $viewing) { FileViewer(file: file) }
+    .fullScreenCover(isPresented: $viewing) { FileViewer(file: file, image: true) }
     .task(id: client.online) {
       guard image == nil else { return }
       failed = false
@@ -132,6 +132,16 @@ struct Prose: View {
   var streaming = false
   @State private var selected: ChatFile?
 
+  @State private var photo: ChatFile?
+
+  private func open(_ file: ChatFile) {
+    if file.type.conforms(to: .image) {
+      photo = file
+    } else {
+      selected = file
+    }
+  }
+
   private struct LinkLabel {
     let label: String
     let file: ChatFile
@@ -216,13 +226,14 @@ struct Prose: View {
         \.openURL,
         OpenURLAction { url in
           if let file = ChatFile(job: job, url: url) {
-            selected = file
+            open(file)
             return .handled
           }
           return .systemAction
         }
       )
       .sheet(item: $selected) { FileViewer(file: $0) }
+      .fullScreenCover(item: $photo) { FileViewer(file: $0, image: true) }
   }
 
   private func inline(_ value: AttributedString) -> some View {
@@ -245,7 +256,7 @@ struct Prose: View {
     ForEach(links.indices, id: \.self) { i in
       let link = links[i]
       Button {
-        selected = link.file
+        open(link.file)
       } label: {
         HStack(spacing: 5) {
           Image(systemName: link.file.symbol).font(.subheadline)

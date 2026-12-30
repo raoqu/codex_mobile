@@ -344,31 +344,32 @@ struct DraftPreviewButton<Label: View>: View {
   @State private var showing = false
 
   var body: some View {
-    if file.thumbnail != nil || file.markdown != nil {
-      Button {
-        showing = true
-      } label: {
-        label().contentShape(Rectangle())
+    if file.thumbnail != nil {
+      button.fullScreenCover(isPresented: $showing) {
+        DraftImagePreview(draft: file).presentationBackground(.clear)
       }
-      .buttonStyle(.plain).accessibilityLabel("预览 " + file.displayName)
-      .sheet(isPresented: $showing) {
+    } else if let text = file.markdown {
+      button.sheet(isPresented: $showing) {
         NavigationStack {
-          Group {
-            if let text = file.markdown {
-              MarkdownPreview(text: text).accessibilityIdentifier("markdown-draft")
-            } else {
-              DraftPhoto(file: file)
+          MarkdownPreview(text: text).accessibilityIdentifier("markdown-draft")
+            .navigationTitle(file.displayName).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+              Button("完成") { showing = false }.accessibilityIdentifier("draft-preview-done")
             }
-          }
-          .navigationTitle(file.displayName).navigationBarTitleDisplayMode(.inline)
-          .toolbar {
-            Button("完成") { showing = false }.accessibilityIdentifier("draft-preview-done")
-          }
         }
       }
     } else {
       label()
     }
+  }
+
+  private var button: some View {
+    Button {
+      showing = true
+    } label: {
+      label().contentShape(Rectangle())
+    }
+    .buttonStyle(.plain).accessibilityLabel("预览 " + file.displayName)
   }
 }
 

@@ -55,6 +55,15 @@ final class ReceivedFile {
     }
   }
 
+  convenience init(draft: DraftFile) throws {
+    let source = URL.temporaryDirectory.appending(component: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: source) }
+    try draft.data.write(to: source, options: .withoutOverwriting)
+    try self.init(
+      source: source, name: draft.name, length: Int64(draft.data.count), preview: false,
+      cached: false)
+  }
+
   deinit { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
 
   func matches(_ media: ViewedFileCache.Media) -> Bool {
@@ -108,7 +117,7 @@ private struct QuickPreview: UIViewControllerRepresentable {
   func updateUIViewController(_ controller: QLPreviewController, context: Context) {}
 }
 
-private struct ExportFile: UIViewControllerRepresentable {
+struct ExportFile: UIViewControllerRepresentable {
   let file: ReceivedFile
   func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
     UIDocumentPickerViewController(forExporting: [file.url], asCopy: true)
@@ -116,8 +125,40 @@ private struct ExportFile: UIViewControllerRepresentable {
   func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
 }
 
+struct SaveToPhotos: View {
+  let file: ReceivedFile
+  @Binding var saving: Bool
+  @Binding var saved: Bool
+  @State private var photoError: String?
+
+  var body: some View {
+    Button {
+      saving = true
+      Task {
+        defer { saving = false }
+        do {
+          try await file.addToPhotos()
+          saved = true
+        } catch { photoError = error.localizedDescription }
+      }
+    } label: {
+      Label(saved ? "已保存" : "保存到相册", systemImage: saved ? "checkmark" : "arrow.down.to.line")
+    }
+    .disabled(saving || saved)
+    .alert(
+      "保存失败",
+      isPresented: Binding(get: { photoError != nil }, set: { if !$0 { photoError = nil } })
+    ) {
+      Button("好") { photoError = nil }
+    } message: {
+      Text(photoError ?? "")
+    }
+  }
+}
+
 struct FileViewer: View {
   let file: ChatFile
+  var image = false
   @EnvironmentObject private var client: Client
   @Environment(\.dismiss) private var dismiss
   @State private var received: ReceivedFile?
@@ -128,9 +169,47 @@ struct FileViewer: View {
   @State private var exporting = false
   @State private var saving = false
   @State private var saved = false
-  @State private var photoError: String?
 
   var body: some View {
+    Group {
+      if image, let received, received.photoResource == .photo {
+        PhotoPreview(file: received, online: client.online, reload: reload)
+      } else if image, received == nil {
+        ZStack(alignment: .topTrailing) {
+          Color.black.ignoresSafeArea()
+          waiting.frame(maxWidth: .infinity, maxHeight: .infinity)
+          Button("完成") { dismiss() }.padding()
+        }.preferredColorScheme(.dark).tint(.white).statusBarHidden()
+      } else {
+        document
+      }
+    }
+    .presentationBackground(image ? Color.clear : Color(uiColor: .systemBackground))
+    .onOpenURL { url in
+      if IncomingShare.identifier(url) != nil { dismiss() }
+    }
+    // Sharing a file back to this app may open a different chat behind the viewer.
+    .onChange(of: client.data.selected) { _, _ in dismiss() }
+    .task(id: attempt) {
+      guard received == nil else { return }
+      failure = nil
+      do {
+        received = try await client.receive(file, preview: false, reload: attempt > 0) {
+          progress = $0
+        }
+      } catch {
+        if !Task.isCancelled { failure = error.localizedDescription }
+      }
+    }
+  }
+
+  private func reload() {
+    received = nil
+    saved = false
+    attempt += 1
+  }
+
+  private var document: some View {
     NavigationStack {
       Group {
         if let received {
@@ -139,12 +218,7 @@ struct FileViewer: View {
             Divider()
             HStack(spacing: 20) {
               if received.photoResource != nil {
-                Button {
-                  save(received)
-                } label: {
-                  Label(
-                    saved ? "已保存" : "保存到相册", systemImage: saved ? "checkmark" : "photo.badge.plus")
-                }.disabled(saving || saved)
+                SaveToPhotos(file: received, saving: $saving, saved: $saved)
               }
               Button {
                 exporting = true
@@ -158,9 +232,7 @@ struct FileViewer: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
               if received.cached {
                 Button {
-                  self.received = nil
-                  saved = false
-                  attempt += 1
+                  reload()
                 } label: {
                   Image(systemName: "arrow.clockwise")
                 }
@@ -172,61 +244,43 @@ struct FileViewer: View {
               }.accessibilityLabel("分享或用其他应用打开")
             }
           }
-        } else if let failure {
-          ContentUnavailableView {
-            Label("无法接收文件", systemImage: "doc.badge.ellipsis")
-          } description: {
-            Text(failure)
-          } actions: {
-            Button("重试") { attempt += 1 }
-          }
         } else {
-          VStack(spacing: 12) {
-            FileProgress.Bar(step: progress).frame(maxWidth: 360)
-            if showPermissionHint, progress.kind == .download,
-              (progress.task?.countOfBytesReceived ?? 0) == 0
-            {
-              Text("如果 Mac 弹出文件夹访问请求，请在 Mac 上允许 host 读取该文件夹。")
-                .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            }
-          }.padding()
-            .task {
-              showPermissionHint = false
-              try? await Task.sleep(for: .seconds(3))
-              if !Task.isCancelled { showPermissionHint = true }
-            }
+          waiting
         }
-      }
-      .onOpenURL { url in
-        if IncomingShare.identifier(url) != nil { dismiss() }
       }
       .navigationTitle(received?.url.lastPathComponent ?? file.name)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .topBarLeading) { Button("完成") { dismiss() }.disabled(saving) }
       }
-      .alert(
-        "保存失败",
-        isPresented: Binding(get: { photoError != nil }, set: { if !$0 { photoError = nil } })
-      ) {
-        Button("好") { photoError = nil }
-      } message: {
-        Text(photoError ?? "")
-      }
     }
     .interactiveDismissDisabled(saving)
-    // Sharing a file back to this app may open a different chat behind the viewer.
-    .onChange(of: client.data.selected) { _, _ in dismiss() }
-    .task(id: attempt) {
-      guard received == nil else { return }
-      failure = nil
-      do {
-        received = try await client.receive(file, preview: false, reload: attempt > 0) {
-          progress = $0
-        }
-      } catch {
-        if !Task.isCancelled { failure = error.localizedDescription }
+  }
+
+  @ViewBuilder private var waiting: some View {
+    if let failure {
+      ContentUnavailableView {
+        Label("无法接收文件", systemImage: "doc.badge.ellipsis")
+      } description: {
+        Text(failure)
+      } actions: {
+        Button("重试") { attempt += 1 }
       }
+    } else {
+      VStack(spacing: 12) {
+        FileProgress.Bar(step: progress).frame(maxWidth: 360)
+        if showPermissionHint, progress.kind == .download,
+          (progress.task?.countOfBytesReceived ?? 0) == 0
+        {
+          Text("如果 Mac 弹出文件夹访问请求，请在 Mac 上允许 host 读取该文件夹。")
+            .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }
+      }.padding()
+        .task {
+          showPermissionHint = false
+          try? await Task.sleep(for: .seconds(3))
+          if !Task.isCancelled { showPermissionHint = true }
+        }
     }
   }
 
@@ -246,19 +300,6 @@ struct FileViewer: View {
         Label("已接收文件", systemImage: file.symbol)
       } description: {
         Text("此格式暂不支持预览。点右上角分享，选择其他应用打开，或存储到「文件」。")
-      }
-    }
-  }
-
-  private func save(_ received: ReceivedFile) {
-    saving = true
-    Task {
-      defer { saving = false }
-      do {
-        try await received.addToPhotos()
-        saved = true
-      } catch {
-        photoError = error.localizedDescription
       }
     }
   }

@@ -14,6 +14,7 @@ if [[ "${1:-}" = check ]]; then
   cat ios/Sources/{History,InlineSyntax,MessageMarkdown,ViewedFileCache,ChatFile,CachePlan}.swift scripts/cache-plan-check.swift | xcrun swift -
   cat ios/Sources/{ViewedFileCache,FileProgress}.swift scripts/file-cache-check.swift | xcrun swift -
   cat ios/Sources/InlineSyntax.swift ios/Sources/MessageMarkdown.swift scripts/markdown-check.swift | xcrun swift -
+  cat ios/Sources/PhotoCanvas.swift scripts/photo-check.swift | xcrun swift -
   scripts/check-menu.sh
   scripts/ios.sh Debug
   echo "Go, Codex 本地协议、TLS 中继和 iOS 模拟器构建检查通过"

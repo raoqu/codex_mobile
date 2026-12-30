@@ -12,7 +12,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.74、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.75、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.75（iOS 构建号 99）增加黑底全屏图片预览。执行 `IOS_DEVICE_ID=<真机UDID> ./deploy.sh ios` 覆盖安装主应用和扩展，沿用现有配对、Mac 主机与中继。回滚到 1.74 会恢复原有图片查看方式。
+
+`./dev.sh check` 中的 photo-check.swift 验证尺寸、双击定位与下滑判定。在隔离模拟器上运行 `SIMULATOR_ID=<模拟器UDID> ./dev.sh ui -only-testing:MobileUITests/Flow/testPhotoPreview -only-testing:MobileUITests/Flow/testPhotoExportAndShare -only-testing:MobileUITests/Flow/testReceivedFiles -only-testing:MobileUITests/Flow/testShareBatches`，检查小图、横图、长图、手势、保存和分享面板、缓存及草稿。测试会向模拟器相册写入样例，文件选择器位于「我的 iPhone」时还会导出测试图片。真机可用已有会话核对捏合、双击适高、顶部下滑与短拉回弹。
 
 1.74（iOS 构建号 98）接入 Apple 推送通知。空闲时执行 `./deploy.sh host` 更新 Mac，再用 `IOS_DEVICE_ID=<真机UDID> ./deploy.sh ios` 更新 iPhone，不用更新中继。主机尚未配置发送密钥时，仍可使用原有本地通知。回滚到 1.73 前在手机关闭 Apple 推送并确认主机已退订，避免旧手机同时发本地通知。
 
