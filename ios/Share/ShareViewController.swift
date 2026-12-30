@@ -50,6 +50,9 @@ final class ShareViewController: UIViewController {
 private struct ShareContent {
   var links = [URL]()
   var files = [DraftFile]()
+  var editedText: String?
+
+  var text: String { editedText ?? links.map { $0.absoluteString + " " }.joined() }
 
   static func load(
     _ providers: [NSItemProvider], reading: @MainActor ([URL], FileProgress) -> Void
@@ -166,20 +169,20 @@ private struct ShareDraft: View {
   let destination: ShareDestination
   let content: ShareContent
   let loading: FileProgress?
-  let options: (() -> Void)?
+  let actions: NewConversation.Share.Actions?
   let sendImmediately: Bool
   let finish: (SharedChat?) -> Void
   @StateObject private var client: Client
 
   init(
     _ destination: ShareDestination, content: ShareContent, sendImmediately: Bool,
-    loading: FileProgress? = nil, options: (() -> Void)? = nil,
+    loading: FileProgress? = nil, actions: NewConversation.Share.Actions? = nil,
     finish: @escaping (SharedChat?) -> Void
   ) {
     self.destination = destination
     self.content = content
     self.loading = loading
-    self.options = options
+    self.actions = actions
     self.sendImmediately = sendImmediately
     self.finish = finish
     _client = StateObject(wrappedValue: Client(sharing: destination.pair))
@@ -189,8 +192,8 @@ private struct ShareDraft: View {
     NewConversation(
       project: destination.project,
       share: .init(
-        destination: destination, links: content.links, files: content.files,
-        sendImmediately: sendImmediately, loading: loading, options: options,
+        destination: destination, text: content.text, linkDraft: !content.links.isEmpty,
+        files: content.files, sendImmediately: sendImmediately, loading: loading, actions: actions,
         cancel: { finish(nil) })
     ) { id in finish(SharedChat(pin: destination.pair.pin, chat: id, viaRelay: client.viaRelay)) }
     .environmentObject(client)
@@ -204,6 +207,7 @@ private struct ShareEntry: View {
   @State private var loading: FileProgress?
   @State private var destinations = [ShareDestination]()
   @State private var content = ShareContent()
+  @State private var edits: ShareContent?
   @State private var error: String?
 
   var body: some View {
@@ -214,7 +218,13 @@ private struct ShareEntry: View {
           // must always be chosen explicitly, even when it is the only action.
           ShareDraft(
             target, content: content, sendImmediately: false, loading: loading,
-            options: { path = [.options] }, finish: finish)
+            actions: .init(
+              options: { path = [.options] }, shortcuts: destinations.filter { $0.template != nil },
+              choose: { target, sendImmediately, text, files in
+                guard path.isEmpty, loading == nil else { return }
+                edits = ShareContent(links: content.links, files: files, editedText: text)
+                path.append(.draft(target.id, sendImmediately: sendImmediately))
+              }), finish: finish)
         } else {
           preview
         }
@@ -224,12 +234,16 @@ private struct ShareEntry: View {
         case .options: preview
         case .draft(let id, let sendImmediately):
           if let target = destinations.first(where: { $0.id == id }) {
-            ShareDraft(target, content: content, sendImmediately: sendImmediately, finish: finish)
+            ShareDraft(
+              target, content: edits ?? content, sendImmediately: sendImmediately, finish: finish)
           }
         }
       }
     }
     .tint(.iris)
+    .onChange(of: path) { _, path in
+      if path.isEmpty { edits = nil }
+    }
     .task {
       guard destinations.isEmpty, error == nil else { return }
       do {
@@ -316,8 +330,42 @@ private struct ShareEntry: View {
   }
 }
 
+struct ShareShortcuts: View {
+  let destination: ShareDestination
+  let shortcuts: [ShareDestination]
+  let edited: Bool
+  let choose: (ShareDestination, Bool) -> Void
+
+  var body: some View {
+    ScrollView {
+      VStack(spacing: 12) {
+        VStack(spacing: 4) {
+          Text(destination.project.name).font(.headline).lineLimit(2)
+          Text("\(destination.pair.label) · \(destination.project.displayGroup)")
+            .font(.subheadline).foregroundStyle(.secondary)
+        }.multilineTextAlignment(.center)
+        HStack {
+          Text("快捷功能").font(.subheadline.bold()).accessibilityAddTraits(.isHeader)
+          Spacer()
+          Text(edited ? "编辑后发送" : "轻点发送，横滑编辑").font(.caption).foregroundStyle(.secondary)
+        }.padding(.horizontal, 4)
+        VStack(spacing: 0) {
+          ForEach(shortcuts) { target in
+            if target.id != shortcuts.first?.id { Divider().padding(.leading, 50) }
+            let detail = "\(target.pair.label) · \(target.project.name)"
+            ShareRow(destination: target, detail: detail, editOnly: edited) { choose(target, $0) }
+              .accessibilityValue(detail)
+          }
+        }.clipShape(.rect(cornerRadius: 16))
+      }.frame(maxWidth: 600).padding(14)
+    }.scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.never)
+  }
+}
+
 private struct ShareRow: View {
   let destination: ShareDestination
+  var detail: String?
+  var editOnly = false
   let choose: (Bool) -> Void
   @GestureState private var offset: CGFloat = 0
   private var isTemplate: Bool { destination.template != nil }
@@ -336,8 +384,8 @@ private struct ShareRow: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(destination.title)
         .accessibilityAddTraits(.isButton)
-        .accessibilityHint("轻点发送，左右滑动可先编辑")
-        .accessibilityAction { choose(true) }
+        .accessibilityHint(editOnly ? "编辑后发送" : "轻点发送，左右滑动可先编辑")
+        .accessibilityAction { choose(!editOnly) }
         .accessibilityAction(named: "编辑后发送") { choose(false) }
     } else {
       Button {
@@ -359,7 +407,8 @@ private struct ShareRow: View {
         Text(destination.pair.label).font(.caption).foregroundStyle(.secondary)
       }
       Spacer(minLength: 0)
-      Image(systemName: isTemplate ? "paperplane" : "chevron.right")
+      if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+      Image(systemName: isTemplate ? (editOnly ? "pencil" : "paperplane") : "chevron.right")
         .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
     }
     .lineLimit(1).padding(.horizontal, 16).padding(.vertical, 5)
@@ -382,7 +431,7 @@ private struct ShareRow: View {
         case .first(let value):
           let delta = value.translation
           if abs(delta.width) > abs(delta.height) { choose(false) }
-        case .second: choose(true)
+        case .second: choose(!editOnly)
         }
       }
   }

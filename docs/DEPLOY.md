@@ -12,7 +12,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.67、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.67.1、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.67.1（iOS 构建号 89）在接收分享后的默认草稿中直接显示「快捷功能」及各自的主机和项目。用 `./deploy.sh ios` 覆盖安装主应用和分享扩展，保留配对、默认项目和快捷功能，无需更新 Mac 或中继。回滚后可从左上角「分享选项」使用快捷功能。隔离模拟器的 `Flow/testHostShareTemplates` 检查首屏顺序、横滑编辑、链接直发、改动文字或附件后的确认及返回保留草稿。用 `testHostSharing`、`testShareLink`、`testShareBatches` 和 `testShareExtension` 复查无快捷功能时的默认草稿、切换主机、预览和取消。
 
 1.67（iOS 构建号 88）增加 iPhone 任务完成本地通知。用 `./deploy.sh ios` 覆盖安装，沿用配对、主机与中继。真机首次发送任务成功后按系统提示允许通知，也可在「设置」→「任务完成通知」中开启、测试或前往系统通知设置。检查横幅、声音、锁定屏幕和专注模式。没有 APNs 依赖，系统结束后台接收后需要重新连接才能补报。回滚旧版会停止发送通知。`./dev.sh check` 验证去重与重连。使用隔离模拟器运行 `Flow/testTaskCompletionNotification` 检查权限、前台测试横幅、后台任务完成通知及点击返回，`Flow/testSessionCompletion` 检查已读行为。
 

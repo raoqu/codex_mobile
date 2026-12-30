@@ -10,12 +10,19 @@ struct SerialIndicator: View {
 // Only an explicit tap on a share template submits the initial draft.
 struct NewConversation: View {
   struct Share {
+    struct Actions {
+      let options: () -> Void
+      let shortcuts: [ShareDestination]
+      let choose: (ShareDestination, Bool, String, [DraftFile]) -> Void
+    }
+
     let destination: ShareDestination
-    let links: [URL]
+    let text: String
+    let linkDraft: Bool
     let files: [DraftFile]
     let sendImmediately: Bool
     let loading: FileProgress?
-    let options: (() -> Void)?
+    let actions: Actions?
     let cancel: () -> Void
   }
 
@@ -25,7 +32,7 @@ struct NewConversation: View {
   let didCreate: (String) -> Void
   @EnvironmentObject private var client: Client
   @FocusState private var focused: Bool
-  @State private var openedOptions = false
+  @State private var openedSharePage = false
   @State private var draft = ""
   @State private var files = [DraftFile]()
   @State private var reading: FileProgress?
@@ -62,8 +69,12 @@ struct NewConversation: View {
     _files = State(initialValue: share?.files ?? [])
     _sendOnOpen = State(
       initialValue: share?.sendImmediately == true && share?.destination.template != nil)
-    let links = share?.links.map { $0.absoluteString + " " }.joined() ?? ""
-    _draft = State(initialValue: links + (share?.destination.template?.prompt ?? ""))
+    var text = share?.text ?? ""
+    if let prompt = share?.destination.template?.prompt {
+      if let last = text.last, !last.isWhitespace { text += "\n" }
+      text += prompt
+    }
+    _draft = State(initialValue: text)
   }
 
   private var canSend: Bool {
@@ -109,17 +120,42 @@ struct NewConversation: View {
     }.multilineTextAlignment(.center).padding()
   }
 
+  @ViewBuilder private var header: some View {
+    #if SHARE_EXTENSION
+      if let share, let actions = share.actions, !actions.shortcuts.isEmpty {
+        // Once the draft changes, even a tap must allow review on the chosen host.
+        let edited = draft != share.text || files.map(\.id) != share.files.map(\.id)
+        ShareShortcuts(destination: share.destination, shortcuts: actions.shortcuts, edited: edited)
+        {
+          target, sendImmediately in
+          guard !importing, !sending else { return }
+          focused = false
+          openedSharePage = true
+          actions.choose(target, sendImmediately, draft, files)
+        }.disabled(importing || sending)
+      } else {
+        standardHeader
+      }
+    #else
+      standardHeader
+    #endif
+  }
+
+  private var standardHeader: some View {
+    ViewThatFits(in: .vertical) {
+      introduction
+      if showSuggestions {
+        ScrollView { introduction.frame(maxWidth: .infinity) }
+          .scrollDismissesKeyboard(.never)
+      } else {
+        Text(project.name).font(.headline).lineLimit(1)
+      }
+    }
+  }
+
   private var editor: some View {
     VStack(spacing: 0) {
-      ViewThatFits(in: .vertical) {
-        introduction
-        if showSuggestions {
-          ScrollView { introduction.frame(maxWidth: .infinity) }
-            .scrollDismissesKeyboard(.never)
-        } else {
-          Text(project.name).font(.headline).lineLimit(1)
-        }
-      }.frame(maxWidth: .infinity, maxHeight: .infinity)
+      header.frame(maxWidth: .infinity, maxHeight: .infinity)
       VStack(spacing: 8) {
         if share == nil && !client.online {
           Label("主机连接中，恢复后同步进度", systemImage: "wifi.exclamationmark")
@@ -145,7 +181,7 @@ struct NewConversation: View {
             draft: $draft, files: $files, reading: $reading, transfer: share?.loading ?? transfer,
             requestID: $requestID,
             focused: $focused, sending: sending, canSend: canSend, newChat: true,
-            sharing: share != nil, linkDraft: share?.links.isEmpty == false
+            sharing: share != nil, linkDraft: share?.linkDraft == true
           ) { _ in send() }
         }
       }.padding(.horizontal, 14).padding(.vertical, 8).background(.bar)
@@ -165,11 +201,11 @@ struct NewConversation: View {
         }
       #endif
       if let share {
-        if let options = share.options {
+        if let options = share.actions?.options {
           ToolbarItem(placement: .topBarLeading) {
             Button("分享选项", systemImage: "ellipsis.circle") {
               focused = false
-              openedOptions = true
+              openedSharePage = true
               options()
             }.disabled(sending || importing)
           }
@@ -193,7 +229,7 @@ struct NewConversation: View {
     .interactiveDismissDisabled(sending)
     // Refocusing during a navigation pop can leave the keyboard covering
     // the attachment strip inside the extension's remote hosting view.
-    .onAppear { focused = !templates && !openedOptions }
+    .onAppear { focused = !templates && !openedSharePage }
     .onChange(of: share?.loading != nil) { wasLoading, loading in
       if wasLoading, !loading, let share { files = share.files }
     }
