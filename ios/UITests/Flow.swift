@@ -526,6 +526,11 @@ final class Flow: XCTestCase {
         XCTAssertTrue(app.buttons["查看 " + name].firstMatch.exists)
         XCTAssertFalse(app.staticTexts[name].firstMatch.exists)
       }
+      let first = app.buttons["查看 成品 图.png"].firstMatch.frame
+      let second = app.buttons["查看 参考图.PNG"].firstMatch.frame
+      XCTAssertEqual(first.midY, second.midY, accuracy: 1)
+      XCTAssertLessThan(first.maxX, second.minX)
+      XCTAssertLessThan(second.maxY, app.staticTexts["Earlier question"].firstMatch.frame.minY)
       XCTAssertFalse(
         app.staticTexts.matching(
           NSPredicate(
@@ -2645,6 +2650,48 @@ final class Flow: XCTestCase {
       XCTAssertTrue(create.waitForNonExistence(timeout: 8))
       app.terminate()
     }
+  }
+
+  @MainActor
+  func testAttachmentFlow() throws {
+    #if !targetEnvironment(simulator)
+      throw XCTSkip("仅在模拟器使用分享样例")
+    #endif
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["--share-fixtures"]
+    app.launch()
+    let share = app.buttons["换行样例"].firstMatch
+    XCTAssertTrue(share.wait(for: \.isHittable, toEqual: true, timeout: 12))
+    share.tap()
+    openShareEntry(app).tap()
+    let photos = app.buttons.matching(NSPredicate(format: "value == '缩略图已加载'"))
+    XCTAssertTrue(photos.element(boundBy: 1).waitForExistence(timeout: 18))
+    let note = app.buttons.matching(NSPredicate(format: "label CONTAINS '说明.txt'")).firstMatch
+    let plan = app.buttons.matching(NSPredicate(format: "label CONTAINS '排期.markdown'")).firstMatch
+    XCTAssertTrue(note.isHittable && plan.isHittable)
+    let frames = photos.allElementsBoundByIndex.map(\.frame) + [note.frame, plan.frame]
+    XCTAssertEqual(frames.count, 4)
+    XCTAssertEqual(frames[0].midY, frames[1].midY, accuracy: 1)
+    for (current, next) in zip(frames, frames.dropFirst()) {
+      if abs(current.midY - next.midY) < 1 {
+        XCTAssertLessThan(current.maxX, next.minX)
+      } else {
+        XCTAssertLessThan(current.maxY, next.minY)
+        XCTAssertEqual(next.minX, frames[0].minX, accuracy: 1)
+      }
+    }
+    if frames.reduce(0, { $0 + $1.width }) > app.frame.width {
+      XCTAssertLessThan(frames[0].maxY, plan.frame.minY)
+    }
+    let prompt = app.scrollViews.staticTexts["请查看附件。"].firstMatch
+    XCTAssertLessThan(try XCTUnwrap(frames.map(\.maxY).max()), prompt.frame.minY)
+    capture("sent-attachment-flow")
+    note.tap()
+    XCTAssertTrue(app.staticTexts["Local test"].waitForExistence(timeout: 8))
+    app.buttons["完成"].firstMatch.tap()
+    XCTAssertTrue(app.staticTexts["Fixture complete"].firstMatch.waitForExistence(timeout: 40))
+    archiveExample(app)
   }
 
   @MainActor

@@ -26,6 +26,7 @@
                   "链接样例", item: URL(string: "https://example.invalid/a%20b?q=1&v=2#top")!,
                   preview: SharePreview("网页样例"))
                 ShareLink("文字链接", item: "https://example.invalid/from-text")
+                ShareLink("换行样例", items: images + [note, markdown])
               }
             }.buttonStyle(.borderedProminent)
           } else {

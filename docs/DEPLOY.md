@@ -12,7 +12,9 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.72、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.72.1、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.72.1（iOS 构建号 95）让同一条消息的图片和文件按顺序横排，宽度不足时自动换行。用 `./deploy.sh ios` 覆盖更新，重开历史会话即可生效，沿用现有配对、Mac 主机和中继。隔离模拟器上的 `Flow/testAttachmentFlow` 检查图文附件混排、换行和文件预览，`Flow/testDesktopHistory` 检查会话及回放中的双图并排，`WorkflowTests/testTemplateFlow` 复查任务模板的居中换行和点选。
 
 1.72（iOS 构建号 94）在控制中心直接提供 1 号和 2 号主机的新会话按钮。用 `./deploy.sh ios` 覆盖更新主应用和两个扩展，保留配对，无需升级 Mac 或中继。打开一次「二狗子」，在「我的主机」核对编号。控制中心点「＋」→「添加控制」，搜索「二狗子」，分别添加两个按钮。升级前已固定的按钮仍指向原主机，未固定的按钮默认打开 1 号。回滚至 1.71 会失去独立的 2 号入口，并恢复选机弹窗。
 

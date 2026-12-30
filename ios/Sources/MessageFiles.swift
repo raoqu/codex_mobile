@@ -32,7 +32,7 @@ struct InlinePhoto: View {
             }
           }.frame(maxWidth: compact ? 88 : 480).frame(height: compact ? 88 : 180)
         }
-      }.clipShape(.rect(cornerRadius: compact ? 10 : 16))
+      }.clipShape(.rect(cornerRadius: compact ? 10 : 16)).contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .accessibilityLabel("查看 " + file.name)
@@ -60,7 +60,7 @@ struct SentAttachments: View {
   @State private var selected: ChatFile?
   var body: some View {
     if let files, !files.isEmpty {
-      VStack(alignment: .leading, spacing: 6) {
+      WrappingLayout {
         ForEach(files.indices, id: \.self) { i in
           let attachment = files[i]
           if let file = ChatFile(job: job, attachment: attachment, index: i) {
@@ -102,17 +102,21 @@ struct PromptText: View {
       let prompt = DesktopPrompt(text, imageCount: attachments?.filter(\.image).count ?? 0)
     {
       VStack(alignment: .leading, spacing: 8) {
-        ForEach(prompt.files.indices, id: \.self) { index in
-          let path = prompt.files[index]
-          let name = (path as NSString).lastPathComponent
-          Label(name, systemImage: ChatFile.symbol(for: name))
-            .lineLimit(2).truncationMode(.middle)
-            .font(.subheadline.weight(.medium)).foregroundStyle(Color.iris)
-            .padding(.horizontal, 10).padding(.vertical, 7)
-            .background(Color.paper.opacity(0.8), in: .rect(cornerRadius: 10))
-            .contextMenu {
-              Button("复制文件路径", systemImage: "doc.on.doc") { UIPasteboard.general.string = path }
+        if !prompt.files.isEmpty {
+          WrappingLayout {
+            ForEach(prompt.files.indices, id: \.self) { index in
+              let path = prompt.files[index]
+              let name = (path as NSString).lastPathComponent
+              Label(name, systemImage: ChatFile.symbol(for: name))
+                .lineLimit(2).truncationMode(.middle)
+                .font(.subheadline.weight(.medium)).foregroundStyle(Color.iris)
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .background(Color.paper.opacity(0.8), in: .rect(cornerRadius: 10))
+                .contextMenu {
+                  Button("复制文件路径", systemImage: "doc.on.doc") { UIPasteboard.general.string = path }
+                }
             }
+          }
         }
         Text(prefix + InlineSyntax.prompt(prompt.request)).textSelection(.enabled)
       }
@@ -229,10 +233,7 @@ struct Prose: View {
         case .photo(let file):
           InlinePhoto(file: file).id(file.ref)
         case .links(let links):
-          ViewThatFits(in: .horizontal) {
-            HStack(spacing: 16) { buttons(links) }.fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .leading, spacing: 4) { buttons(links) }
-          }
+          WrappingLayout(spacing: 12) { buttons(links) }
         case .text(let paragraph):
           Text(paragraph).lineSpacing(4).textSelection(.enabled)
         }

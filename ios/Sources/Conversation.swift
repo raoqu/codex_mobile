@@ -391,13 +391,11 @@ struct Conversation: View {
             Spacer(minLength: 30)
             VStack(alignment: .leading, spacing: 8) {
               if !files.isEmpty {
-                ScrollView(.horizontal) {
-                  HStack {
-                    ForEach(files) { file in
-                      DraftTile(file: file).frame(width: 100, height: 100)
-                    }
+                WrappingLayout {
+                  ForEach(files) { file in
+                    DraftTile(file: file).frame(width: 100, height: 100)
                   }
-                }.scrollBounceBehavior(.basedOnSize)
+                }
               }
               Text(promptText).textSelection(.enabled)
               FileProgress.Bar(step: transfer ?? FileProgress("正在连接 Mac"))
