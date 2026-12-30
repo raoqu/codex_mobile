@@ -22,6 +22,26 @@ func checkPhotoLayout() {
   precondition(wide.shouldDismiss(distance: 50, velocity: 1200))
   precondition(wide.shouldDismiss(distance: 180, velocity: 0))
   precondition(!wide.shouldDismiss(distance: 180, velocity: -500))
+  precondition(!wide.overflows(at: wide.initial))
+  precondition(wide.overflows(at: wide.alternate))
+  precondition(wide.overflows(at: wide.alternate * 1.5))
+  precondition(tall.overflows(at: tall.initial) && !tall.overflows(at: tall.alternate))
+  let fastDown = CGPoint(x: 70, y: 1300)
+  for offset in [CGFloat(200), 0, -2] {
+    let pull = PhotoTopPull(offsetY: offset)
+    precondition(!pull.shouldDismiss(fingerVelocity: fastDown))
+  }
+  let short = PhotoTopPull(offsetY: -12)
+  let far = PhotoTopPull(offsetY: -600)
+  precondition(short.visibleGap > 0 && short.visibleGap < far.visibleGap && far.visibleGap < 24)
+  precondition(PhotoTopPull(offsetY: 0).visibleGap == 0)
+  precondition(short.shouldDismiss(fingerVelocity: fastDown))
+  for velocity in [
+    CGPoint.zero, CGPoint(x: 0, y: 400), CGPoint(x: 0, y: -1400),
+    CGPoint(x: 1700, y: 1100),
+  ] {
+    precondition(!far.shouldDismiss(fingerVelocity: velocity))
+  }
 }
 checkPhotoLayout()
 print("图片原始像素、适宽、适高、双击边界和下滑判定检查通过")

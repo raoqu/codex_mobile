@@ -451,17 +451,75 @@ final class Flow: XCTestCase {
     XCTAssertEqual(photo.frame.width, screen.width, accuracy: 1)
     app.swipeUp()
     XCTAssertLessThan(photo.frame.minY, -10)
-    // One flick may cover less than the remaining content on a tall screen.
-    for _ in 0..<4 {
-      if photo.frame.minY >= -1 { break }
-      app.swipeDown()
-      XCTAssertTrue(photo.exists)
-    }
-    XCTAssertEqual(photo.frame.minY, 0, accuracy: 1)
+    pullSlowlyToTop(app, photo: photo)
     center.press(
       forDuration: 0.08, thenDragTo: center.withOffset(CGVector(dx: 0, dy: 55)),
       withVelocity: .slow, thenHoldForDuration: 0.3)
     XCTAssertEqual(photo.frame.minY, 0, accuracy: 1)
+    app.swipeDown(velocity: .fast)
+    XCTAssertTrue(photo.waitForNonExistence(timeout: 5))
+  }
+
+  @MainActor
+  private func pullSlowlyToTop(_ app: XCUIApplication, photo: XCUIElement) {
+    let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+    let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+    for _ in 0..<5 {
+      if photo.frame.minY >= -1 { break }
+      start.press(
+        forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.25)
+      XCTAssertTrue(photo.exists)
+    }
+    XCTAssertEqual(photo.frame.minY, 0, accuracy: 1)
+  }
+
+  @MainActor
+  func testZoomedPhotoPull() throws {
+    #if !targetEnvironment(simulator)
+      throw XCTSkip("仅使用隔离模拟器中的图片")
+    #endif
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Desktop conversation'"))
+      .firstMatch
+    XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    row.tap()
+    let wide = app.buttons["横图"].firstMatch
+    let photo = app.images["preview-image"].firstMatch
+    let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    func openWidePhoto() {
+      XCTAssertTrue(wide.wait(for: \.isHittable, toEqual: true, timeout: 8))
+      wide.tap()
+      XCTAssertTrue(photo.waitForExistence(timeout: 8))
+      center.doubleTap()
+      XCTAssertEqual(photo.frame.height, app.frame.height, accuracy: 1)
+    }
+
+    openWidePhoto()
+    app.pinch(withScale: 2, velocity: 2)
+    let zoomed = photo.frame.size
+    XCTAssertGreaterThan(zoomed.height, app.frame.height * 1.5)
+    app.swipeUp(velocity: .fast)
+    XCTAssertLessThan(photo.frame.minY, -app.frame.height * 0.45)
+    // Lifting before reaching the edge must not close the image as it coasts.
+    app.swipeDown(velocity: .fast)
+    XCTAssertTrue(photo.exists)
+    pullSlowlyToTop(app, photo: photo)
+    center.press(
+      forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: 0, dy: 260)),
+      withVelocity: .slow, thenHoldForDuration: 0.25)
+    XCTAssertEqual(photo.frame.minY, 0, accuracy: 1)
+    XCTAssertEqual(photo.frame.height, zoomed.height, accuracy: 1)
+    // Start inside the image, then cross the top edge in a single fast pull.
+    center.press(
+      forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: 0, dy: -90)),
+      withVelocity: .slow, thenHoldForDuration: 0.25)
+    XCTAssertLessThan(photo.frame.minY, -30)
+    app.swipeDown(velocity: .fast)
+    XCTAssertTrue(photo.waitForNonExistence(timeout: 5))
+
+    openWidePhoto()
     app.swipeDown(velocity: .fast)
     XCTAssertTrue(photo.waitForNonExistence(timeout: 5))
   }

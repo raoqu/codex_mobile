@@ -12,7 +12,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.75、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.75.1、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.75.1（iOS 构建号 100）修复图片放大后向下拉无法退出的问题。执行 `IOS_DEVICE_ID=<真机UDID> ./deploy.sh ios` 覆盖更新，保留配对，无需更新 Mac 主机或中继。回滚到 1.75 后，放大到超出屏幕高度时需先缩小或轻点退出。
+
+`./dev.sh check` 验证越界回弹和手指速度方向。使用 `SIMULATOR_ID=<模拟器UDID> ./dev.sh ui -only-testing:MobileUITests/Flow/testZoomedPhotoPull -only-testing:MobileUITests/Flow/testPhotoPreview` 在隔离模拟器上检查放大、上下滚动、慢拉后回弹、同一次快速下拉越过顶部退出及横图适高后的下拉退出。
 
 1.75（iOS 构建号 99）增加黑底全屏图片预览。执行 `IOS_DEVICE_ID=<真机UDID> ./deploy.sh ios` 覆盖安装主应用和扩展，沿用现有配对、Mac 主机与中继。回滚到 1.74 会恢复原有图片查看方式。
 

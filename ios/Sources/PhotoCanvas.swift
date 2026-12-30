@@ -31,9 +31,29 @@ struct PhotoLayout {
       y: max(0, min(point.y - h / 2, pixels.height - h)), width: w, height: h)
   }
 
+  func overflows(at zoom: CGFloat) -> Bool {
+    pixels.height * zoom > screen.height + 0.5 || pixels.width * zoom > screen.width + 0.5
+  }
+
   func shouldDismiss(distance: CGFloat, velocity: CGFloat) -> Bool {
     guard distance > 12, velocity > -120 else { return false }
     return distance > min(160, screen.height * 0.18) || velocity > 850
+  }
+}
+
+// UIScrollView reports a negative vertical offset when the finger pulls the top
+// edge down. Keep its native scrolling physics but show only a small elastic gap.
+struct PhotoTopPull {
+  let distance: CGFloat
+
+  init(offsetY: CGFloat) {
+    distance = max(0, -offsetY)
+  }
+
+  var visibleGap: CGFloat { 24 * distance / (24 + distance) }
+
+  func shouldDismiss(fingerVelocity: CGPoint) -> Bool {
+    distance > 6 && fingerVelocity.y > 850 && fingerVelocity.y > abs(fingerVelocity.x)
   }
 }
 
@@ -81,6 +101,7 @@ struct PhotoLayout {
       private let photo = UIImageView()
       private var layout: PhotoLayout?
       private var anchor = CGPoint.zero
+      private var singleFingerPan = false
 
       init(_ owner: PhotoCanvas) {
         self.owner = owner
@@ -90,6 +111,7 @@ struct PhotoLayout {
         scroll.contentInsetAdjustmentBehavior = .never
         scroll.showsHorizontalScrollIndicator = false
         scroll.showsVerticalScrollIndicator = false
+        scroll.panGestureRecognizer.addTarget(self, action: #selector(scrollPan))
         addSubview(scroll)
         photo.image = owner.bitmap.image
         photo.isAccessibilityElement = true
@@ -149,10 +171,49 @@ struct PhotoLayout {
 
       func viewForZooming(in scrollView: UIScrollView) -> UIView? { photo }
 
+      private var oversized: Bool { layout?.overflows(at: scroll.zoomScale) == true }
+
+      func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
+        singleFingerPan = false
+      }
+
       func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        // A wide photo fitted to the screen height also needs vertical input.
+        scrollView.alwaysBounceVertical = oversized
         photo.center = CGPoint(
           x: max(scrollView.contentSize.width, scrollView.bounds.width) / 2,
           y: max(scrollView.contentSize.height, scrollView.bounds.height) / 2)
+      }
+
+      func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard oversized, !scrollView.isZooming else { return }
+        let pull = PhotoTopPull(offsetY: scrollView.contentOffset.y)
+        let middle = max(scrollView.contentSize.height, scrollView.bounds.height) / 2
+        photo.center.y = middle - (pull.distance - pull.visibleGap)
+      }
+
+      // Observe the same pan that scrolls the photo. A pull can cross the top
+      // mid-gesture, but momentum after the finger lifts must never dismiss.
+      @objc private func scrollPan(_ pan: UIPanGestureRecognizer) {
+        switch pan.state {
+        case .began:
+          singleFingerPan = pan.numberOfTouches == 1 && !scroll.isZooming
+        case .changed:
+          if pan.numberOfTouches > 1 { singleFingerPan = false }
+        case .ended:
+          defer { singleFingerPan = false }
+          guard oversized, singleFingerPan, !scroll.isZooming, !scroll.isZoomBouncing else {
+            return
+          }
+          let pull = PhotoTopPull(offsetY: scroll.contentOffset.y)
+          let velocity = pan.velocity(in: self)
+          if pull.shouldDismiss(fingerVelocity: velocity) {
+            owner.dragging(true)
+            finishPull(speed: velocity.y)
+          }
+        default:
+          singleFingerPan = false
+        }
       }
 
       @objc private func zoom(_ tap: UITapGestureRecognizer) {
@@ -176,11 +237,7 @@ struct PhotoLayout {
         guard gesture.view === self, let drag = gesture as? UIPanGestureRecognizer else {
           return super.gestureRecognizerShouldBegin(gesture)
         }
-        guard let layout,
-          !scroll.isZooming, scroll.contentOffset.y <= 0.5,
-          scroll.zoomScale <= layout.initial * 1.01
-            || scroll.contentSize.height <= bounds.height + 0.5
-        else { return false }
+        guard layout != nil, !oversized, !scroll.isZooming else { return false }
         let velocity = drag.velocity(in: self)
         return velocity.y > abs(velocity.x)
       }
@@ -204,15 +261,7 @@ struct PhotoLayout {
         case .ended, .cancelled, .failed:
           let speed = drag.velocity(in: self).y
           if drag.state == .ended && layout.shouldDismiss(distance: distance, velocity: speed) {
-            isUserInteractionEnabled = false
-            UIView.animate(withDuration: 0.16) {
-              self.alpha = 0
-              if !UIAccessibility.isReduceMotionEnabled {
-                self.scroll.transform.ty += min(220, max(60, speed * 0.12))
-              }
-            } completion: { _ in
-              self.close()
-            }
+            finishPull(speed: speed)
           } else {
             UIView.animate(
               withDuration: 0.32, delay: 0, usingSpringWithDamping: 0.86,
@@ -224,6 +273,18 @@ struct PhotoLayout {
             owner.dragging(false)
           }
         default: break
+        }
+      }
+
+      private func finishPull(speed: CGFloat) {
+        isUserInteractionEnabled = false
+        UIView.animate(withDuration: 0.16, delay: 0, options: .curveEaseOut) {
+          self.alpha = 0
+          if !UIAccessibility.isReduceMotionEnabled {
+            self.scroll.transform.ty += min(220, max(60, speed * 0.12))
+          }
+        } completion: { _ in
+          self.close()
         }
       }
     }
