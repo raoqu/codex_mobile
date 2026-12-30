@@ -12,7 +12,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.71、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.72、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.72（iOS 构建号 94）在控制中心直接提供 1 号和 2 号主机的新会话按钮。用 `./deploy.sh ios` 覆盖更新主应用和两个扩展，保留配对，无需升级 Mac 或中继。打开一次「二狗子」，在「我的主机」核对编号。控制中心点「＋」→「添加控制」，搜索「二狗子」，分别添加两个按钮。升级前已固定的按钮仍指向原主机，未固定的按钮默认打开 1 号。回滚至 1.71 会失去独立的 2 号入口，并恢复选机弹窗。
+
+`./dev.sh check` 检查独立控件标识、旧版入口、同名主机、编号稳定性、失效标识和项目选择。在 iOS 18 及以上的独立模拟器上将两个默认按钮添加到控制中心首页。用 `SIMULATOR_ID=<模拟器UDID> ./dev.sh ui -only-testing:MobileUITests/Flow/testSessionControls` 检查两个按钮能否分别直达 Studio、Notebook 隔离主机的新会话。未添加按钮时此测试会跳过。空白输入框、已发送的会话和同主机新建无需确认。输入草稿后点另一台主机，检查「取消」保留内容、「清空并切换」只打开目标草稿，返回不创建任务。勿使用真实主机测试发送。
 
 1.71（iOS 构建号 93）增加控制中心「AI 新会话」。使用 `./deploy.sh ios` 覆盖安装，保留配对和分享设置，无需升级 Mac 或中继。安装后打开一次「二狗子」同步主机。iOS 18 及以上可在控制中心多次添加该控件，点编辑中的按钮选主机，放宽显示名称。回滚到 1.70 将失去该入口。
 

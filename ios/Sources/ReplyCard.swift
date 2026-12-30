@@ -47,6 +47,7 @@ struct ReplyCard: View {
     }
     .padding(14).background(Color.paper, in: .rect(cornerRadius: 18))
     .disabled(sending || submitted)
+    .preference(key: UnsentInput.self, value: !submitted && !answers.isEmpty)
     .onChange(of: answers) { _, _ in requestID = UUID().uuidString }
   }
 

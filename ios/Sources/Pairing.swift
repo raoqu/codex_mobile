@@ -69,8 +69,10 @@ struct Pairing: View {
               }
               Text("切换主机后，原主机的任务会继续运行。").font(.footnote).foregroundStyle(.secondary)
               if #available(iOS 18, *) {
-                Label("在控制中心添加「AI 新会话」，点按编辑中的按钮选择主机。每台可单独添加，编号与这里一致。", systemImage: "plus.bubble")
-                  .font(.footnote).foregroundStyle(.secondary)
+                Label(
+                  "在控制中心搜索「二狗子」，按这里的编号添加新会话按钮。点按即可打开对应主机。", systemImage: "plus.bubble"
+                )
+                .font(.footnote).foregroundStyle(.secondary)
               }
             }
           }

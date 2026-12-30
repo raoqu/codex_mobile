@@ -9,10 +9,21 @@ extension SessionControlLaunch {
     if previous != directory {
       try Vault.writeValue(
         directory.isEmpty ? nil : try JSONEncoder().encode(directory), for: ControlHost.query)
-      ControlCenter.shared.reloadControls(ofKind: ControlHost.kind)
+      ControlCenter.shared.reloadAllControls()
     }
     if hosts != directory { hosts = directory }
     if pairs.isEmpty { target = nil }
+  }
+}
+
+// Only a Boolean leaves the conversation. Multiple editors (such as the
+// message composer and a reply card) can have independent unsent input.
+struct UnsentInput: PreferenceKey {
+  static let defaultValue = false
+
+  static func reduce(value: inout Bool, nextValue: () -> Bool) {
+    let next = nextValue()
+    value = value || next
   }
 }
 
@@ -20,61 +31,50 @@ struct SessionControlRouting: ViewModifier {
   @EnvironmentObject private var client: Client
   @Environment(\.scenePhase) private var phase
   @ObservedObject private var launch = SessionControlLaunch.shared
-  @State private var choosing = false
+  @State private var hasUnsentInput = false
   @State private var switching: ControlHost?
   let hostPin: String
-  let confirmSwitch: Bool
   let open: () -> Void
 
   func body(content: Content) -> some View {
     content
+      .onPreferenceChange(UnsentInput.self) { hasUnsentInput = $0 }
       .onChange(of: phase == .active ? launch.target : nil, initial: true) { _, id in
         guard let id, client.pair?.pin == hostPin else { return }
         switching = nil
-        choosing = false
-        if id == ControlHost.choose.id {
-          launch.target = nil
-          choosing = true
-        } else {
-          route(id)
-        }
-      }
-      .confirmationDialog("选择新会话主机", isPresented: $choosing, titleVisibility: .visible) {
-        ForEach(launch.hosts) { host in
-          Button(host.title) { launch.target = host.id }
-        }
-      } message: {
-        Text("也可以在控制中心编辑这个按钮，固定一台主机。")
+        route(id)
       }
       .alert(
-        "切换主机并新建会话？",
+        "清空未发送的内容并切换主机？",
         isPresented: Binding(get: { switching != nil }, set: { if !$0 { switching = nil } }),
         presenting: switching
       ) { host in
-        Button("切换主机") { route(host.id, confirmed: true) }
+        Button("清空并切换", role: .destructive) { route(host.id, confirmed: true) }
         Button("取消", role: .cancel) {}
       } message: { host in
-        Text("将切换到「\(host.title)」。当前页面未发送的内容会丢失。")
+        Text("将清空当前草稿，在「\(host.title)」上打开新会话。")
       }
   }
 
-  private func route(_ id: String, confirmed: Bool = false) {
-    guard let pair = client.hosts.first(where: { ControlHost.identifier($0.pin) == id }) else {
+  private func route(_ requested: String, confirmed: Bool = false) {
+    let target = ControlHost.resolve(requested, in: launch.hosts)
+    guard let pair = client.hosts.first(where: { ControlHost.identifier($0.pin) == target.id })
+    else {
       launch.target = nil
-      client.alert = "该主机已移除，请在控制中心编辑按钮，重新选择主机。"
+      client.alert = "该按钮对应的主机尚未配对或已移除，请在「我的主机」中核对编号。"
       return
     }
     if pair.pin == hostPin {
       launch.target = nil
       open()
-    } else if confirmSwitch && !confirmed {
+    } else if hasUnsentInput && !confirmed {
       launch.target = nil
-      switching = ControlHost.resolve(id, in: launch.hosts)
+      switching = target
     } else {
       do {
         try client.activate(pair)
         // The new host's navigation stack consumes the request on mount.
-        launch.target = id
+        launch.target = target.id
       } catch {
         launch.target = nil
         client.alert = error.localizedDescription

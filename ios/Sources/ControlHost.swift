@@ -8,8 +8,16 @@ struct ControlHost: Codable, Equatable, Identifiable, Sendable {
   let name: String
   let number: Int
 
-  static let choose = Self(id: "choose", name: "AI 新会话", number: 0)
   static let kind = "NewSessionControl"
+
+  static func kind(for number: Int) -> String {
+    number == 1 ? kind : "\(kind).\(number)"
+  }
+
+  static func button(_ number: Int, in hosts: [Self]) -> Self {
+    hosts.first { $0.number == number }
+      ?? Self(id: "unpaired:\(number)", name: "主机", number: number)
+  }
 
   static func identifier(_ pin: String) -> String {
     Data(SHA256.hash(data: Data(("session-control:" + pin).utf8))).base64EncodedString()
@@ -18,7 +26,6 @@ struct ControlHost: Codable, Equatable, Identifiable, Sendable {
   var title: String { number > 0 ? "\(number) · \(name)" : name }
   var symbol: String {
     switch number {
-    case 0: return "plus.bubble"
     case 1...50: return "\(number).circle"
     case 51...100: return "\(number - 50).square"
     case 101...: return "plus.bubble"
@@ -27,8 +34,9 @@ struct ControlHost: Codable, Equatable, Identifiable, Sendable {
   }
 
   static func resolve(_ id: String, in hosts: [Self]) -> Self {
-    if id == choose.id { return choose }
-    return hosts.first { $0.id == id } ?? Self(id: id, name: "请重新选择主机", number: -1)
+    // A cached, unconfigured 1.71 button can still send the old ID.
+    if id == "choose" { return button(1, in: hosts) }
+    return hosts.first { $0.id == id } ?? Self(id: id, name: "主机已移除", number: -1)
   }
 
   static func updating(_ previous: [Self], with pairs: [(pin: String, name: String?)]) -> [Self] {

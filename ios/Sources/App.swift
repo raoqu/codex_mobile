@@ -405,7 +405,7 @@ private struct WorkspaceTabs: View {
       }
     }
     .modifier(
-      SessionControlRouting(hostPin: hostPin, confirmSwitch: !path.isEmpty) {
+      SessionControlRouting(hostPin: hostPin) {
         settings = false
         grouping = nil
         searching = false

@@ -263,6 +263,12 @@ struct MessageComposer: View {
       Color.paper, in: .rect(cornerRadius: 23)
     )
     .overlay { RoundedRectangle(cornerRadius: 23).stroke(Color.secondary.opacity(0.16)) }
+    .preference(
+      key: UnsentInput.self,
+      value: !sending
+        && (reading != nil || !files.isEmpty
+          || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    )
   }
 }
 

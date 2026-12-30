@@ -1192,6 +1192,76 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testSessionControls() throws {
+    #if !targetEnvironment(simulator)
+      throw XCTSkip("仅在隔离模拟器上验证控制中心")
+    #endif
+    guard #available(iOS 18, *) else { throw XCTSkip("控制中心需要 iOS 18") }
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
+    let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    let studio = system.buttons["NewSessionControl"]
+    let notebook = system.buttons["NewSessionControl.2"]
+    let input = app.descendants(matching: .any)["composer"].firstMatch
+    let confirm = app.alerts.buttons["清空并切换"]
+
+    func showControls() {
+      let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.001))
+      origin.press(
+        forDuration: 0.1,
+        thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.7)))
+    }
+    func tap(_ button: XCUIElement) {
+      XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 8))
+      button.tap()
+    }
+    func checkDraft(_ host: String) {
+      let match = NSPredicate(format: "label BEGINSWITH %@", host + " · ")
+      XCTAssertTrue(app.staticTexts.matching(match).firstMatch.waitForExistence(timeout: 10))
+      XCTAssertTrue(input.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      XCTAssertFalse(app.alerts.firstMatch.exists)
+      XCTAssertFalse(app.buttons["发送到任务队列"].isEnabled)
+    }
+
+    showControls()
+    guard studio.waitForExistence(timeout: 5), notebook.waitForExistence(timeout: 5) else {
+      throw XCTSkip("请先将两个新会话按钮添加到模拟器控制中心首页")
+    }
+    capture("session-controls")
+    tap(notebook)
+    checkDraft("Notebook")
+    showControls()
+    tap(studio)
+    checkDraft("Studio")
+    input.tap()
+    input.typeText("keep my draft")
+    showControls()
+    tap(studio)
+    checkDraft("Studio")
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(input.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    XCTAssertEqual(input.value as? String, "keep my draft")
+    showControls()
+    tap(notebook)
+    XCTAssertTrue(confirm.waitForExistence(timeout: 6))
+    capture("session-control-confirmation")
+    app.alerts.buttons["取消"].tap()
+    XCTAssertTrue(input.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    XCTAssertEqual(input.value as? String, "keep my draft")
+    showControls()
+    tap(notebook)
+    tap(confirm)
+    checkDraft("Notebook")
+    showControls()
+    tap(studio)
+    checkDraft("Studio")
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 8))
+  }
+
+  @MainActor
   func testHostSwitch() throws {
     continueAfterFailure = false
     let app = XCUIApplication()
