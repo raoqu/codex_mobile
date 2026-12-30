@@ -10,19 +10,10 @@ struct SerialIndicator: View {
 // Only an explicit tap on a share template submits the initial draft.
 struct NewConversation: View {
   struct Share {
-    struct Actions {
-      let options: () -> Void
-      let shortcuts: [ShareDestination]
-      let choose: (ShareDestination, Bool, String, [DraftFile]) -> Void
-    }
-
     let destination: ShareDestination
-    let text: String
-    let linkDraft: Bool
+    let links: [URL]
     let files: [DraftFile]
     let sendImmediately: Bool
-    let loading: FileProgress?
-    let actions: Actions?
     let cancel: () -> Void
   }
 
@@ -32,12 +23,11 @@ struct NewConversation: View {
   let didCreate: (String) -> Void
   @EnvironmentObject private var client: Client
   @FocusState private var focused: Bool
-  @State private var openedSharePage = false
   @State private var draft = ""
   @State private var files = [DraftFile]()
   @State private var reading: FileProgress?
   @State private var transfer: FileProgress?
-  private var importing: Bool { reading != nil || share?.loading != nil }
+  private var importing: Bool { reading != nil }
   @State private var sending = false
   @State private var templates: Bool
   #if !SHARE_EXTENSION
@@ -69,30 +59,14 @@ struct NewConversation: View {
     _files = State(initialValue: share?.files ?? [])
     _sendOnOpen = State(
       initialValue: share?.sendImmediately == true && share?.destination.template != nil)
-    var text = share?.text ?? ""
-    if let prompt = share?.destination.template?.prompt {
-      if let last = text.last, !last.isWhitespace { text += "\n" }
-      text += prompt
-    }
-    _draft = State(initialValue: text)
+    let links = share?.links.map { $0.absoluteString + " " }.joined() ?? ""
+    _draft = State(initialValue: links + (share?.destination.template?.prompt ?? ""))
   }
 
   private var canSend: Bool {
     guard !sending, !importing, project.readOnly != true else { return false }
     if share == nil && (!client.online || client.replaying) { return false }
     return !files.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-  }
-
-  var body: some View {
-    if sendOnOpen {
-      FileProgress.Bar(step: transfer ?? FileProgress("正在发送"))
-        .frame(maxWidth: 360).padding()
-        .navigationBarBackButtonHidden()
-        .interactiveDismissDisabled()
-        .onAppear { send() }
-    } else {
-      editor
-    }
   }
 
   private var showSuggestions: Bool {
@@ -120,42 +94,17 @@ struct NewConversation: View {
     }.multilineTextAlignment(.center).padding()
   }
 
-  @ViewBuilder private var header: some View {
-    #if SHARE_EXTENSION
-      if let share, let actions = share.actions, !actions.shortcuts.isEmpty {
-        // Once the draft changes, even a tap must allow review on the chosen host.
-        let edited = draft != share.text || files.map(\.id) != share.files.map(\.id)
-        ShareShortcuts(destination: share.destination, shortcuts: actions.shortcuts, edited: edited)
-        {
-          target, sendImmediately in
-          guard !importing, !sending else { return }
-          focused = false
-          openedSharePage = true
-          actions.choose(target, sendImmediately, draft, files)
-        }.disabled(importing || sending)
-      } else {
-        standardHeader
-      }
-    #else
-      standardHeader
-    #endif
-  }
-
-  private var standardHeader: some View {
-    ViewThatFits(in: .vertical) {
-      introduction
-      if showSuggestions {
-        ScrollView { introduction.frame(maxWidth: .infinity) }
-          .scrollDismissesKeyboard(.never)
-      } else {
-        Text(project.name).font(.headline).lineLimit(1)
-      }
-    }
-  }
-
-  private var editor: some View {
+  var body: some View {
     VStack(spacing: 0) {
-      header.frame(maxWidth: .infinity, maxHeight: .infinity)
+      ViewThatFits(in: .vertical) {
+        introduction
+        if showSuggestions {
+          ScrollView { introduction.frame(maxWidth: .infinity) }
+            .scrollDismissesKeyboard(.never)
+        } else {
+          Text(project.name).font(.headline).lineLimit(1)
+        }
+      }.frame(maxWidth: .infinity, maxHeight: .infinity)
       VStack(spacing: 8) {
         if share == nil && !client.online {
           Label("主机连接中，恢复后同步进度", systemImage: "wifi.exclamationmark")
@@ -171,17 +120,17 @@ struct NewConversation: View {
         } else {
           if let share, !share.files.isEmpty, files.isEmpty {
             Button("恢复分享的附件", systemImage: "arrow.uturn.backward") { files = share.files }
-              .disabled(importing)
+              .disabled(importing || sending)
           }
           if share != nil, let error = client.alert {
             Label(error, systemImage: "exclamationmark.circle")
               .font(.footnote).foregroundStyle(Color.errorText)
           }
           MessageComposer(
-            draft: $draft, files: $files, reading: $reading, transfer: share?.loading ?? transfer,
+            draft: $draft, files: $files, reading: $reading, transfer: transfer,
             requestID: $requestID,
             focused: $focused, sending: sending, canSend: canSend, newChat: true,
-            sharing: share != nil, linkDraft: share?.linkDraft == true
+            sharing: share != nil, linkDraft: share?.links.isEmpty == false
           ) { _ in send() }
         }
       }.padding(.horizontal, 14).padding(.vertical, 8).background(.bar)
@@ -201,15 +150,6 @@ struct NewConversation: View {
         }
       #endif
       if let share {
-        if let options = share.actions?.options {
-          ToolbarItem(placement: .topBarLeading) {
-            Button("分享选项", systemImage: "ellipsis.circle") {
-              focused = false
-              openedSharePage = true
-              options()
-            }.disabled(sending || importing)
-          }
-        }
         ToolbarItem(placement: .topBarTrailing) {
           Button("取消", action: share.cancel).disabled(sending)
         }
@@ -225,13 +165,17 @@ struct NewConversation: View {
         }
       }
     }
-    .navigationBarBackButtonHidden(sending)
-    .interactiveDismissDisabled(sending)
-    // Refocusing during a navigation pop can leave the keyboard covering
-    // the attachment strip inside the extension's remote hosting view.
-    .onAppear { focused = !templates && !openedSharePage }
-    .onChange(of: share?.loading != nil) { wasLoading, loading in
-      if wasLoading, !loading, let share { files = share.files }
+    .navigationBarBackButtonHidden(sending || sendOnOpen)
+    .interactiveDismissDisabled(sending || sendOnOpen)
+    .onAppear {
+      // A shortcut uses the same composer as a manual send. Consume it once,
+      // before connecting, so a failed request stays editable without replay.
+      if sendOnOpen {
+        sendOnOpen = false
+        send()
+      } else if !sending {
+        focused = !templates
+      }
     }
     #if !SHARE_EXTENSION
       .sheet(item: $staged, onDismiss: { focused = true }) { template in
@@ -297,10 +241,8 @@ struct NewConversation: View {
         }
       } catch is CancellationError {
         sending = false
-        sendOnOpen = false
       } catch {
         sending = false
-        sendOnOpen = false
         client.alert = error.localizedDescription
       }
     }

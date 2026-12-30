@@ -217,6 +217,7 @@ final class Client: ObservableObject {
         project.readOnly != true, try ShareDestination.readAll().contains(target)
       else { throw Failure("分享设置已更改或项目不可用，请在「设置」中确认分享目标后重新分享。") }
       if project.desktop == true, let issue = data.syncIssue { throw Failure(issue) }
+      if files.isEmpty { progress(FileProgress("正在发送")) }
       let result = try await create(
         project: project.id, prompt: prompt, id: id, files: files, progress: progress)
       guard result.queued else { throw Failure("主机未确认任务，请在应用中检查会话。") }

@@ -50,12 +50,9 @@ final class ShareViewController: UIViewController {
 private struct ShareContent {
   var links = [URL]()
   var files = [DraftFile]()
-  var editedText: String?
-
-  var text: String { editedText ?? links.map { $0.absoluteString + " " }.joined() }
 
   static func load(
-    _ providers: [NSItemProvider], reading: @MainActor ([URL], FileProgress) -> Void
+    _ providers: [NSItemProvider], reading: @MainActor (FileProgress) -> Void
   ) async throws -> Self {
     guard !providers.isEmpty else { throw Failure("没有收到链接或附件，请重新分享。") }
     guard providers.count <= DraftFile.maximumCount else { throw Failure("每次最多分享 8 项内容。") }
@@ -89,11 +86,10 @@ private struct ShareContent {
       if !content.links.contains(url) { content.links.append(url) }
     }
     if !attachments.isEmpty {
-      let links = content.links
       content.files = try await DraftFile.batch(Array(attachments.enumerated())) {
         index, provider in
         let step = FileProgress("正在读取分享", .reading(index, attachments.count), total: 1)
-        await reading(links, step)
+        await reading(step)
         return try await DraftFile.shared(by: provider, progress: step.units)
       }
     }
@@ -160,29 +156,24 @@ extension DraftFile {
 }
 
 // The preview and draft refer to the same batch. Providers are read once.
-private enum ShareChoice: Hashable {
-  case options
-  case draft(String, sendImmediately: Bool)
+private struct ShareChoice: Hashable {
+  let id: String
+  let sendImmediately: Bool
 }
 
 private struct ShareDraft: View {
   let destination: ShareDestination
   let content: ShareContent
-  let loading: FileProgress?
-  let actions: NewConversation.Share.Actions?
   let sendImmediately: Bool
   let finish: (SharedChat?) -> Void
   @StateObject private var client: Client
 
   init(
     _ destination: ShareDestination, content: ShareContent, sendImmediately: Bool,
-    loading: FileProgress? = nil, actions: NewConversation.Share.Actions? = nil,
     finish: @escaping (SharedChat?) -> Void
   ) {
     self.destination = destination
     self.content = content
-    self.loading = loading
-    self.actions = actions
     self.sendImmediately = sendImmediately
     self.finish = finish
     _client = StateObject(wrappedValue: Client(sharing: destination.pair))
@@ -192,8 +183,8 @@ private struct ShareDraft: View {
     NewConversation(
       project: destination.project,
       share: .init(
-        destination: destination, text: content.text, linkDraft: !content.links.isEmpty,
-        files: content.files, sendImmediately: sendImmediately, loading: loading, actions: actions,
+        destination: destination, links: content.links, files: content.files,
+        sendImmediately: sendImmediately,
         cancel: { finish(nil) })
     ) { id in finish(SharedChat(pin: destination.pair.pin, chat: id, viaRelay: client.viaRelay)) }
     .environmentObject(client)
@@ -203,47 +194,23 @@ private struct ShareDraft: View {
 private struct ShareEntry: View {
   let providers: [NSItemProvider]
   let finish: (SharedChat?) -> Void
-  @State private var path = [ShareChoice]()
-  @State private var loading: FileProgress?
+  @State private var choice: ShareChoice?
+  @State private var loading = FileProgress("正在读取分享内容")
   @State private var destinations = [ShareDestination]()
   @State private var content = ShareContent()
-  @State private var edits: ShareContent?
   @State private var error: String?
 
   var body: some View {
-    NavigationStack(path: $path) {
-      Group {
-        if error == nil, let target = destinations.first, target.template == nil {
-          // The first enabled default follows the current host. A shortcut
-          // must always be chosen explicitly, even when it is the only action.
-          ShareDraft(
-            target, content: content, sendImmediately: false, loading: loading,
-            actions: .init(
-              options: { path = [.options] }, shortcuts: destinations.filter { $0.template != nil },
-              choose: { target, sendImmediately, text, files in
-                guard path.isEmpty, loading == nil else { return }
-                edits = ShareContent(links: content.links, files: files, editedText: text)
-                path.append(.draft(target.id, sendImmediately: sendImmediately))
-              }), finish: finish)
-        } else {
-          preview
-        }
-      }
-      .navigationDestination(for: ShareChoice.self) { action in
-        switch action {
-        case .options: preview
-        case .draft(let id, let sendImmediately):
-          if let target = destinations.first(where: { $0.id == id }) {
+    NavigationStack {
+      preview
+        .navigationDestination(item: $choice) { action in
+          if let target = destinations.first(where: { $0.id == action.id }) {
             ShareDraft(
-              target, content: edits ?? content, sendImmediately: sendImmediately, finish: finish)
+              target, content: content, sendImmediately: action.sendImmediately, finish: finish)
           }
         }
-      }
     }
     .tint(.iris)
-    .onChange(of: path) { _, path in
-      if path.isEmpty { edits = nil }
-    }
     .task {
       guard destinations.isEmpty, error == nil else { return }
       do {
@@ -251,15 +218,9 @@ private struct ShareEntry: View {
         guard !targets.isEmpty else {
           throw Failure("请先在「二狗子」中连接主机，并在「设置」中确认默认项目。")
         }
-        let batch = try await ShareContent.load(providers) { links, step in
-          guard !Task.isCancelled else { return }
-          content.links = links
-          loading = step
-          destinations = targets
-        }
+        let batch = try await ShareContent.load(providers) { loading = $0 }
         try Task.checkCancellation()
         content = batch
-        loading = nil
         destinations = targets
       } catch is CancellationError {
       } catch { self.error = error.localizedDescription }
@@ -271,7 +232,7 @@ private struct ShareEntry: View {
       if let error {
         ContentUnavailableView(
           "无法接收分享", systemImage: "square.and.arrow.down", description: Text(error))
-      } else if loading == nil, !destinations.isEmpty {
+      } else if !destinations.isEmpty {
         if content.links.isEmpty, content.files.count == 1, let text = content.files.first?.markdown
         {
           GeometryReader { bounds in
@@ -300,7 +261,7 @@ private struct ShareEntry: View {
           }.scrollBounceBehavior(.basedOnSize)
         }
       } else {
-        FileProgress.Bar(step: loading ?? FileProgress("正在读取分享内容")).frame(maxWidth: 360).padding()
+        FileProgress.Bar(step: loading).frame(maxWidth: 360).padding()
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -317,12 +278,8 @@ private struct ShareEntry: View {
       Divider()
       ForEach(destinations) { destination in
         ShareRow(destination: destination) { sendImmediately in
-          guard path.isEmpty || path.last == .options else { return }
-          if path.last == .options, destination == destinations.first {
-            path.removeLast()
-          } else {
-            path.append(.draft(destination.id, sendImmediately: sendImmediately))
-          }
+          guard choice == nil else { return }
+          choice = ShareChoice(id: destination.id, sendImmediately: sendImmediately)
         }
         Divider().padding(.leading, 50)
       }
@@ -330,42 +287,8 @@ private struct ShareEntry: View {
   }
 }
 
-struct ShareShortcuts: View {
-  let destination: ShareDestination
-  let shortcuts: [ShareDestination]
-  let edited: Bool
-  let choose: (ShareDestination, Bool) -> Void
-
-  var body: some View {
-    ScrollView {
-      VStack(spacing: 12) {
-        VStack(spacing: 4) {
-          Text(destination.project.name).font(.headline).lineLimit(2)
-          Text("\(destination.pair.label) · \(destination.project.displayGroup)")
-            .font(.subheadline).foregroundStyle(.secondary)
-        }.multilineTextAlignment(.center)
-        HStack {
-          Text("快捷功能").font(.subheadline.bold()).accessibilityAddTraits(.isHeader)
-          Spacer()
-          Text(edited ? "编辑后发送" : "轻点发送，横滑编辑").font(.caption).foregroundStyle(.secondary)
-        }.padding(.horizontal, 4)
-        VStack(spacing: 0) {
-          ForEach(shortcuts) { target in
-            if target.id != shortcuts.first?.id { Divider().padding(.leading, 50) }
-            let detail = "\(target.pair.label) · \(target.project.name)"
-            ShareRow(destination: target, detail: detail, editOnly: edited) { choose(target, $0) }
-              .accessibilityValue(detail)
-          }
-        }.clipShape(.rect(cornerRadius: 16))
-      }.frame(maxWidth: 600).padding(14)
-    }.scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.never)
-  }
-}
-
 private struct ShareRow: View {
   let destination: ShareDestination
-  var detail: String?
-  var editOnly = false
   let choose: (Bool) -> Void
   @GestureState private var offset: CGFloat = 0
   private var isTemplate: Bool { destination.template != nil }
@@ -384,8 +307,8 @@ private struct ShareRow: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(destination.title)
         .accessibilityAddTraits(.isButton)
-        .accessibilityHint(editOnly ? "编辑后发送" : "轻点发送，左右滑动可先编辑")
-        .accessibilityAction { choose(!editOnly) }
+        .accessibilityHint("轻点发送，左右滑动可先编辑")
+        .accessibilityAction { choose(true) }
         .accessibilityAction(named: "编辑后发送") { choose(false) }
     } else {
       Button {
@@ -407,8 +330,7 @@ private struct ShareRow: View {
         Text(destination.pair.label).font(.caption).foregroundStyle(.secondary)
       }
       Spacer(minLength: 0)
-      if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
-      Image(systemName: isTemplate ? (editOnly ? "pencil" : "paperplane") : "chevron.right")
+      Image(systemName: isTemplate ? "paperplane" : "chevron.right")
         .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
     }
     .lineLimit(1).padding(.horizontal, 16).padding(.vertical, 5)
@@ -431,7 +353,7 @@ private struct ShareRow: View {
         case .first(let value):
           let delta = value.translation
           if abs(delta.width) > abs(delta.height) { choose(false) }
-        case .second: choose(!editOnly)
+        case .second: choose(true)
         }
       }
   }

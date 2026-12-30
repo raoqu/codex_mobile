@@ -12,7 +12,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.68、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.69、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.69（iOS 构建号 91）恢复系统分享先预览、再选「创建会话」或快捷功能的流程。直发和手动发送都在新会话里显示连接与上传进度。用 `./deploy.sh ios` 覆盖安装主应用和分享扩展，保留配对、默认项目、快捷功能及缓存设置，无需升级 Mac 或中继。回滚至 1.68 会重新直达默认草稿。
+
+用隔离模拟器的 `Flow/testHostShareTemplates` 检查首屏无输入栏、菜单顺序、横滑编辑、返回和轻点直发。用 `testHostSharing`、`testShareLink`、`testShareBatches`、`testShareExtension` 检查单主机和多主机选择、网址、多图、文件及取消。慢速线路下核对轻点快捷功能后键盘保持收起，连接和上传期间项目、正文与附件持续可见，Mac 确认后才打开已创建的会话。
 
 1.68（iOS 构建号 90）增加系统后台刷新检测、默认静默接收、按会话缓存原件和视频保存到相册。用 `./deploy.sh ios` 覆盖安装主应用和扩展，保留配对，无需升级 Mac 主机或中继。回滚 1.67.1 会恢复原来的手动缓存和图片保存行为。用 `./dev.sh check` 验证最近完成 20 个和最近点开 10 个会话的范围、去重及淘汰。隔离模拟器的 testBackgroundCache、testSilentCacheAndVideo 和 testReceivedFiles 分别检查后台完成与未读、预取与视频入相册、原有预览和导出。测试会向模拟器相册写入样例。
 

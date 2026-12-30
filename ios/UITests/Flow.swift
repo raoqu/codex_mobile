@@ -1007,29 +1007,8 @@ final class Flow: XCTestCase {
     app.launch()
     XCTAssertTrue(share.wait(for: \.isHittable, toEqual: true, timeout: 12))
     share.tap()
-    openShareDraft(app)
-    let editor = app.descendants(matching: .any)["share-composer"].firstMatch
-    let remove = app.buttons.matching(identifier: "remove-attachment")
-    let heading = app.staticTexts["快捷功能"].firstMatch
-    XCTAssertTrue(heading.waitForExistence(timeout: 5))
+    _ = openShareEntry(app)
     XCTAssertTrue(remote.wait(for: \.isHittable, toEqual: true, timeout: 8))
-    XCTAssertLessThan(remote.frame.midY, local.frame.midY)
-    XCTAssertLessThan(local.frame.midY, editor.frame.midY)
-    XCTAssertEqual(remote.value as? String, "Notebook · Extra1")
-    XCTAssertEqual(local.value as? String, "Studio · Desktop example")
-    XCTAssertEqual(remove.count, 2)
-    capture("share-shortcuts")
-
-    // The default draft and the full menu use the same shortcuts and order.
-    remote.swipeLeft()
-    XCTAssertTrue(app.staticTexts["Extra1"].firstMatch.waitForExistence(timeout: 8))
-    XCTAssertEqual(editor.value as? String, "Notebook template")
-    XCTAssertEqual(remove.count, 2)
-    XCTAssertFalse(heading.exists)
-    app.navigationBars.buttons.firstMatch.tap()
-    XCTAssertTrue(remote.wait(for: \.isHittable, toEqual: true, timeout: 6))
-    app.buttons["分享选项"].firstMatch.tap()
-    XCTAssertTrue(app.buttons["创建会话"].firstMatch.waitForExistence(timeout: 6))
     XCTAssertLessThan(remote.frame.midY, local.frame.midY)
     XCTAssertNil(remote.value)
     XCTAssertNil(local.value)
@@ -1045,6 +1024,7 @@ final class Flow: XCTestCase {
     // A swipe keeps the attachments and prompt editable. Returning to the
     // preview and tapping the very same template sends it without another tap.
     remote.swipeLeft()
+    let editor = app.descendants(matching: .any)["share-composer"].firstMatch
     XCTAssertTrue(editor.waitForExistence(timeout: 8))
     XCTAssertEqual(editor.value as? String, "Notebook template")
     XCTAssertEqual(app.buttons.matching(identifier: "remove-attachment").count, 2)
@@ -1052,6 +1032,8 @@ final class Flow: XCTestCase {
     capture("template-draft")
     app.navigationBars.buttons.firstMatch.tap()
     XCTAssertTrue(remote.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    XCTAssertFalse(editor.exists)
+    XCTAssertEqual(defaults.count, 2)
     remote.tap()
     XCTAssertTrue(
       app.staticTexts["Notebook received both files"].firstMatch.waitForExistence(timeout: 15))
@@ -1098,32 +1080,8 @@ final class Flow: XCTestCase {
     XCTAssertTrue(app.staticTexts["sample"].firstMatch.waitForExistence(timeout: 6))
     app.navigationBars.buttons.firstMatch.tap()
     returnToStudio()
-    share.tap()
-    openShareDraft(app)
-    XCTAssertTrue(remove.firstMatch.waitForExistence(timeout: 6))
-    remove.element(boundBy: 1).tap()
-    editor.tap()
-    editor.typeText("Edited")
-    XCTAssertTrue(app.staticTexts["编辑后发送"].firstMatch.waitForExistence(timeout: 5))
-    // A tap after editing must not send the original batch.
-    remote.tap()
-    XCTAssertTrue(app.staticTexts["Extra1"].firstMatch.waitForExistence(timeout: 8))
-    XCTAssertEqual(editor.value as? String, "Edited\nNotebook template")
-    XCTAssertEqual(remove.count, 1)
-    app.navigationBars.buttons.firstMatch.tap()
-    XCTAssertTrue(heading.waitForExistence(timeout: 6))
-    XCTAssertEqual(editor.value as? String, "Edited")
-    XCTAssertEqual(remove.count, 1)
-    app.buttons["取消"].firstMatch.tap()
-    XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
-    app.terminate()
-    app.launch()
-    XCTAssertTrue(link.wait(for: \.isHittable, toEqual: true, timeout: 12))
     link.tap()
-    openShareDraft(app)
-    XCTAssertTrue(local.wait(for: \.isHittable, toEqual: true, timeout: 8))
-    XCTAssertEqual(editor.value as? String, url + " ")
-    capture("link-shortcuts")
+    _ = openShareEntry(app)
     local.tap()
     XCTAssertTrue(app.staticTexts[url + " Review this"].firstMatch.waitForExistence(timeout: 12))
     XCTAssertTrue(app.staticTexts["Fixture complete"].firstMatch.waitForExistence(timeout: 12))
@@ -1209,12 +1167,13 @@ final class Flow: XCTestCase {
     XCTAssertTrue(project.wait(for: \.isHittable, toEqual: true, timeout: 5))
     app.buttons["项目"].tap()
     XCTAssertTrue(share.wait(for: \.isHittable, toEqual: true, timeout: 5))
-    // The only remaining default opens directly, never the disabled host.
+    // Even with just one default, a link must still stop at the menu.
     app.buttons["文字链接"].firstMatch.tap()
-    openShareDraft(app)
-    XCTAssertTrue(app.staticTexts["Notebook · 独立主机"].firstMatch.exists)
-    XCTAssertEqual(editor.value as? String, "https://example.invalid/from-text ")
-    app.buttons["取消"].firstMatch.tap()
+    let remaining = openShareEntry(app)
+    XCTAssertEqual(choices.count, 1)
+    XCTAssertEqual(remaining.value as? String, "Notebook")
+    XCTAssertFalse(editor.exists)
+    app.buttons["关闭"].firstMatch.tap()
     app.terminate()
     app.launch()
     XCTAssertTrue(share.waitForExistence(timeout: 10))
@@ -2468,7 +2427,7 @@ final class Flow: XCTestCase {
   @MainActor
   private func selectShareExtension(_ app: XCUIApplication) {
     let action = app.cells.matching(NSPredicate(format: "label == '二狗子'")).firstMatch
-    XCTAssertTrue(action.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    XCTAssertTrue(action.wait(for: \.isHittable, toEqual: true, timeout: 30))
     // The sheet reports hittable cells while its remote preview is still resizing.
     Thread.sleep(forTimeInterval: 1)
     action.tap()
@@ -2482,22 +2441,15 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
-  private func openShareDraft(_ app: XCUIApplication) {
-    selectShareExtension(app)
-    let editor = app.descendants(matching: .any)["share-composer"].firstMatch
-    XCTAssertTrue(editor.waitForExistence(timeout: 60))
-    XCTAssertFalse(app.buttons["创建会话"].exists)
-    checkShareTitle(app)
-  }
-
-  @MainActor
   private func openShareEntry(_ app: XCUIApplication) -> XCUIElement {
-    openShareDraft(app)
-    let options = app.buttons["分享选项"].firstMatch
-    XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 8))
-    options.tap()
+    selectShareExtension(app)
+    // The simulator may spend tens of seconds launching the separate extension process.
     let create = app.buttons["创建会话"].firstMatch
-    XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 60))
+    XCTAssertFalse(app.descendants(matching: .any)["share-composer"].firstMatch.exists)
+    XCTAssertFalse(app.buttons["share-send"].exists)
+    XCTAssertFalse(app.buttons["分享选项"].exists)
+    checkShareTitle(app)
     return create
   }
 
@@ -2520,11 +2472,15 @@ final class Flow: XCTestCase {
     let editor = app.descendants(matching: .any)["share-composer"].firstMatch
     func openLink(_ button: XCUIElement) {
       button.tap()
-      openShareDraft(app)
+      let create = openShareEntry(app)
+      XCTAssertFalse(editor.exists)
+      XCTAssertEqual(create.value as? String, "Studio")
+      create.tap()
+      XCTAssertTrue(editor.waitForExistence(timeout: 8))
+      checkShareTitle(app)
       XCTAssertTrue(app.staticTexts["Desktop example"].firstMatch.exists)
     }
     openLink(share)
-    XCTAssertFalse(app.staticTexts["快捷功能"].exists)
     let url = "https://example.invalid/a%20b?q=1&v=2#top"
     XCTAssertFalse(app.buttons["创建会话"].exists)
     XCTAssertFalse(app.buttons["remove-attachment"].exists)
@@ -2642,7 +2598,19 @@ final class Flow: XCTestCase {
       let share = app.buttons["分享或用其他应用打开"].firstMatch
       XCTAssertTrue(share.wait(for: \.isHittable, toEqual: true, timeout: 6))
       share.tap()
-      openShareDraft(app)
+      let create = openShareEntry(app)
+      XCTAssertFalse(editor.exists)
+      XCTAssertEqual(create.value as? String, "Studio")
+      if label == "下载高清成品" {
+        XCTAssertTrue(app.descendants(matching: .any)["share-single"].firstMatch.exists)
+        capture("share-single")
+      } else {
+        XCTAssertTrue(app.descendants(matching: .any)["share-documents"].firstMatch.exists)
+        capture(label == "视频" ? "share-video-preview" : "share-file-preview")
+      }
+      create.tap()
+      XCTAssertTrue(editor.waitForExistence(timeout: 12))
+      checkShareTitle(app)
       XCTAssertTrue(app.staticTexts["Desktop example"].firstMatch.exists)
       XCTAssertTrue(app.buttons["remove-attachment"].firstMatch.waitForExistence(timeout: 6))
       XCTAssertTrue(app.buttons["添加附件"].firstMatch.exists)
