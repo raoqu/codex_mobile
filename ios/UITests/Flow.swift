@@ -1197,6 +1197,65 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testSlowControlDraft() throws {
+    #if !targetEnvironment(simulator)
+      throw XCTSkip("仅在隔离模拟器上验证控制中心")
+    #endif
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launch()
+    let settings = app.buttons["连接设置"]
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
+    settings.tap()
+    app.buttons["连接 Notebook"].tap()
+    XCTAssertTrue(app.buttons["sample 项目菜单"].waitForExistence(timeout: 10))
+    app.buttons["设置"].tap()
+    let project = app.buttons["默认项目"]
+    XCTAssertTrue(project.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    project.tap()
+    app.buttons["Extra1"].firstMatch.tap()
+    XCTAssertTrue(project.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertEqual(project.value as? String, "Extra1")
+    app.buttons["项目"].tap()
+    XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    settings.tap()
+    app.buttons["连接 Studio"].tap()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 8))
+    app.terminate()
+    app.launchArguments = ["--slow-control"]
+    app.launch()
+    let open = app.buttons["模拟控制中心切换"]
+    XCTAssertTrue(open.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    let input = app.descendants(matching: .any)["composer"].firstMatch
+    let send = app.buttons["发送到任务队列"]
+    let start = Date()
+    open.tap()
+    XCTAssertTrue(input.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    print("Control tap to editable composer: \(Date().timeIntervalSince(start)) s")
+    XCTAssertTrue(app.staticTexts["正在核对项目，可先输入"].exists)
+    XCTAssertTrue(app.staticTexts["Extra1"].exists)
+    XCTAssertTrue(app.staticTexts["Notebook"].exists)
+    input.typeText("switch draft")
+    XCTAssertFalse(send.isEnabled)
+    XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+    XCTAssertEqual(input.value as? String, "switch draft")
+    XCTAssertTrue(app.staticTexts["Notebook · 独立主机"].exists)
+    XCTAssertTrue(app.staticTexts["Extra1"].exists)
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(app.buttons["sample 项目菜单"].waitForExistence(timeout: 5))
+    app.buttons["设置"].tap()
+    XCTAssertTrue(project.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    project.tap()
+    app.buttons["share-automatic"].tap()
+    XCTAssertTrue(project.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    app.buttons["项目"].tap()
+    XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    settings.tap()
+    app.buttons["连接 Studio"].tap()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 8))
+  }
+
+  @MainActor
   func testSessionControls() throws {
     #if !targetEnvironment(simulator)
       throw XCTSkip("仅在隔离模拟器上验证控制中心")

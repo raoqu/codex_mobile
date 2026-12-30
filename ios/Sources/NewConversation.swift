@@ -7,10 +7,11 @@ struct SerialIndicator: View {
   }
 }
 
-struct NewConversation: View {
-  let project: Project
+struct NewConversation<Pending: View>: View {
+  let project: Project?
+  let pending: Pending
   let openPlan: ((String) -> Void)?
-  let didCreate: (String) -> Void
+  let didCreate: (String, String) -> Void
   @EnvironmentObject private var client: Client
   @FocusState private var focused: Bool
   @State private var draft = ""
@@ -27,17 +28,19 @@ struct NewConversation: View {
   }
 
   private var templateScope: TemplateScope? {
-    guard let pin = client.pair?.pin else { return nil }
+    guard let project, let pin = client.pair?.pin else { return nil }
     return TemplateScope(pin: pin, project: project.id, name: project.name)
   }
   @State private var requestID = UUID().uuidString
-  @State private var legacyDraft: String?
+  @State private var legacyDraft: (project: String, chat: String)?
 
   init(
-    project: Project, templates: Bool = false,
+    project: Project?, templates: Bool = false,
     openPlan: ((String) -> Void)? = nil,
-    didCreate: @escaping (String) -> Void
+    didCreate: @escaping (String, String) -> Void,
+    @ViewBuilder pending: () -> Pending = { EmptyView() }
   ) {
+    self.pending = pending()
     _templates = State(initialValue: templates)
     self.openPlan = openPlan
     self.project = project
@@ -45,16 +48,16 @@ struct NewConversation: View {
   }
 
   private var canSend: Bool {
-    guard !sending, !importing, project.readOnly != true else { return false }
+    guard let project, !sending, !importing, project.readOnly != true else { return false }
     if !client.online || client.replaying { return false }
     return !files.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   private var showSuggestions: Bool {
-    draft.isEmpty && project.readOnly != true
+    draft.isEmpty && project?.readOnly != true
   }
 
-  private var introduction: some View {
+  private func introduction(_ project: Project) -> some View {
     VStack(spacing: 10) {
       Image(systemName: "text.bubble").font(.largeTitle).foregroundStyle(.secondary)
       Text(project.name).font(.title3.bold()).lineLimit(2)
@@ -75,25 +78,31 @@ struct NewConversation: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      ViewThatFits(in: .vertical) {
-        introduction
-        if showSuggestions {
-          ScrollView { introduction.frame(maxWidth: .infinity) }
-            .scrollDismissesKeyboard(.never)
+      Group {
+        if let project {
+          ViewThatFits(in: .vertical) {
+            introduction(project)
+            if showSuggestions {
+              ScrollView { introduction(project).frame(maxWidth: .infinity) }
+                .scrollDismissesKeyboard(.never)
+            } else {
+              Text(project.name).font(.headline).lineLimit(1)
+            }
+          }
         } else {
-          Text(project.name).font(.headline).lineLimit(1)
+          pending.disabled(sending)
         }
       }.frame(maxWidth: .infinity, maxHeight: .infinity)
       VStack(spacing: 8) {
-        if !client.online {
+        if project != nil && !client.online {
           Label("主机连接中，恢复后同步进度", systemImage: "wifi.exclamationmark")
             .font(.footnote).foregroundStyle(Color.warningText)
         }
         if let issue = client.data.syncIssue {
           Text(issue).font(.caption).foregroundStyle(Color.warningText)
         }
-        if project.readOnly == true
-          || (project.desktop == true && client.data.syncIssue != nil)
+        if project?.readOnly == true
+          || (project?.desktop == true && client.data.syncIssue != nil)
         {
           Label("当前项目仅供查看", systemImage: "eye").font(.footnote).foregroundStyle(.secondary)
         } else {
@@ -109,7 +118,7 @@ struct NewConversation: View {
     .background(Color.canvas)
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
-      if project.readOnly != true {
+      if let project, project.readOnly != true {
         ToolbarItem(placement: .topBarTrailing) {
           Button("任务模板", systemImage: "doc.on.doc") {
             focused = false
@@ -120,7 +129,7 @@ struct NewConversation: View {
       ToolbarItem(placement: .principal) {
         HStack(spacing: 5) {
           Text("新会话").font(.headline)
-          if project.mode == "serial" { SerialIndicator() }
+          if project?.mode == "serial" { SerialIndicator() }
         }
       }
     }
@@ -128,7 +137,7 @@ struct NewConversation: View {
     .interactiveDismissDisabled(sending)
     .onAppear { focused = !templates }
     .sheet(item: $staged, onDismiss: { focused = true }) { template in
-      if let openPlan {
+      if let project, let openPlan {
         NavigationStack {
           PlanStart(project: project.id, initial: template) { id in
             staged = nil
@@ -156,27 +165,30 @@ struct NewConversation: View {
   }
 
   private func send() {
-    guard canSend else { return }
+    guard let project, let pin = client.pair?.pin, canSend else { return }
     let text = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "请查看附件。" : draft
     let key = requestID
     sending = true
     Task {
       defer { transfer = nil }
       do {
-        if legacyDraft == nil {
+        guard client.pair?.pin == pin, client.online, !client.replaying,
+          client.data.writableProject(project.id) != nil
+        else { throw Failure("主机或项目暂不可用，请核对后重试。") }
+        if legacyDraft?.project != project.id {
           let result = try await client.create(
             project: project.id, prompt: text, id: key, files: files, progress: { transfer = $0 })
           if result.queued {
-            didCreate(result.chat)
+            didCreate(project.id, result.chat)
             return
           }
-          legacyDraft = result.chat
+          legacyDraft = (project.id, result.chat)
         }
         if let legacyDraft {
           try await client.perform(
-            "enqueue", chat: legacyDraft, text: text, id: key, files: files,
+            "enqueue", chat: legacyDraft.chat, text: text, id: key, files: files,
             progress: { transfer = $0 })
-          didCreate(legacyDraft)
+          didCreate(project.id, legacyDraft.chat)
         }
       } catch is CancellationError {
         sending = false

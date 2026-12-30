@@ -83,52 +83,53 @@ struct SessionControlRouting: ViewModifier {
   }
 }
 
-// Wait inside the destination, so Back cancels even a slow connection.
-// Resolve only once and hand off to the ordinary new-conversation screen.
+// Keep one editor mounted through connection, validation and manual selection.
+// Only the content above the editor changes when the first catalog arrives.
 struct ControlDraftStart: View {
   @EnvironmentObject private var client: Client
+  @State private var selected: Project?
   let hostPin: String
+  let target: ControlDraftTarget
   let order: GroupOrder
-  let start: (String) -> Void
-
-  private var ready: Bool {
-    client.pair?.pin == hostPin && client.online && !client.replaying
-  }
-
-  private var preferred: Project? {
-    guard ready else { return nil }
-    let recent = UserDefaults.standard.string(forKey: ShareDestination.recent(for: hostPin))
-    return client.data.controlProject(preference: client.sharePreference, recent: recent)
-  }
+  let openPlan: (String) -> Void
+  let didCreate: (String, String) -> Void
 
   var body: some View {
-    Group {
-      if ready && preferred == nil {
+    let ready = client.pair?.pin == hostPin && client.online && !client.replaying
+    let project = target.resolve(in: client.data, selected: selected, ready: ready)
+    NewConversation(project: project, openPlan: openPlan, didCreate: didCreate) {
+      if ready && project == nil {
         ShareProjectList(
           order: order, count: client.data.projects.filter { $0.readOnly != true }.count,
           selected: nil, online: ready, syncIssue: client.data.syncIssue,
-          choose: { start($0.id) }
+          choose: { selected = $0 }
         ) {
-          if let issue = client.data.syncIssue { Text(issue).foregroundStyle(Color.warningText) }
           Text("请选择新会话的项目").foregroundStyle(.secondary)
         }
         .refreshable { await client.refresh() }
-      } else if !client.online, let issue = client.issue {
-        ContentUnavailableView {
-          Label("正在重新连接 Mac", systemImage: "wifi.exclamationmark")
-        } description: {
-          Text(issue)
-        } actions: {
-          Button("重试") { Task { await client.refresh() } }
-        }
-      } else {
-        ProgressView("正在载入项目")
+      } else if !ready {
+        VStack(spacing: 10) {
+          Image(systemName: "text.bubble").font(.largeTitle).foregroundStyle(.secondary)
+          if let name = selected?.name ?? target.previewName {
+            Text(name).font(.title3.bold()).lineLimit(2)
+          }
+          Text(client.pair?.label ?? "Mac").font(.subheadline).foregroundStyle(.secondary)
+          if let issue = client.issue {
+            Text(issue).font(.footnote).foregroundStyle(Color.warningText)
+            Button("重试") { Task { await client.refresh() } }
+          } else {
+            HStack {
+              ProgressView().controlSize(.small)
+              Text("正在核对项目，可先输入").font(.footnote).foregroundStyle(.secondary)
+            }
+          }
+        }.multilineTextAlignment(.center).padding()
       }
     }
-    .navigationTitle(client.pair?.label ?? "AI 新会话")
-    .navigationBarTitleDisplayMode(.inline)
-    .onChange(of: preferred?.id, initial: true) { _, id in
-      if let id { start(id) }
+    .onChange(of: project?.id, initial: true) { _, id in
+      guard let id else { return }
+      selected = project
+      client.openedProject(id)
     }
   }
 }

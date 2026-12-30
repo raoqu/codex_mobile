@@ -255,13 +255,31 @@ func testShareProject() {
     precondition(data.shareProject(preference: id, recent: "a") == nil)
     precondition(data.shareProject(preference: nil, recent: id) == nil)
   }
-  precondition(data.controlProject(preference: nil, recent: nil)?.id == "a")
-  precondition(data.controlProject(preference: "", recent: "b")?.id == "b")
-  precondition(data.controlProject(preference: "a", recent: "b")?.id == "a")
-  precondition(data.controlProject(preference: "removed", recent: "a") == nil)
-  precondition(data.controlProject(preference: nil, recent: "r") == nil)
+
+  let first = ControlDraftTarget(preference: nil, recent: nil, cached: nil)
+  let recent = ControlDraftTarget(preference: "", recent: "b", cached: nil)
+  let fixed = ControlDraftTarget(preference: "a", recent: "b", cached: project("a"))
+  let missing = ControlDraftTarget(preference: "removed", recent: "a", cached: project("a"))
+  let locked = ControlDraftTarget(
+    preference: nil, recent: "r", cached: project("r", readOnly: true))
+  precondition(first.previewName == nil && recent.previewName == nil)
+  precondition(fixed.previewName == "a" && missing.previewName == nil && locked.previewName == nil)
+  precondition(fixed.resolve(in: data, selected: nil, ready: false) == nil)
+  precondition(first.resolve(in: data, selected: nil, ready: true)?.id == "a")
+  precondition(recent.resolve(in: data, selected: nil, ready: true)?.id == "b")
+  precondition(fixed.resolve(in: data, selected: nil, ready: true)?.id == "a")
+  precondition(missing.resolve(in: data, selected: nil, ready: true) == nil)
+  precondition(locked.resolve(in: data, selected: nil, ready: true) == nil)
+  let chosen = project("b")
+  precondition(missing.resolve(in: data, selected: chosen, ready: true) == chosen)
+  precondition(missing.resolve(in: data, selected: chosen, ready: false) == nil)
+  data.projects = [project("b"), project("a", readOnly: true)]
+  precondition(fixed.resolve(in: data, selected: nil, ready: true) == nil)
+  precondition(first.resolve(in: data, selected: project("a"), ready: true) == nil)
+  data.projects = [project("a")]
+  precondition(first.resolve(in: data, selected: chosen, ready: true) == nil)
   data.syncIssue = "offline"
-  precondition(data.controlProject(preference: "a", recent: nil) == nil)
+  precondition(fixed.resolve(in: data, selected: nil, ready: true) == nil)
   precondition(data.shareProject(preference: nil, recent: nil) == nil)
 }
 

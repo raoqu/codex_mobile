@@ -89,6 +89,7 @@ final class Client: ObservableObject {
   private var resolvingShares = Set<String>()
   @Published private(set) var shareProjectID: String?
   @Published private(set) var shareTemplates = [ShareTemplate]()
+  private var shareProjects = [String: Project]()
   // Missing preference follows recent projects. An empty value disables sharing.
   @Published private(set) var sharePreference: String?
   private let sharing: Bool
@@ -148,12 +149,27 @@ final class Client: ObservableObject {
     return catalog
   }
 
+  // Reuse the menu we already read at startup and when switching hosts.
+  private func applyShareMenu(_ menu: ShareMenu) {
+    if shareTemplates != menu.templates { shareTemplates = menu.templates }
+    shareProjects = Dictionary(
+      uniqueKeysWithValues: menu.defaults.map { ($0.pair.pin, $0.project) })
+  }
+
+  func controlDraftTarget(for host: Pair) -> ControlDraftTarget {
+    let recent = UserDefaults.standard.string(forKey: ShareDestination.recent(for: host.pin))
+    let current = data.shareProject(preference: sharePreference, recent: recent)
+    return ControlDraftTarget(
+      preference: sharePreference, recent: recent,
+      cached: current ?? shareProjects[host.pin])
+  }
+
   private func updateShareMenu(_ edit: (inout ShareMenu) -> Void) throws {
     let previous = try ShareMenu.read()
     var menu = previous
     edit(&menu)
     if menu != previous { try menu.save() }
-    if shareTemplates != menu.templates { shareTemplates = menu.templates }
+    applyShareMenu(menu)
   }
 
   func saveShareTemplates(_ templates: [ShareTemplate]) throws {
@@ -193,9 +209,8 @@ final class Client: ObservableObject {
   // Upgrades and bulk pairing can leave inactive hosts without a cached
   // destination. Read just the first catalog frame, without switching the app.
   private func discoverShareProjects() {
-    guard hosts.count > 1, let targets = try? ShareMenu.read().defaults else { return }
-    let known = Set(targets.map(\.id))
-    for host in hosts.dropFirst() where !known.contains(host.pin) {
+    guard hosts.count > 1 else { return }
+    for host in hosts.dropFirst() where shareProjects[host.pin] == nil {
       let key = ShareDestination.preference(for: host.pin)
       guard UserDefaults.standard.string(forKey: key) != "",
         resolvingShares.insert(host.pin).inserted
@@ -242,7 +257,7 @@ final class Client: ObservableObject {
     do {
       let saved = try Vault.read()
       hosts = saved
-      shareTemplates = try ShareMenu.read().templates
+      applyShareMenu(try ShareMenu.read())
       pruneFiles()
       #if targetEnvironment(simulator)
         // Simulator deployments replace their isolated fixture list.
@@ -460,7 +475,7 @@ final class Client: ObservableObject {
       guard retryProtectedData else { return }
       do {
         let saved = try Vault.read()
-        shareTemplates = try ShareMenu.read().templates
+        applyShareMenu(try ShareMenu.read())
         hosts = saved
         retryProtectedData = false
         pruneFiles()
@@ -584,6 +599,13 @@ final class Client: ObservableObject {
     stream = Task {
       var finish = onRefresh
       defer { finish?() }
+      #if DEBUG && targetEnvironment(simulator)
+        if !sharing, !online, pair?.relay == "https://127.0.0.1:18762",
+          ProcessInfo.processInfo.arguments.contains("--slow-control")
+        {
+          try? await Task.sleep(for: .seconds(5))
+        }
+      #endif
       // The extension just established a working route. On a cellular
       // handoff, avoid another LAN timeout before opening the same chat.
       var next = online ? endpoint : (preferSharedRelay ? pair?.relay : nil)

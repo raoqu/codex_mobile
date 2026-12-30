@@ -12,7 +12,11 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.72.1、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.72.2、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.72.2（iOS 构建号 96）让控制中心新会话在项目核对前即可输入和添加附件。用 `./deploy.sh ios` 覆盖更新，沿用现有配对、控件、Mac 主机和中继。无需重新添加按钮。回滚到 1.72.1 后，跨主机新建会重新等待目录。
+
+`./dev.sh check` 验证目标选择、缓存不匹配、项目移除、只读和索引异常。在隔离模拟器上运行 `SIMULATOR_ID=<模拟器UDID> ./dev.sh ui -only-testing:MobileUITests/Flow/testSlowControlDraft`，测试用主应用内的模拟按钮触发控制中心路由，延迟第二台回环主机的连接 5 秒，检查固定项目预览、提前输入、发送禁用和联网后草稿保留。系统按钮按下文 testSessionControls 验证。
 
 1.72.1（iOS 构建号 95）让同一条消息的图片和文件按顺序横排，宽度不足时自动换行。用 `./deploy.sh ios` 覆盖更新，重开历史会话即可生效，沿用现有配对、Mac 主机和中继。隔离模拟器上的 `Flow/testAttachmentFlow` 检查图文附件混排、换行和文件预览，`Flow/testDesktopHistory` 检查会话及回放中的双图并排，`WorkflowTests/testTemplateFlow` 复查任务模板的居中换行和点选。
 

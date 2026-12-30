@@ -24,6 +24,24 @@ struct Project: Codable, Identifiable, Equatable {
   }
 }
 
+// Freeze the intended ID when the control opens. A cached label is never
+// evidence that a project is still present or writable.
+struct ControlDraftTarget: Hashable {
+  let id: String?
+  let previewName: String?
+
+  init(preference: String?, recent: String?, cached: Project?) {
+    // Turning off sharing leaves the control on the most recent project.
+    id = preference == "" ? recent : preference ?? recent
+    previewName = cached?.id == id && cached?.readOnly != true ? cached?.name : nil
+  }
+
+  func resolve(in catalog: Snapshot, selected: Project?, ready: Bool) -> Project? {
+    guard ready else { return nil }
+    return catalog.writableProject(selected?.id ?? id)
+  }
+}
+
 struct ArchiveStatus: Codable, Equatable {
   let enabled: Bool
   let keep: Int
@@ -36,9 +54,8 @@ struct ArchiveStatus: Codable, Equatable {
   }
 }
 extension Snapshot {
-  // Disabling the share extension does not disable a control for this Mac.
-  func controlProject(preference: String?, recent: String?) -> Project? {
-    let project = shareProject(preference: preference == "" ? nil : preference, recent: recent)
+  func writableProject(_ id: String?) -> Project? {
+    let project = shareProject(preference: id, recent: nil)
     if project?.desktop == true && syncIssue != nil { return nil }
     return project
   }

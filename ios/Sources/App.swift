@@ -65,7 +65,7 @@ enum Destination: Hashable {
   case templates(String)
   case plans(String)
   case plan(String)
-  case control(UUID)
+  case control(UUID, ControlDraftTarget)
   case draft(String, templates: Bool = false)
   case incoming(IncomingShare)
   case chat(String)
@@ -286,33 +286,8 @@ private struct WorkspaceTabs: View {
             if path.last == destination { path.append(target) }
           }
         case .plan(let id): PlanDetail(id: id)
-        case .control:
-          ControlDraftStart(hostPin: hostPin, order: order) { project in
-            guard path.last == destination, client.pair?.pin == hostPin else { return }
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) { path = Array(path.dropLast()) + [.draft(project)] }
-          }
-        case .draft(let project, let templates):
-          if let target = client.data.projects.first(where: { $0.id == project }) {
-            NewConversation(
-              project: target, templates: templates,
-              openPlan: { id in
-                if path.last == destination { path = Array(path.dropLast()) + [.plan(id)] }
-              }
-            ) {
-              id in
-              guard path.last == destination else { return }
-              collapsed.remove(project)
-              // The draft becomes this conversation in place. A second
-              // navigation animation can race the first streaming update.
-              var transaction = Transaction()
-              transaction.disablesAnimations = true
-              withTransaction(transaction) { path = Array(path.dropLast()) + [.chat(id)] }
-            }
-          } else {
-            ContentUnavailableView("项目已移出列表", systemImage: "folder")
-          }
+        case .control, .draft:
+          draft(destination)
         case .incoming(let input):
           Conversation(initialChat: .draft(input.destination.project.id), incoming: input) { id in
             guard path.last == destination else { return }
@@ -411,12 +386,39 @@ private struct WorkspaceTabs: View {
         searching = false
         var transaction = Transaction()
         transaction.disablesAnimations = true
-        withTransaction(transaction) { path.append(.control(UUID())) }
+        guard let host = client.pair, host.pin == hostPin else { return }
+        let target = client.controlDraftTarget(for: host)
+        withTransaction(transaction) { path.append(.control(UUID(), target)) }
       }
     )
     #if DEBUG && targetEnvironment(simulator)
       .overlay { if path.isEmpty { ShareFixtures() } }
     #endif
+  }
+
+  @ViewBuilder private func draft(_ destination: Destination) -> some View {
+    let openPlan: (String) -> Void = { id in
+      if path.last == destination { path = Array(path.dropLast()) + [.plan(id)] }
+    }
+    let created: (String, String) -> Void = { project, id in
+      guard path.last == destination, client.pair?.pin == hostPin else { return }
+      collapsed.remove(project)
+      // A second navigation animation can race the first streaming update.
+      var transaction = Transaction()
+      transaction.disablesAnimations = true
+      withTransaction(transaction) { path = Array(path.dropLast()) + [.chat(id)] }
+    }
+    if case .control(_, let target) = destination {
+      ControlDraftStart(
+        hostPin: hostPin, target: target, order: order, openPlan: openPlan, didCreate: created)
+    } else if case .draft(let id, let templates) = destination,
+      let project = client.data.projects.first(where: { $0.id == id })
+    {
+      NewConversation(
+        project: project, templates: templates, openPlan: openPlan, didCreate: created)
+    } else {
+      ContentUnavailableView("项目已移出列表", systemImage: "folder")
+    }
   }
 
   private func cycleHost() {

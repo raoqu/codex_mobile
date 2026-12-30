@@ -9,6 +9,15 @@
     @State private var markdown: URL?
 
     var body: some View {
+      if ProcessInfo.processInfo.arguments.contains("--slow-control"),
+        client.pair?.url == "https://127.0.0.1:18763",
+        client.data.projects.contains(where: { $0.group == "UI 验证" }),
+        let second = client.hosts.first(where: { $0.relay == "https://127.0.0.1:18762" })
+      {
+        Button("模拟控制中心切换") {
+          SessionControlLaunch.shared.target = ControlHost.identifier(second.pin)
+        }.buttonStyle(.borderedProminent)
+      }
       if ProcessInfo.processInfo.arguments.contains("--share-fixtures"),
         client.pair?.url.hasPrefix("https://127.0.0.1:") == true,
         client.data.projects.contains(where: { $0.group == "UI 验证" })
