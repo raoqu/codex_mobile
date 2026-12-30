@@ -1519,6 +1519,59 @@ final class Flow: XCTestCase {
   }
 
   @MainActor
+  func testTaskCompletionNotification() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    app.launch()
+    XCTAssertTrue(app.staticTexts["UI 验证"].waitForExistence(timeout: 10))
+    app.buttons["设置"].tap()
+    let row = app.buttons["任务完成通知"]
+    XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    row.tap()
+    let enable = app.buttons["开启任务完成通知"]
+    if enable.waitForExistence(timeout: 2) {
+      enable.tap()
+      let allow = system.alerts.firstMatch.buttons.matching(
+        NSPredicate(format: "label == 'Allow' OR label == '允许'")
+      ).firstMatch
+      XCTAssertTrue(allow.waitForExistence(timeout: 5))
+      allow.tap()
+    }
+    let test = app.buttons["发送测试通知"]
+    XCTAssertTrue(test.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    test.tap()
+    func banner(_ label: String) -> XCUIElement {
+      system.descendants(matching: .any).matching(
+        NSPredicate(format: "label CONTAINS %@", label)
+      ).firstMatch
+    }
+    let preview = banner("测试通知")
+    XCTAssertTrue(preview.waitForExistence(timeout: 6))
+    capture("notification-preview")
+    preview.swipeUp()
+    app.buttons["完成"].tap()
+    app.buttons["项目"].tap()
+    let create = app.buttons["新建会话"].firstMatch
+    XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    create.tap()
+    sendFirstMessage(app, "Notification example")
+    // The standalone fixture finishes after 34 s. Leave part of that
+    // interval for the simulator's limited UIKit background execution.
+    XCTAssertFalse(app.staticTexts["Fixture complete"].waitForExistence(timeout: 10))
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(app.buttons["项目"].waitForExistence(timeout: 5))
+    XCUIDevice.shared.press(.home)
+    let result = banner("任务已完成")
+    XCTAssertTrue(result.waitForExistence(timeout: 40))
+    capture("notification-task")
+    result.tap()
+    XCTAssertTrue(app.staticTexts["Fixture complete"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["Notification example"].firstMatch.exists)
+    archiveExample(app)
+  }
+
+  @MainActor
   func testSessionCompletion() throws {
     continueAfterFailure = false
     let app = XCUIApplication()

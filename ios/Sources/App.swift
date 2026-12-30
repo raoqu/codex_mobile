@@ -1,6 +1,7 @@
 import SwiftUI
 
 @main struct MobileApp: App {
+  @UIApplicationDelegateAdaptor(NotificationDelegate.self) private var notificationDelegate
   @StateObject private var client = Client()
   @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
   @Environment(\.scenePhase) var phase
@@ -18,6 +19,9 @@ import SwiftUI
         client.discardHistory()
       }
       .onChange(of: phase) { _, p in if p != .inactive { client.visible(p == .active) } }
+      .task(id: phase) {
+        if phase == .active { await CompletionAlerts.shared.refresh() }
+      }
       .alert(
         "操作未完成",
         isPresented: Binding(get: { client.alert != nil }, set: { if !$0 { client.alert = nil } })
@@ -58,6 +62,7 @@ private struct Workspaces: View {
   @EnvironmentObject private var client: Client
   @Environment(\.scenePhase) private var phase
   @State private var selection = WorkspaceSelection()
+  @ObservedObject private var alerts = CompletionAlerts.shared
 
   var body: some View {
     Workspace(host: host, selection: $selection).id(host.pin)
@@ -66,6 +71,11 @@ private struct Workspaces: View {
       }
       .onChange(of: phase, initial: true) { _, phase in
         if phase == .active { receiveShare() }
+      }
+      .onChange(of: alerts.destination, initial: true) { _, receipt in
+        guard let receipt else { return }
+        alerts.destination = nil
+        do { try open(receipt) } catch { client.alert = error.localizedDescription }
       }
       // The overlay survives navigation stack replacement, including a new
       // swipe while the previous name is fading out.
@@ -92,14 +102,16 @@ private struct Workspaces: View {
       }
   }
 
+  private func open(_ receipt: SharedChat) throws {
+    guard let target = client.hosts.first(where: { $0.pin == receipt.pin }) else { return }
+    if target.pin != client.pair?.pin { try client.activate(target) }
+    client.select(receipt.chat, preferRelay: receipt.viaRelay == true)
+    selection.sharedChat = receipt
+  }
+
   private func receiveShare() {
     do {
-      guard let receipt = try SharedChat.take(),
-        let target = client.hosts.first(where: { $0.pin == receipt.pin })
-      else { return }
-      if target.pin != client.pair?.pin { try client.activate(target) }
-      client.select(receipt.chat, preferRelay: receipt.viaRelay == true)
-      selection.sharedChat = receipt
+      if let receipt = try SharedChat.take() { try open(receipt) }
     } catch {
       client.alert = "无法打开已分享的会话。\(error.localizedDescription)"
     }
@@ -266,7 +278,9 @@ private struct WorkspaceTabs: View {
         searching = false
         var transaction = Transaction()
         transaction.disablesAnimations = true
-        withTransaction(transaction) { path.append(.chat(receipt.chat)) }
+        if path.last != .chat(receipt.chat) {
+          withTransaction(transaction) { path.append(.chat(receipt.chat)) }
+        }
       }
       .onChange(of: path) { _, ids in
         switch ids.last {

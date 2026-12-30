@@ -6,6 +6,8 @@ struct WorkspaceSettings: View {
   @EnvironmentObject private var client: Client
   @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
   @AppStorage(Appearance.assistantNameKey) private var assistantName = Mark.displayName
+  @ObservedObject private var alerts = CompletionAlerts.shared
+  @State private var notifications = false
   @State private var editingName = false
   @State private var nameDraft = ""
   @State private var choosing = false
@@ -37,6 +39,7 @@ struct WorkspaceSettings: View {
     List {
       Section {
         row("主机", icon: "desktopcomputer", value: client.pair?.label ?? "", action: showHosts)
+        row("任务完成通知", icon: "bell", value: alerts.summary) { notifications = true }
         row("任务模板", icon: "doc.on.doc", value: "全局") { tasks = true }
         row("多阶段配置", icon: "list.bullet.clipboard", value: "按项目") { stages = true }
         row("自动归档", icon: "archivebox", value: archiveSummary) {
@@ -90,6 +93,9 @@ struct WorkspaceSettings: View {
       }
     } message: {
       Text("用于本机所有会话的新旧回复。留空保存可恢复「\(Mark.displayName)」。")
+    }
+    .sheet(isPresented: $notifications) {
+      CompletionAlertSettings().preferredColorScheme(appearance.scheme)
     }
     .sheet(isPresented: $choosing) {
       ShareProjectPicker(order: order).preferredColorScheme(appearance.scheme)

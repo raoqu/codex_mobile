@@ -178,6 +178,10 @@ final class Client: ObservableObject {
   private var limit = 20
   private var managingQueue = false
   private var foreground = true
+  #if !SHARE_EXTENSION
+    private var notifications = CompletionTracker()
+    private let reception = ResultReception()
+  #endif
   private var preferSharedRelay = false
   private var discovering = Set<String>()
   private var resolvingShares = Set<String>()
@@ -423,6 +427,9 @@ final class Client: ObservableObject {
       UserDefaults.standard.removeObject(forKey: host.favoritesKey)
       UserDefaults.standard.removeObject(forKey: ShareDestination.preference(for: host.pin))
       UserDefaults.standard.removeObject(forKey: CompletionHistory.key(host.pin))
+      #if !SHARE_EXTENSION
+        UserDefaults.standard.removeObject(forKey: CompletionTracker.key(host.pin))
+      #endif
       UserDefaults.standard.removeObject(forKey: ShareDestination.recent(for: host.pin))
     }
     hosts = list
@@ -483,6 +490,9 @@ final class Client: ObservableObject {
     }
   }
   private func connect() {
+    #if !SHARE_EXTENSION
+      reception.finish(success: false)
+    #endif
     stream?.cancel()
     tunnel?.stop()
     tunnel = nil
@@ -509,22 +519,50 @@ final class Client: ObservableObject {
     session = URLSession(configuration: cfg, delegate: Pinned(p.pin), delegateQueue: nil)
     guard !sharing else { return }
     completionHistory = CompletionHistory.load(p.pin)
+    #if !SHARE_EXTENSION
+      notifications = CompletionTracker.load(p.pin)
+    #endif
     sharePreference = UserDefaults.standard.string(forKey: ShareDestination.preference(for: p.pin))
     discoverRoutes()
     discoverShareProjects()
     watch()
   }
-  func visible(_ value: Bool) {
-    foreground = value
-    if value {
-      discoverRoutes()
-      discoverShareProjects()
-      watch()
-    } else {
-      stream?.cancel()
-      online = false
+  #if !SHARE_EXTENSION
+    func visible(_ value: Bool) {
+      foreground = value
+      if value {
+        reception.foreground()
+        discoverRoutes()
+        discoverShareProjects()
+        watch()
+      } else {
+        reception.background(data.chats) { [weak self] in
+          self?.stream?.cancel()
+          self?.online = false
+        }
+      }
     }
-  }
+
+    private func submitted(_ chat: String) {
+      guard !sharing, let pin = pair?.pin else { return }
+      Task {
+        let alerts = CompletionAlerts.shared
+        if !alerts.allowed { await alerts.refresh() }
+        // On a physical phone, ask in context after the first accepted send.
+        // Simulator runs opt in explicitly through Settings.
+        #if !targetEnvironment(simulator)
+          if alerts.status == .notDetermined && foreground {
+            await alerts.request()
+            // The result may already have arrived during the system prompt.
+            guard data.chats.contains(where: { $0.id == chat && ($0.active || $0.waiting > 0) })
+            else { return }
+          }
+        #endif
+        guard pair?.pin == pin, foreground else { return }
+        reception.sent(chat: chat)
+      }
+    }
+  #endif
   func select(_ chat: String, queue: Bool = false, preferRelay: Bool = false) {
     if data.selected == chat && managingQueue == queue { return }
     managingQueue = queue
@@ -572,7 +610,11 @@ final class Client: ObservableObject {
   }
   func watch(onRefresh: (() -> Void)? = nil) {
     stream?.cancel()
-    guard let session, foreground else {
+    var canReceive = foreground
+    #if !SHARE_EXTENSION
+      canReceive = canReceive || reception.receiving
+    #endif
+    guard let session, canReceive else {
       onRefresh?()
       return
     }
@@ -636,13 +678,21 @@ final class Client: ObservableObject {
               snapshot.versions = data.versions
               snapshot.older = data.older
             }
-            if !sharing && foreground
-              && (first || indexChanged || data.syncIssue != snapshot.syncIssue)
-            {
+            let catalogChanged = first || indexChanged || data.syncIssue != snapshot.syncIssue
+            #if !SHARE_EXTENSION
+              if !sharing, catalogChanged, snapshot.syncIssue == nil {
+                let previous = notifications
+                let results = notifications.update(snapshot.chats)
+                if notifications != previous { notifications.save(pair.pin) }
+                reception.update(snapshot.chats, results: results, pin: pair.pin)
+                try Task.checkCancellation()
+              }
+            #endif
+            if !sharing && foreground && catalogChanged {
               let previous = completionHistory
-              if !stale { completionHistory.update(snapshot, indexChanged: indexChanged) }
+              if !stale { completionHistory.update(snapshot, indexChanged: first || indexChanged) }
               if completionHistory != previous { completionHistory.save(pair.pin) }
-              if indexChanged || completionHistory != previous {
+              if first || indexChanged || completionHistory != previous {
                 sessions = SessionLists(chats: snapshot.chats, history: completionHistory)
               }
             }
@@ -711,6 +761,10 @@ final class Client: ObservableObject {
         "op": op, "project": project, "chat": chat, "job": job, "text": text,
         "id": id.isEmpty ? UUID().uuidString : id, "queued": queued,
       ], files: files, progress: progress)
+    #if !SHARE_EXTENSION
+      if op == "enqueue" || op == "compact" { submitted(chat) }
+      if op == "retry" || op == "forkRetry", let id = reply["id"] { submitted(id) }
+    #endif
     return reply["id"] ?? ""
   }
   func create(
@@ -728,6 +782,9 @@ final class Client: ObservableObject {
       ], files: files, progress: progress)
     guard let chat = reply["id"], !chat.isEmpty else { throw Failure("未收到会话编号") }
     if let job = reply["job"], job != id { throw Failure("主机返回的任务编号不匹配") }
+    #if !SHARE_EXTENSION
+      if reply["job"] != nil { submitted(chat) }
+    #endif
     return (chat, reply["job"] != nil)
   }
   func answer(_ item: String, in job: Job, answers: [String: String]) async throws {

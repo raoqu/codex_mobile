@@ -566,3 +566,41 @@ func testScheduleCatalog() throws {
 }
 try testScheduleCatalog()
 print("定时任务目录、旧版标题及增量恢复检查通过")
+
+func testCompletionNotifications() throws {
+  func chat(
+    _ id: String, _ turn: String?, at: Int64 = 101, running: Bool = false,
+    waiting: Int = 0, desktop: Bool = false
+  ) -> Chat {
+    Chat(
+      id: id, project: "project", title: "Private title", mode: "parallel", last: "",
+      thread: nil, desktop: desktop, readOnly: nil, busy: nil, pinned: nil,
+      completion: turn.map { Completion(id: $0, at: at, desktop: desktop) },
+      running: running, waiting: waiting, compactions: 0, used: 0, window: 0)
+  }
+  var tracker = CompletionTracker()
+  let old = chat("a", "old", at: 80)
+  let running = chat("b", nil, running: true)
+  precondition(tracker.update([old, running], now: 100).isEmpty)
+  let new = chat("b", "new")
+  let desktop = chat("d", "new", desktop: true)
+  let imported = chat("c", "late", at: 99, desktop: true)
+  let frame = [old, new, imported, desktop]
+  precondition(tracker.update(frame) == [new, desktop])
+  let data = try JSONEncoder().encode(tracker)
+  precondition(!String(decoding: data, as: UTF8.self).contains("Private title"))
+  tracker = try JSONDecoder().decode(CompletionTracker.self, from: data)
+  precondition(tracker.update(frame).isEmpty)
+  precondition(tracker.update([old, chat("b", nil, waiting: 1)], now: 102).isEmpty)
+  precondition(tracker.update([old, new, desktop], now: 103).isEmpty)  // restored thread
+  precondition(tracker.update([old, new]).isEmpty)
+  precondition(tracker.update([old, running]).isEmpty)
+  let next = chat("b", "same-second")
+  precondition(tracker.update([old, next]) == [next])
+  precondition(tracker.update([old, chat("b", "older", at: 100)]).isEmpty)
+  precondition(tracker.update([old, next]).isEmpty)
+  precondition(CompletionTracker.key("one") != CompletionTracker.key("two"))
+}
+
+try testCompletionNotifications()
+print("完成通知首次同步、历史导入、跨会话、取消排队、重连去重与同秒新轮次检查通过")

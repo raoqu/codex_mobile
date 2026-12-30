@@ -9,7 +9,7 @@ if [[ "${1:-}" = check ]]; then
   go vet ./...
   go test -count=1 -timeout 75s -race ./...
   xcrun swift-format lint -s ios/Sources/*.swift ios/Share/*.swift ios/UITests/*.swift scripts/*.swift macos/*.swift
-  cat ios/Sources/History.swift ios/Sources/GroupOrder.swift ios/Sources/ReplyPrompt.swift scripts/history-check.swift | xcrun swift -
+  cat ios/Sources/History.swift ios/Sources/CompletionTracker.swift ios/Sources/GroupOrder.swift ios/Sources/ReplyPrompt.swift scripts/history-check.swift | xcrun swift -
   cat ios/Sources/{History,TemplateLibrary,ReviewPresets}.swift scripts/template-check.swift | xcrun swift -
   cat ios/Sources/{ViewedFileCache,FileProgress}.swift scripts/file-cache-check.swift | xcrun swift -
   cat ios/Sources/InlineSyntax.swift ios/Sources/MessageMarkdown.swift scripts/markdown-check.swift | xcrun swift -
