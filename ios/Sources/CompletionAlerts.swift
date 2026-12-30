@@ -12,6 +12,18 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
     return true
   }
 
+  func application(
+    _ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data
+  ) {
+    PushDelivery.shared.received(token)
+  }
+
+  func application(
+    _ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error
+  ) {
+    PushDelivery.shared.registrationFailed()
+  }
+
   nonisolated func userNotificationCenter(
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
@@ -113,6 +125,8 @@ final class CompletionAlerts: ObservableObject {
 }
 
 struct CompletionAlertSettings: View {
+  @EnvironmentObject private var client: Client
+  @ObservedObject private var push = PushDelivery.shared
   @ObservedObject private var alerts = CompletionAlerts.shared
   @Environment(\.dismiss) private var dismiss
   @Environment(\.openURL) private var openURL
@@ -133,7 +147,11 @@ struct CompletionAlertSettings: View {
             }
           }
           if alerts.allowed {
-            Button("发送测试通知") { Task { await alerts.send() } }
+            Button("发送测试通知") {
+              Task {
+                if let pair = client.pair { await push.test(pair) } else { await alerts.send() }
+              }
+            }.disabled(push.testing)
           }
         }
         Section {
@@ -145,9 +163,19 @@ struct CompletionAlertSettings: View {
               ? "等当前主机的运行和排队任务都结束后提醒一次。多项成功时显示完成数量，轻点查看队列。只有一项成功时显示会话标题，轻点打开会话。"
               : "每个会话的最后一项任务成功后单独提醒。通知显示会话标题，轻点打开会话。")
         }
+        if alerts.allowed && push.supported {
+          Section {
+            Toggle("使用 Apple 推送通知", isOn: $push.enabled)
+            if let pin = client.pair?.pin {
+              LabeledContent("当前主机", value: push.status(pin))
+            }
+          } footer: {
+            Text("各台已配对的 Mac 可通过 APNs 发送任务标题和跳转标识。关闭后会在连接各主机时取消订阅。")
+          }
+        }
         Section("通知与后台接收") {
           Text("锁屏预览可能显示会话标题。可在系统通知设置中调整预览、横幅和声音。")
-          Text("系统暂停后台接收、断网或更新应用时，Mac 会继续执行。恢复连接后补发提醒。")
+          Text("Mac 会继续执行任务。未启用推送时，手机需要连接主机才能发出本地提醒。")
         }.font(.subheadline).foregroundStyle(.secondary)
         if let failure = alerts.failure { Text(failure).foregroundStyle(Color.errorText) }
       }
@@ -158,7 +186,10 @@ struct CompletionAlertSettings: View {
       .onChange(of: alerts.destination) { _, route in
         if route != nil { dismiss() }
       }
-      .task { await alerts.refresh() }
+      .task {
+        await alerts.refresh()
+        push.refresh(client.hosts)
+      }
     }
   }
 }

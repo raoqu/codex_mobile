@@ -366,6 +366,7 @@ final class Client: ObservableObject {
       UserDefaults.standard.removeObject(forKey: ShareDestination.preference(for: host.pin))
       UserDefaults.standard.removeObject(forKey: CompletionHistory.key(host.pin))
       #if !SHARE_EXTENSION
+        PushDelivery.shared.forget(host)
         UserDefaults.standard.removeObject(forKey: CompletionTracker.key(host.pin))
       #endif
       UserDefaults.standard.removeObject(forKey: ShareDestination.recent(for: host.pin))
@@ -679,6 +680,11 @@ final class Client: ObservableObject {
               triedAlternate = false
               online = true
               issue = nil
+              #if !SHARE_EXTENSION
+                if foreground && !sharing && CompletionAlerts.shared.allowed {
+                  PushDelivery.shared.sync(hosts)
+                }
+              #endif
             }
             if data != snapshot { data = snapshot }
             #if !SHARE_EXTENSION
@@ -1096,6 +1102,11 @@ final class Client: ObservableObject {
     // keeps the persisted windows for the next healthy sync of this host.
     func deliverNotifications() {
       let alerts = CompletionAlerts.shared
+      if !sharing, let pair, PushDelivery.shared.registered.contains(pair.pin) {
+        cancelDelivery()
+        if notifications.discardPending() { notifications.save(pair.pin) }
+        return
+      }
       guard delivery == nil, !sharing, online, data.syncIssue == nil, let pair, let session,
         !notifications.next(merge: alerts.merge).isEmpty
       else { return }

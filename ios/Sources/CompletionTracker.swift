@@ -120,6 +120,13 @@ struct CompletionTracker: Codable, Equatable {
     }
   }
 
+  // Keep the same baseline if a Mac switches back to local notifications.
+  mutating func discardPending() -> Bool {
+    guard let pending, !pending.isEmpty else { return false }
+    self.pending = [:]
+    return true
+  }
+
   func next(merge: Bool) -> [CompletionWindow] {
     if merge, let active, !active.isEmpty { return [] }
     guard let pending, !pending.isEmpty else { return [] }

@@ -3,6 +3,8 @@ import SwiftUI
 @main struct MobileApp: App {
   @UIApplicationDelegateAdaptor(NotificationDelegate.self) private var notificationDelegate
   @StateObject private var client = Client()
+  @ObservedObject private var push = PushDelivery.shared
+  @ObservedObject private var alerts = CompletionAlerts.shared
   @ObservedObject private var reception = BackgroundReception.shared
   @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
   @Environment(\.scenePhase) var phase
@@ -36,13 +38,20 @@ import SwiftUI
           client.alert = "无法更新控制中心主机。\(error.localizedDescription)"
         }
       }
+      .onChange(of: client.hosts) { _, hosts in
+        if phase == .active { push.refresh(hosts) }
+      }
+      .onChange(of: alerts.status) { _, _ in push.refresh(client.hosts) }
+      .onChange(of: alerts.merge) { _, _ in push.sync(client.hosts) }
+      .onChange(of: push.registered) { _, _ in client.deliverNotifications() }
       .onChange(of: reception.enabled) { _, _ in client.backgroundSettingsChanged() }
       .task(id: phase) {
         if phase == .active {
           Task.detached(priority: .utility) { IncomingShare.cleanExpired() }
           reception.check()
           reception.reportIfRequested()
-          await CompletionAlerts.shared.refresh()
+          await alerts.refresh()
+          push.refresh(client.hosts)
         }
       }
       .alert(

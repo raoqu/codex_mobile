@@ -687,6 +687,12 @@ func testMergedNotifications() throws {
   tracker.update([a, chat("b", busy: true)])
   precondition(tracker.next(merge: true).isEmpty)
   tracker.update([a, b])
+  var remote = tracker
+  precondition(remote.discardPending())
+  remote.update([a, b])
+  precondition(!remote.discardPending() && remote.next(merge: true).isEmpty)
+  remote.update([chat("a", "next"), b])
+  precondition(remote.next(merge: true).first?.previous == "last")
   let windows = tracker.next(merge: true)
   precondition(windows.map(\.chat) == ["a", "b"])
   let jobs = [
@@ -708,6 +714,13 @@ func testMergedNotifications() throws {
   precondition(single.route.target == .chat("a"))
   precondition(CompletionRoute(["host": "pin", "chat": "a"]) == single.route)
   precondition(CompletionRoute(single.route.info) == single.route)
+  for route in [single.route, notice.route] {
+    var payload = route.info
+    payload["aps"] = ["alert": ["title": "完成"], "sound": "default"] as [String: Any]
+    let bytes = try JSONSerialization.data(withJSONObject: payload)
+    let decoded = try JSONSerialization.jsonObject(with: bytes) as! [String: Any]
+    precondition(CompletionRoute(decoded) == route)
+  }
   precondition(CompletionNotice(pin: "pin", results: [:], chats: [a]) == nil)
   // No acknowledgement during an interrupted handoff. Rebuild the same request after launch.
   tracker = try JSONDecoder().decode(CompletionTracker.self, from: JSONEncoder().encode(tracker))

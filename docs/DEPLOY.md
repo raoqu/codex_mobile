@@ -12,7 +12,19 @@
 
 ## 构建与身份
 
-运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.73、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+运行 `./build.sh`，成功后原子发布产物目录 dist。RELEASE、COMMIT 和 SHA256SUMS 记录 1.74、提交和各文件校验值。dirty 标识的构建不可部署。macos-arm64/host、iphoneos/CodexMobile.app、iphonesimulator/CodexMobile.app 以及 linux-amd64/relay 和 linux-arm64/relay 可分开发送给受信任的设备。iOS 为开发签名，要求设备在对应有效开发描述文件中。未进行 App Store 发布或公证。
+
+1.74（iOS 构建号 98）接入 Apple 推送通知。空闲时执行 `./deploy.sh host` 更新 Mac，再用 `IOS_DEVICE_ID=<真机UDID> ./deploy.sh ios` 更新 iPhone，不用更新中继。主机尚未配置发送密钥时，仍可使用原有本地通知。回滚到 1.73 前在手机关闭 Apple 推送并确认主机已退订，避免旧手机同时发本地通知。
+
+### APNs 开发环境
+
+1. 本项目沿用开发证书、团队 `4KWT6HL672` 和应用标识 `cc.raoqu.codex-mobile`。仅主应用需推送能力。首次配置在 Xcode 同步开发描述文件，保留原钥匙串和共享组。构建脚本核验主应用签名和描述文件的 `aps-environment` 均为 `development`。本版本只连接 Apple 沙盒，无需上架。个人副本按 INIT.md 安装，继续使用本地通知。
+2. 由团队授权人员在 [Apple Developer 的 Keys 页面](https://developer.apple.com/account/resources/authkeys/list) 选择或创建该应用专用的 Sandbox APNs 密钥。核对团队、环境、Topic 和 Key ID。下载后妥善保管原文件，避免重复建钥或撤销其他应用的密钥。参见 [Apple 密钥管理说明](https://developer.apple.com/help/account/keys/create-a-private-key/)。
+3. 每台负责发送推送的 Mac 在 `~/Library/Application Support/codex-mobile/apns` 下保留唯一一份 `AuthKey_<10位KeyID>.p8`。目录权限 0700，文件权限 0600，均使用普通路径，不使用符号链接。不要提交到 Git、放入项目输出目录、拷贝到手机或中继。主机在登记和发送时重新读取配置。网络须允许到 `api.sandbox.push.apple.com:443` 的 HTTP/2 连接。协议参见 [Apple 推送请求](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns)。
+4. 打开已配对的主应用，允许通知。在「设置」→「任务完成通知」开启「使用 Apple 推送通知」，确认当前主机为「已订阅 APNs」。点「发送测试通知」，核对「APNs 已接收测试通知」和手机的「APNs 测试通知」横幅。仅收到普通「测试通知」表示使用本地通道。主机在密钥缺失或不可读取时不启用订阅。切换主机可逐台检查。已配对开发 Mac 可用 `--verify-apns` 启动，读取应用容器的 `Library/Caches/codex-apns-check.json` 核对时间、是否获得设备令牌、主机数与订阅状态，回执不含令牌内容。
+5. `./dev.sh check` 中的 TestPush 系列仅用临时密钥及隔离的 HTTP/2 服务验证签名、鉴权、去重、队列、重启续发与设备失效。模拟器验证本地通道和共用跳转。真机收到 APNs 通知需另行确认。私钥更新后回到应用前台重新登记。新密钥未验证前不要撤销旧密钥。
+
+### 之前的版本
 
 1.73（iOS 构建号 97）更新任务完成通知。使用 `./deploy.sh ios` 覆盖安装，沿用配对、Mac 主机和中继。升级后打开一次应用，连接原主机核对任务。旧版正在显示的系统后台进度可能在安装时中断，新版不再创建这项进度。系统暂停接收或安装中断后，等下次成功连接补报。回滚到 1.72.2 会恢复原来的后台进度和逐会话提醒，旧版无法读取新版尚未发出的汇总。
 

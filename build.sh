@@ -24,6 +24,9 @@ for target in iphoneos iphonesimulator; do
   ditto ".local/xcode/Build/Products/Release-$target/CodexMobile.app" "$app"
   if [[ "$target" = iphoneos ]]; then
     scripts/sign.sh device "$app"
+    [[ "$(codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -extract aps-environment raw -)" = development &&
+       "$(security cms -D -i "$app/embedded.mobileprovision" | plutil -extract Entitlements.aps-environment raw -)" = development ]] ||
+      { echo "主应用签名或描述文件缺少 APNs 开发权限" >&2; exit 1; }
     # Package the signed app unchanged so a phone can save a single file.
     mkdir "$stage/Payload"
     ditto "$app" "$stage/Payload/CodexMobile.app"
@@ -39,7 +42,7 @@ done
 cp docs/{DEPLOY,INIT}.md .env.example scripts/release.pub scripts/qr.swift "$stage/"
 echo "$revision" > "$stage/COMMIT"
 cat > "$stage/RELEASE" <<META
-Codex Mobile 1.73 ($revision)
+Codex Mobile 1.74 ($revision)
 macOS arm64, iOS arm64, iOS Simulator arm64, Linux amd64/arm64
 Apple SHA1 F819C0842C0FAC385565783C2CE60FB902D8F241
 Release public key SHA256 $(shasum -a 256 scripts/release.pub | awk '{print $1}')

@@ -152,6 +152,7 @@ type run struct {
 }
 type engine func(context.Context, *Store, *run) error
 type Store struct {
+	push           *pushService
 	viewers        map[string]int
 	archiveRetries map[string]time.Time
 	folderChecks   sync.Map // project directory -> *folderCheck

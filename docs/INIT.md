@@ -225,7 +225,7 @@ test "$(unzip -z "$SRC" | tail -1)" = "$REV"
 PERSONAL="$(mktemp -d "$WORK/personal.XXXXXX")"
 ditto -x -k "$SRC" "$PERSONAL"
 python3 - "$PERSONAL/ios" <<'PY'
-import os, pathlib, re, sys, uuid
+import os, pathlib, plistlib, re, sys, uuid
 root = pathlib.Path(sys.argv[1])
 app = os.getenv("IOS_APP_ID") or "local.cm" + uuid.uuid4().hex[:12] + ".mobile"
 if not re.fullmatch(r"local\.cm[0-9a-f]{12}\.mobile", app):
@@ -237,11 +237,19 @@ for name in ("CodexMobile.xcodeproj/project.pbxproj", "project.yml",
     path = root / name
     text = path.read_text().replace("cc.raoqu.codex-mobile", app)
     text = text.replace("4KWT6HL672", '""').replace("bundleIdPrefix: cc.raoqu", "bundleIdPrefix: " + app.rsplit(".", 1)[0])
+    if name == "project.yml":
+        text = text.replace("        aps-environment: development\n", "")
+    if name == "App.entitlements":
+        rights = plistlib.loads(text.encode())
+        rights.pop("aps-environment", None)
+        text = plistlib.dumps(rights).decode()
     path.write_text(text)
 print("IOS_APP_ID=" + app, root, sep="\n")
 PY
 open "$PERSONAL/ios/CodexMobile.xcodeproj"
 ```
+
+个人工程沿用本地完成通知。上述脚本移除维护者团队专用的 APNs 权限，个人安装不上传设备令牌。
 
 1. 在 Xcode 选方案 `CodexMobile`。只验证模拟器时选已安装的 iPhone 模拟器，按 ⌘R，确认能打开配对页。模拟器启动不能证明真机已签名。[Apple 运行与调试指南](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices)
 2. 真机由机主在 Xcode → Settings → Accounts 登录自己的 Apple 账户。选中工程，在 `CodexMobile`、`Share` 和 `Controls` 三个目标的 Signing & Capabilities 中启用自动签名，选择同一个 Personal Team。运行 UI 测试时再为 `MobileUITests` 选相同团队。

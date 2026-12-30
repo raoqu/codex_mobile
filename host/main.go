@@ -397,6 +397,9 @@ func (s *Store) snapshot(selected string, limit int, client *streamState, prior 
 }
 func (s *Store) api(token string) http.Handler {
 	mux := http.NewServeMux()
+	if s.push != nil {
+		mux.HandleFunc("POST /v1/push", s.registerPush)
+	}
 	mux.HandleFunc("GET /v1/plan", s.getPlan)
 	mux.HandleFunc("GET /v1/file", s.download)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, revision) })
@@ -607,6 +610,7 @@ func main() {
 	c, e := identity(dir)
 	must(e)
 	s.updateRelay(savedRelay(dir, c.pin()))
+	s.push = openPush(dir, c.pin())
 	address := os.Getenv("MOBILE_LISTEN")
 	if address == "" {
 		address = "127.0.0.1:8765"
@@ -617,7 +621,8 @@ func main() {
 	ln, e := net.Listen("tcp", address)
 	must(e)
 	s.start()
-	s.workers.Add(3)
+	s.workers.Add(4)
+	go s.watchPush()
 	go s.watchRelay(dir, c, ln.Addr().String())
 	go s.watchQuota(dir)
 	go s.watchCatalog()

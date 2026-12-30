@@ -8,7 +8,7 @@ import zipfile
 
 PRIVATE_NAMES = {
     'auth.json', 'codex-hosts.json', 'identity.json', 'pair.json', 'pair.png',
-    'routes.json', 'state.json', 'relay-target', 'id_ed25519', 'id_rsa', '.netrc',
+    'routes.json', 'state.json', 'push.json', 'relay-target', 'id_ed25519', 'id_rsa', '.netrc',
 }
 PRIVATE_SUFFIXES = {
     '.key', '.pem', '.p8', '.p12', '.pfx', '.keychain-db', '.mobileprovision',
